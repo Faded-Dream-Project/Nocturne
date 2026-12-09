@@ -70,6 +70,7 @@ typedef struct NcColor { uint8_t r, g, b, a; } NcColor;
                 (uint8_t)((a) < 0 ? 0 : ((a) > 255 ? 255 : (a))) })
 
 // Predefined colors.
+#define NC_TRANSPARENT    NC_COLOR(  0,   0,   0,   0)
 #define NC_BLACK         NC_COLOR(  0,   0,   0, 255)
 #define NC_WHITE         NC_COLOR(255, 255, 255, 255)
 #define NC_RED           NC_COLOR(255,   0,   0, 255)
@@ -300,6 +301,234 @@ NcVec4 nc_vec4_lerp(NcVec4 a, NcVec4 b, float t);
 
 // A color with a different alpha (t in 0..1).
 NcColor nc_fade(NcColor color, float t);
+
+// Scalar helpers.
+float nc_clamp(float value, float low, float high); // keep value inside [low, high]
+float nc_lerp(float a, float b, float t);           // a + (b - a) * t
+
+//----------------------------------------------------------------------------------
+// Math helpers: matrices (column-major, like OpenGL)
+//----------------------------------------------------------------------------------
+
+NcMat4 nc_mat4_identity(void);
+NcMat4 nc_mat4_multiply(NcMat4 a, NcMat4 b);       // a * b, applied to a column vector
+NcMat4 nc_mat4_translate(float x, float y, float z);
+NcMat4 nc_mat4_scale(float x, float y, float z);
+NcMat4 nc_mat4_rotate_x(float degrees);
+NcMat4 nc_mat4_rotate_y(float degrees);
+NcMat4 nc_mat4_rotate_z(float degrees);
+NcMat4 nc_mat4_ortho(float left, float right, float bottom, float top, float near_z, float far_z);
+NcMat4 nc_mat4_perspective(float fov_y_degrees, float aspect, float near_z, float far_z);
+NcMat4 nc_mat4_look_at(NcVec3 eye, NcVec3 target, NcVec3 up);
+NcVec3 nc_vec3_transform(NcMat4 m, NcVec3 v);       // apply matrix to point (w = 1)
+
+//----------------------------------------------------------------------------------
+// Images (CPU-side pixel data)
+//----------------------------------------------------------------------------------
+
+typedef struct NcImage {
+    int width;
+    int height;
+    int channels;    // always 4 (RGBA) after loading
+    NcColor *pixels; // width * height, top row first; NULL if invalid
+} NcImage;
+
+// Load PNG/BMP/JPG/TGA... from a file. Invalid path or format gives
+// width == 0 / pixels == NULL and logs the reason.
+NcImage nc_load_image(const char *path);
+
+// New solid-color image (good for building procedural assets pixel by pixel).
+NcImage nc_gen_image_color(int width, int height, NcColor color);
+
+// Independent copy (call before modifying pixels of a shared image).
+NcImage nc_image_copy(NcImage image);
+
+// CPU-side pixel painting (does not touch any GPU texture).
+void nc_image_draw_pixel(NcImage *image, int x, int y, NcColor color);
+
+// Grab the current drawing surface as an image (top row first).
+NcImage nc_load_image_from_screen(void);
+
+// Free an image (safe to call twice).
+void nc_unload_image(NcImage image);
+
+// Save the current drawing surface to a PNG file.
+void nc_take_screenshot(const char *path);
+
+//----------------------------------------------------------------------------------
+// Textures (GPU-side images)
+//----------------------------------------------------------------------------------
+
+typedef struct NcTexture {
+    unsigned int id; // GL name; 0 = invalid
+    int width;
+    int height;
+    int mipmaps;    // number of mip levels (1 = no mipmapping yet)
+    int format;     // NC_PIXELFORMAT_RGBA8
+} NcTexture;
+
+typedef enum NcPixelFormat {
+    NC_PIXELFORMAT_RGBA8 = 0 // 8 bits per channel, RGBA
+} NcPixelFormat;
+
+typedef enum NcTextureFilter {
+    NC_FILTER_POINT = 0, // crisp pixels; good for pixel art
+    NC_FILTER_LINEAR     // smooth scaling; good for photos and text
+} NcTextureFilter;
+
+// Load a file directly as a texture.
+NcTexture nc_load_texture(const char *path);
+
+// Upload an image as a texture.
+NcTexture nc_load_texture_from_image(NcImage image);
+
+void nc_unload_texture(NcTexture texture);
+void nc_set_texture_filter(NcTexture texture, NcTextureFilter filter);
+
+//----------------------------------------------------------------------------------
+// 2D drawing: blending and clipping
+//----------------------------------------------------------------------------------
+
+typedef enum NcBlendMode {
+    NC_BLEND_ALPHA = 0,    // default: source over, honors transparency
+    NC_BLEND_ADD,          // glowing effects
+    NC_BLEND_MULTIPLY,     // tinting / shadowing what is below
+    NC_BLEND_NONE           // no blending; opaque copy
+} NcBlendMode;
+
+void nc_set_blend_mode(NcBlendMode mode);
+
+// Restrict drawing to a rectangle (window coordinates); ends automatically
+// at nc_end_drawing().
+void nc_begin_scissor(int x, int y, int width, int height);
+void nc_end_scissor(void);
+
+//----------------------------------------------------------------------------------
+// 2D drawing: shapes
+//----------------------------------------------------------------------------------
+
+void nc_draw_pixel(int x, int y, NcColor color);
+void nc_draw_line(float x1, float y1, float x2, float y2, float thickness, NcColor color);
+void nc_draw_rectangle(float x, float y, float width, float height, NcColor color);
+void nc_draw_rectangle_lines(float x, float y, float width, float height, float thickness, NcColor color);
+void nc_draw_circle(float center_x, float center_y, float radius, NcColor color);
+void nc_draw_circle_lines(float center_x, float center_y, float radius, float thickness, NcColor color);
+void nc_draw_ellipse(float center_x, float center_y, float radius_x, float radius_y, NcColor color);
+void nc_draw_ring(float center_x, float center_y, float inner_radius, float outer_radius,
+                 float start_angle_deg, float end_angle_deg, int segments, NcColor color);
+void nc_draw_triangle(NcVec2 a, NcVec2 b, NcVec2 c, NcColor color);
+void nc_draw_triangle_lines(NcVec2 a, NcVec2 b, NcVec2 c, float thickness, NcColor color);
+void nc_draw_polygon(float center_x, float center_y, int sides, float radius,
+                     float rotation_deg, NcColor color);
+
+//----------------------------------------------------------------------------------
+// 2D drawing: textures
+//----------------------------------------------------------------------------------
+
+// Full texture at (x, y), multiplied by tint (use NC_WHITE for no tint).
+void nc_draw_texture(NcTexture texture, float x, float y, NcColor tint);
+
+// Sub-rectangle of a texture (source is in texture pixels).
+void nc_draw_texture_rec(NcTexture texture, NcRect source, float x, float y, NcColor tint);
+
+// Full control: source sub-rect, destination rect, pivot (in dest pixels,
+// relative to dest top-left), rotation in degrees clockwise, tint.
+// Negative dest width/height flips the image.
+void nc_draw_texture_pro(NcTexture texture, NcRect source, NcRect dest,
+                         NcVec2 pivot, float rotation_deg, NcColor tint);
+
+//----------------------------------------------------------------------------------
+// 2D drawing: sprites
+//----------------------------------------------------------------------------------
+
+// A sprite is a texture, the part of it to draw, and a pivot to rotate around.
+typedef struct NcSprite {
+    NcTexture texture;
+    NcRect source;    // which part of the texture; full texture if zeroed
+    NcVec2 pivot;     // rotation/placement anchor, in source pixels
+} NcSprite;
+
+// Sprite from an existing texture: sub-rect (zero = whole texture),
+// pivot in pixels from the source top-left corner.
+NcSprite nc_make_sprite(NcTexture texture, NcRect source, NcVec2 pivot);
+
+// Load an image file as a sprite; pivot = texture center.
+NcSprite nc_load_sprite(const char *path);
+
+// Draw a sprite with its pivot at (x, y), rotated and scaled.
+// Positive scale keeps orientation; use 180-degree rotation twice to flip.
+void nc_draw_sprite(NcSprite sprite, float x, float y,
+                    float rotation_deg, float scale, NcColor tint);
+
+//----------------------------------------------------------------------------------
+// Fonts and text
+//----------------------------------------------------------------------------------
+
+typedef struct NcGlyph {
+    int codepoint;   // Unicode value of this glyph
+    NcRect rect;     // position/size in the atlas texture, pixels
+    int xadvance;    // how far the cursor moves after this glyph, pixels
+    int xoffset;     // glyph left edge relative to the cursor, pixels
+    int yoffset;     // glyph top edge relative to the text line top, pixels
+} NcGlyph;
+
+typedef struct NcFont {
+    NcTexture texture; // atlas holding all glyphs
+    int base_size;      // pixel size the glyphs were baked at
+    NcGlyph *glyphs;    // sorted by codepoint
+    int glyph_count;
+} NcFont;
+
+// Load a TTF/OTF font file baked at the given pixel size, ASCII 32..126.
+// Invalid path gives base_size == 0.
+NcFont nc_load_font(const char *path, int size);
+
+// Same, with an explicit list of codepoints (allows non-ASCII sets).
+NcFont nc_load_font_ex(const char *path, int size, const int *codepoints, int count);
+
+// The built-in font (16 px, ASCII). Loaded once, shared; do not unload it.
+NcFont nc_load_font_default(void);
+
+void nc_unload_font(NcFont font);
+
+// Text with the default font at its native size (16 px). printf-style:
+// nc_draw_text(10, 10, NC_WHITE, "score: %d", score);
+#if defined(__GNUC__)
+void nc_draw_text(int x, int y, NcColor color, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
+void nc_draw_text_ex(NcFont font, int x, int y, float size, float spacing,
+                     NcColor color, const char *fmt, ...) __attribute__((format(printf, 7, 8)));
+#else
+void nc_draw_text(int x, int y, NcColor color, const char *fmt, ...);
+void nc_draw_text_ex(NcFont font, int x, int y, float size, float spacing,
+                     NcColor color, const char *fmt, ...);
+#endif
+
+// Width in pixels the text would occupy with the default font at `size`.
+int nc_measure_text(const char *text, float size);
+
+// Size (width, height) a text would occupy with a given font.
+NcVec2 nc_measure_text_ex(NcFont font, const char *text, float size, float spacing);
+
+//----------------------------------------------------------------------------------
+// 2D camera
+//----------------------------------------------------------------------------------
+
+typedef struct NcCamera2D {
+    NcVec2 target;   // the world point that appears at the offset
+    NcVec2 offset;   // where on the screen the target appears (e.g. the center)
+    float rotation;  // degrees, clockwise
+    float zoom;      // 1 = normal, 2 = world drawn twice as large
+} NcCamera2D;
+
+// All 2D drawing between these two calls is transformed through the camera.
+// The camera transform also changes what nc_draw_* coordinates mean; shapes
+// drawn with begin/end mode2d use world coordinates.
+void nc_begin_mode2d(NcCamera2D camera);
+void nc_end_mode2d(void);
+
+// Convert a screen point (e.g. the mouse position) into world coordinates
+// for a camera, outside of a mode2d block.
+NcVec2 nc_screen_to_world2d(NcCamera2D camera, NcVec2 screen);
 
 #ifdef __cplusplus
 }

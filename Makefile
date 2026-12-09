@@ -20,7 +20,7 @@ PREFIX  ?= /usr/local
 BUILD   ?= build
 
 # Nocturne's own code: strict C99, all warnings.
-NC_FLAGS   = -std=c99 -Wall -Wextra -Wshadow -O2 -I. -Ithird_party/glfw/include
+NC_FLAGS   = -std=c99 -Wall -Wextra -Wshadow -O2 -I. -Ithird_party/glfw/include -Ithird_party/stb -Ithird_party/miniaudio
 
 # Vendored GLFW: platform selection define; warnings muted (not our code).
 GLFW_FLAGS = -D_GLFW_X11 -w -O2 -Ithird_party/glfw/include -Ithird_party/glfw/src

@@ -19,6 +19,8 @@
 #define GLFW_INCLUDE_NONE // we load OpenGL ourselves, do not pull system GL headers
 #include <GLFW/glfw3.h>
 
+#include "nc_gl.h" // GL declarations + the nc_gl function table
+
 #include "nocturne.h"
 
 //----------------------------------------------------------------------------------
@@ -89,5 +91,56 @@ void nc__glfw_error_callback(int code, const char *description);
 // Load OpenGL functions through GLFW. Must be called with a current context.
 // Returns false if essential functions are missing.
 bool nc__gl_load(void);
+
+// GL accessors for other modules (implemented in nc_gl.c).
+void nc__read_pixels_rgba(int x, int y, int width, int height, void *out);
+unsigned int nc__gl_compile_shaders(const char *vertex_src, const char *fragment_src,
+                                    const char *name);
+
+//----------------------------------------------------------------------------------
+// nc_draw2d.c / nc_draw3d.c
+//----------------------------------------------------------------------------------
+
+// Submit everything batched so far to the GPU. Called before swapping the
+// buffers, before readback, and whenever batch state changes.
+void nc__flush_batch(void);
+
+// 2D batch init (called from nc_open_window); needs a current GL context.
+void nc__draw2d_init(void);
+void nc__draw2d_shutdown(void);
+
+// Reset per-frame 2D state at nc_begin_drawing (blend, scissor, camera).
+void nc__draw2d_begin_frame(void);
+
+// White 1x1 texture used by shape drawing.
+NcTexture nc__white_texture(void);
+
+// Upload pixel data as a texture; shared by image/font modules.
+unsigned int nc__upload_texture_rgba(const void *pixels, int width, int height,
+                                     NcTextureFilter filter);
+
+// Batch primitives shared by the shape/texture/font modules.
+typedef struct NcVertex2D {
+    float x, y;       // position, window/world pixels
+    float r, g, b, a;  // color, 0..1
+    float u, v;       // texture coordinates, 0..1 within the bound texture
+} NcVertex2D;
+
+NcVertex2D nc__vert(float x, float y, NcColor color, float u, float v);
+
+// Append one quad/triangle to the batch (flushes automatically on state
+// change or when full). Texture 0 = the white 1x1 texture.
+void nc__batch_quad(unsigned int texture, const NcVertex2D v[4]);
+void nc__batch_triangle(unsigned int texture, const NcVertex2D v[3]);
+
+// Switch the batch transform (camera modes); flushes if it actually changed.
+void nc__set_batch_matrix(const NcMat4 *matrix);
+
+// Internal constant: pi, for degree/radian conversions inside the library.
+#define NC_PI_INTERNAL 3.14159265358979323846
+
+// Read a whole file into a malloc'd buffer (NULL + log on failure). The caller
+// owns the buffer. Text files get no NUL terminator; binary is fine.
+unsigned char *nc__read_file(const char *path, int *out_size);
 
 #endif // NC_INTERNAL_H

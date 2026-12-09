@@ -5,6 +5,7 @@
 #include "nc_internal.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <time.h>
 
 NcState nc = {0}; // single global state, zero-initialized
@@ -103,6 +104,8 @@ bool nc_open_window(int width, int height, const char *title)
         return false;
     }
 
+    nc__draw2d_init(); // 2D renderer: shaders, batch buffers, white texture
+
     // Timing defaults: 60 FPS manual frame pacing, vsync off.
     glfwSwapInterval(0);
     nc.vsync = false;
@@ -137,6 +140,9 @@ void nc_close_window(void)
     if (!nc.initialized)
         return;
 
+    nc__flush_batch(); // submit anything still pending before tearing down GL
+    nc__draw2d_shutdown();
+
     nc.ready = false;
     nc.window = NULL;
     glfwTerminate(); // destroys the window too and resets all callbacks
@@ -168,6 +174,7 @@ void nc_begin_drawing(void)
     if (!nc.ready)
         return;
 
+    nc__draw2d_begin_frame(); // reset projection/blend/scissor for the frame
     nc__poll_input();
 }
 
@@ -200,6 +207,7 @@ void nc_end_drawing(void)
     if (!nc.ready)
         return;
 
+    nc__flush_batch(); // pending draws must reach the screen before swap
     glfwSwapBuffers(nc.window);
 
     // Frame pacing: without vsync, wait until this frame lasted 1/target_fps.
@@ -262,6 +270,44 @@ void nc_set_vsync(bool on)
         return;
     nc.vsync = on;
     glfwSwapInterval(on ? 1 : 0);
+}
+
+//----------------------------------------------------------------------------------
+// Shared file loading
+//----------------------------------------------------------------------------------
+
+unsigned char *nc__read_file(const char *path, int *out_size)
+{
+    FILE *file = fopen(path, "rb");
+    if (file == NULL)
+    {
+        nc_log(NC_LOG_ERROR, "nc__read_file: cannot open %s", path);
+        return NULL;
+    }
+
+    fseek(file, 0, SEEK_END);
+    long size = ftell(file);
+    fseek(file, 0, SEEK_SET);
+    if (size <= 0)
+    {
+        nc_log(NC_LOG_ERROR, "nc__read_file: %s is empty or unreadable", path);
+        fclose(file);
+        return NULL;
+    }
+
+    unsigned char *data = (unsigned char *)malloc((size_t)size);
+    if (data == NULL || fread(data, 1, (size_t)size, file) != (size_t)size)
+    {
+        nc_log(NC_LOG_ERROR, "nc__read_file: failed reading %s", path);
+        free(data);
+        fclose(file);
+        return NULL;
+    }
+
+    fclose(file);
+    if (out_size)
+        *out_size = (int)size;
+    return data;
 }
 
 //----------------------------------------------------------------------------------

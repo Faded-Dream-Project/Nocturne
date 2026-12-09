@@ -34,8 +34,10 @@ target_compile_options(nc_glfw_vendored PRIVATE -w)
 file(GLOB NC_SOURCES ${CMAKE_SOURCE_DIR}/src/*.c)
 add_library(nocturne STATIC ${NC_SOURCES} $<TARGET_OBJECTS:nc_glfw_vendored>)
 target_include_directories(nocturne
-    PUBLIC ${CMAKE_SOURCE_DIR}                       # nocturne.h at repo root
-    PRIVATE ${CMAKE_SOURCE_DIR}/third_party/glfw/include) # nc_internal.h -> GLFW/glfw3.h
+    PUBLIC ${CMAKE_SOURCE_DIR}                          # nocturne.h at repo root
+    PRIVATE ${CMAKE_SOURCE_DIR}/third_party/glfw/include # nc_internal.h -> GLFW/glfw3.h
+    PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb
+    PRIVATE ${CMAKE_SOURCE_DIR}/third_party/miniaudio)
 target_compile_options(nocturne PRIVATE -Wall -Wextra -Wshadow)
 
 set(THREADS_PREFER_PTHREAD_FLAG ON)
