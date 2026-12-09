@@ -1,0 +1,203 @@
+/*
+    test_audio.c - sound effects and music streaming.
+
+    Generates its own WAV fixtures (sine waves), then exercises the whole
+    audio path: decode, load, play, pause, seek, time tracking, volume,
+    overlapping voices, unload, close. On systems without an audio device
+    (like this sandbox) the engine runs on the silent null backend, which
+    still mixes and advances playback in real time.
+*/
+
+#define _POSIX_C_SOURCE 200809L // nanosleep
+
+#include "nocturne.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+static int failures = 0;
+
+static void check(bool ok, const char *what)
+{
+    printf("  %-4s %s\n", ok ? "ok" : "FAIL", what);
+    if (!ok)
+        failures++;
+}
+
+static void wait_s(double seconds)
+{
+    struct timespec req;
+    req.tv_sec = (time_t)seconds;
+    req.tv_nsec = (long)((seconds - (double)req.tv_sec) * 1e9);
+    nanosleep(&req, NULL);
+}
+
+static double sine_at(long i, double freq, int rate)
+{
+    return sin(2.0 * 3.14159265358979 * freq * (double)i / (double)rate);
+}
+
+// Write a mono 16-bit WAV: `seconds` of a tone that changes frequency every
+// second (so seek positions are audible on real hardware).
+static void write_wav(const char *path, double seconds, int sample_rate)
+{
+    long frames = (long)(seconds * sample_rate);
+    int16_t *samples = (int16_t *)malloc((size_t)frames * sizeof(int16_t));
+    for (long i = 0; i < frames; i++)
+    {
+        double freq = 220.0 + 220.0 * ((long)(i / sample_rate) % 4);
+        samples[i] = (int16_t)(sine_at(i, freq, sample_rate) * 8000.0);
+    }
+
+    FILE *f = fopen(path, "wb");
+    if (f == NULL)
+    {
+        printf("  FAIL cannot write %s\n", path);
+        exit(1);
+    }
+    long data_bytes = frames * 2;
+    unsigned int rate = (unsigned int)sample_rate;
+    fwrite("RIFF", 1, 4, f);
+    unsigned int chunk = 36 + (unsigned int)data_bytes;
+    fwrite(&chunk, 4, 1, f);
+    fwrite("WAVEfmt ", 1, 8, f);
+    unsigned int fmt_size = 16;
+    fwrite(&fmt_size, 4, 1, f);
+    unsigned short fmt = 1, ch = 1;
+    fwrite(&fmt, 2, 1, f);
+    fwrite(&ch, 2, 1, f);
+    fwrite(&rate, 4, 1, f);
+    unsigned int byte_rate = rate * 2;
+    fwrite(&byte_rate, 4, 1, f);
+    unsigned short block = 2, bits = 16;
+    fwrite(&block, 2, 1, f);
+    fwrite(&bits, 2, 1, f);
+    fwrite("data", 1, 4, f);
+    fwrite(&data_bytes, 4, 1, f);
+    fwrite(samples, 2, (size_t)frames, f);
+    fclose(f);
+    free(samples);
+}
+
+int main(void)
+{
+    printf("== audio ==\n");
+    nc_set_log_level(NC_LOG_WARNING);
+
+    write_wav("/tmp/nc_test_sfx.wav", 0.2, 22050);
+    write_wav("/tmp/nc_test_music.wav", 4.0, 22050);
+
+    nc_init_audio();
+    check(nc_is_audio_ready(), "audio engine ready (null backend if no device)");
+
+    // --- sound effects ---
+    NcSound bad = nc_load_sound("/tmp/does_not_exist.wav");
+    check(bad.data == NULL, "missing file rejected");
+
+    NcSound sfx = nc_load_sound("/tmp/nc_test_sfx.wav");
+    check(sfx.data != NULL, "wav sound loads");
+
+    // Procedural PCM sound (0.1 s of 880 Hz).
+    {
+        int16_t pcm[2205];
+        for (int i = 0; i < 2205; i++)
+            pcm[i] = (int16_t)(sine_at(i, 880.0, 22050) * 6000.0);
+        NcSound gen = nc_load_sound_from_pcm(pcm, 2205, 1, 22050);
+        check(gen.data != NULL, "pcm sound loads");
+        nc_play_sound(gen);
+        nc_set_sound_volume(gen, 0.5f);
+        nc_set_sound_pitch(gen, 1.5f);
+        nc_set_sound_pan(gen, -0.5f);
+        nc_play_sound(gen);
+        nc_play_sound(gen); // overlapping copies must not crash
+        nc_stop_sound(gen);
+        nc_unload_sound(gen);
+    }
+
+    nc_play_sound(sfx);
+    nc_play_sound(sfx); // overlapping copy of the same sound
+    nc_set_sound_volume(sfx, 0.8f);
+    nc_set_sound_pitch(sfx, 1.2f);
+    nc_set_sound_pan(sfx, 0.25f);
+    nc_stop_sound(sfx);
+
+    // --- music streaming ---
+    NcMusic music = nc_load_music("/tmp/nc_test_music.wav");
+    check(music.data != NULL, "music stream loads");
+
+    float length = nc_get_music_time_length(music);
+    check(length > 3.8f && length < 4.2f, "music length is ~4 s");
+
+    nc_set_music_looping(music, true);
+    nc_play_music(music);
+    check(nc_music_is_playing(music), "music plays");
+
+    // Let it actually advance (real time on the null backend too).
+    for (int i = 0; i < 30; i++)
+    {
+        wait_s(0.05);
+    }
+    float played = nc_get_music_time_played(music);
+    check(played > 0.4f && played < 1.6f, "playback advances in real time");
+
+    // Pause holds position.
+    nc_pause_music(music);
+    for (int i = 0; i < 10; i++)
+        wait_s(0.05);
+    check(!nc_music_is_playing(music), "paused music is not playing");
+    float played2 = nc_get_music_time_played(music);
+    check(played2 - played < 0.1f && played2 >= played - 0.1f, "pause holds position");
+
+    // Seek moves the cursor.
+    nc_seek_music(music, 2.5f);
+    nc_resume_music(music);
+    wait_s(0.1);
+    float played3 = nc_get_music_time_played(music);
+    check(played3 > 2.4f && played3 < 3.2f, "seek to 2.5 s works");
+
+    // Volume/pitch/pan setters: no observable state, must not crash.
+    nc_set_music_volume(music, 0.7f);
+    nc_set_music_pitch(music, 0.9f);
+    nc_set_music_pan(music, 0.1f);
+
+    // Stop rewinds.
+    nc_stop_music(music);
+    check(!nc_music_is_playing(music), "stopped music is not playing");
+    check(nc_get_music_time_played(music) < 0.05f, "stop rewinds to 0");
+
+    // Invalid handles are harmless no-ops.
+    NcSound nosound = { NULL };
+    NcMusic nomusic = { NULL };
+    nc_play_sound(nosound);
+    nc_stop_sound(nosound);
+    nc_set_sound_volume(nosound, 1.0f);
+    nc_play_music(nomusic);
+    nc_seek_music(nomusic, 1.0f);
+    check(true, "null handles are safe no-ops");
+
+    // --- teardown cleans up everything ---
+    nc_unload_sound(sfx);
+    nc_unload_music(music); // forgotten handles are also freed by close:
+    NcSound forgotten = nc_load_sound("/tmp/nc_test_sfx.wav");
+    NcMusic forgotten2 = nc_load_music("/tmp/nc_test_music.wav");
+    (void)forgotten;
+    (void)forgotten2;
+    nc_close_audio();
+    check(!nc_is_audio_ready(), "engine closes");
+
+    // Audio can be reinitialized after closing.
+    nc_init_audio();
+    check(nc_is_audio_ready(), "engine reopens");
+    NcSound again = nc_load_sound("/tmp/nc_test_sfx.wav");
+    check(again.data != NULL, "sounds load again after reopen");
+    nc_close_audio();
+
+    remove("/tmp/nc_test_sfx.wav");
+    remove("/tmp/nc_test_music.wav");
+
+    printf(failures == 0 ? "AUDIO TESTS PASSED\n" : "AUDIO TESTS FAILED (%d)\n", failures);
+    return (failures == 0) ? 0 : 1;
+}

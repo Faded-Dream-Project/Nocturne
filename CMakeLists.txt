@@ -30,9 +30,19 @@ target_compile_definitions(nc_glfw_vendored PRIVATE _GLFW_X11)
 # Third-party code: warnings suppressed on purpose.
 target_compile_options(nc_glfw_vendored PRIVATE -w)
 
+# --- Vendored miniaudio (implementation TU; wires in stb_vorbis for OGG) ---
+add_library(nc_miniaudio_vendored OBJECT
+    ${CMAKE_SOURCE_DIR}/third_party/miniaudio/miniaudio.c)
+target_include_directories(nc_miniaudio_vendored PRIVATE
+    ${CMAKE_SOURCE_DIR}/third_party/stb
+    ${CMAKE_SOURCE_DIR}/third_party/miniaudio)
+target_compile_options(nc_miniaudio_vendored PRIVATE -w)
+
 # --- Nocturne itself ---
 file(GLOB NC_SOURCES ${CMAKE_SOURCE_DIR}/src/*.c)
-add_library(nocturne STATIC ${NC_SOURCES} $<TARGET_OBJECTS:nc_glfw_vendored>)
+add_library(nocturne STATIC ${NC_SOURCES}
+    $<TARGET_OBJECTS:nc_glfw_vendored>
+    $<TARGET_OBJECTS:nc_miniaudio_vendored>)
 target_include_directories(nocturne
     PUBLIC ${CMAKE_SOURCE_DIR}                          # nocturne.h at repo root
     PRIVATE ${CMAKE_SOURCE_DIR}/third_party/glfw/include # nc_internal.h -> GLFW/glfw3.h

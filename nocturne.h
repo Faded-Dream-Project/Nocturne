@@ -530,6 +530,70 @@ void nc_end_mode2d(void);
 // for a camera, outside of a mode2d block.
 NcVec2 nc_screen_to_world2d(NcCamera2D camera, NcVec2 screen);
 
+//----------------------------------------------------------------------------------
+// Audio
+//----------------------------------------------------------------------------------
+
+// Sounds are fully decoded into memory and can be played many times at once
+// (overlapping copies get free voices from a small pool). Music is streamed
+// from disk in its own thread and should be used for longer tracks.
+
+// A sound effect handle; copyable, null when invalid.
+typedef struct NcSound { struct NcSoundData *data; } NcSound;
+
+// A music stream handle; copyable, null when invalid.
+typedef struct NcMusic { struct NcMusicData *data; } NcMusic;
+
+// Open the audio device. Called automatically (lazily) by the load
+// functions; call it yourself if you want the device ready before the
+// first load, or to know early that audio is unavailable.
+void nc_init_audio(void);
+
+// Close the audio device and unload every sound/music still registered.
+void nc_close_audio(void);
+
+// True when the audio engine is running. On machines without an audio
+// device the engine falls back to a silent backend: this still returns
+// true, but nothing is audible.
+bool nc_is_audio_ready(void);
+
+// Supported file formats: WAV, MP3, FLAC, OGG (as provided by miniaudio and
+// stb_vorbis; see third_party/README.md).
+
+// Load a sound effect from a file.
+NcSound nc_load_sound(const char *path);
+
+// Build a sound effect from raw PCM samples (interleaved, signed 16-bit).
+// Useful for procedurally generated sounds; the data is copied.
+NcSound nc_load_sound_from_pcm(const int16_t *samples, int frame_count,
+                               int channels, int sample_rate);
+
+void nc_unload_sound(NcSound sound);
+void nc_play_sound(NcSound sound);      // overlapping plays are allowed
+void nc_stop_sound(NcSound sound);      // stops every playing copy
+void nc_set_sound_volume(NcSound sound, float volume); // 0..1
+void nc_set_sound_pitch(NcSound sound, float pitch);   // 1 = normal
+void nc_set_sound_pan(NcSound sound, float pan);       // -1..1
+
+// Load a music stream from a file. Playback streams from disk, so loading
+// is fast and memory use stays small regardless of track length.
+NcMusic nc_load_music(const char *path);
+void nc_unload_music(NcMusic music);
+void nc_play_music(NcMusic music);
+void nc_stop_music(NcMusic music);     // stops and rewinds
+void nc_pause_music(NcMusic music);
+void nc_resume_music(NcMusic music);
+void nc_set_music_looping(NcMusic music, bool looping);
+void nc_set_music_volume(NcMusic music, float volume);
+void nc_set_music_pitch(NcMusic music, float pitch);
+void nc_set_music_pan(NcMusic music, float pan);
+bool nc_music_is_playing(NcMusic music);
+
+// Playback position and total length, in seconds.
+float nc_get_music_time_played(NcMusic music);
+float nc_get_music_time_length(NcMusic music);
+void nc_seek_music(NcMusic music, float seconds);
+
 #ifdef __cplusplus
 }
 #endif

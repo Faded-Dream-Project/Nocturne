@@ -13,8 +13,8 @@ Nocturne is under active development in phases. What exists **right now**:
 | 1 | Window, OpenGL context, main loop, timing, FPS control | **done** |
 | 1 | Keyboard and mouse input (state + pressed/released edges) | **done** |
 | 1 | Logging, basic math helpers (vectors, colors) | **done** |
-| 2 | 2D drawing: shapes, textures, sprites, text, 2D camera | planned |
-| 3 | Audio: sound effects, music streaming | planned |
+| 2 | 2D drawing: shapes, textures, sprites, text, 2D camera | **done** |
+| 3 | Audio: sound effects, music streaming | **done** |
 | 4 | Gamepad input (buttons, axes, connect/disconnect) | planned |
 | 5 | 3D: camera, primitives, meshes, models, lighting | planned |
 | 6 | Full example set, docs, polish | planned |
@@ -99,6 +99,13 @@ Xvfb automatically (install `xvfb` to run them headless).
 |---|---|
 | `examples/01_hello_window.c` | window, main loop, frame rate control |
 | `examples/02_input_basics.c` | keyboard presses, mouse buttons/position, wheel, FPS |
+| `examples/03_shapes.c` | rectangles, lines, circles, rings, triangles, polygons |
+| `examples/04_textures.c` | texture draw variants, tints, flips, screenshots |
+| `examples/05_sprite.c` | sprites with pivot, rotation, scale, trails |
+| `examples/06_text.c` | built-in font, custom fonts, scaling, measuring |
+| `examples/07_camera2d.c` | camera follow, zoom, rotation, world picking |
+| `examples/08_audio_sound.c` | procedural sound effects, overlapping playback |
+| `examples/09_audio_music.c` | music streaming, seek bar, pause/resume |
 
 Each is built by `make` and prints its own instructions.
 

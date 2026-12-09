@@ -33,6 +33,10 @@ GLFW_SRC := $(wildcard third_party/glfw/src/*.c)
 NC_OBJ   := $(NC_SRC:src/%.c=$(BUILD)/nc/%.o)
 GLFW_OBJ := $(GLFW_SRC:third_party/glfw/src/%.c=$(BUILD)/glfw/%.o)
 
+# miniaudio implementation TU (includes stb_vorbis for OGG support).
+MA_OBJ := $(BUILD)/miniaudio/miniaudio.o
+MA_FLAGS = -w -O2 -Ithird_party/stb -Ithird_party/miniaudio
+
 EXAMPLE_SRC := $(wildcard examples/*.c)
 EXAMPLE_BIN := $(EXAMPLE_SRC:examples/%.c=$(BUILD)/examples/%)
 
@@ -54,9 +58,9 @@ check: tests
 
 # The single archive bundles Nocturne + the vendored GLFW objects, so games
 # only ever link -lnocturne (plus the system libraries above).
-$(BUILD)/libnocturne.a: $(NC_OBJ) $(GLFW_OBJ)
+$(BUILD)/libnocturne.a: $(NC_OBJ) $(GLFW_OBJ) $(MA_OBJ)
 	@mkdir -p $(BUILD)
-	$(AR) rcs $@ $(NC_OBJ) $(GLFW_OBJ)
+	$(AR) rcs $@ $(NC_OBJ) $(GLFW_OBJ) $(MA_OBJ)
 
 $(BUILD)/nc/%.o: src/%.c
 	@mkdir -p $(BUILD)/nc
@@ -65,6 +69,10 @@ $(BUILD)/nc/%.o: src/%.c
 $(BUILD)/glfw/%.o: third_party/glfw/src/%.c
 	@mkdir -p $(BUILD)/glfw
 	$(CC) $(GLFW_FLAGS) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/miniaudio/miniaudio.o: third_party/miniaudio/miniaudio.c
+	@mkdir -p $(BUILD)/miniaudio
+	$(CC) $(MA_FLAGS) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/examples/%: examples/%.c $(BUILD)/libnocturne.a
 	@mkdir -p $(BUILD)/examples
