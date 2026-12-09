@@ -1,0 +1,274 @@
+/*
+    nc_core.c - library lifecycle, main loop, timing, logging
+*/
+
+#include "nc_internal.h"
+
+#include <stdio.h>
+#include <time.h>
+
+NcState nc = {0}; // single global state, zero-initialized
+
+static NcLogLevel nc_log_level = NC_LOG_INFO;
+
+//----------------------------------------------------------------------------------
+// Logging
+//----------------------------------------------------------------------------------
+
+void nc_set_log_level(NcLogLevel level)
+{
+    nc_log_level = level;
+}
+
+void nc__log_raw(NcLogLevel level, const char *fmt, va_list args)
+{
+    if (level < nc_log_level || nc_log_level == NC_LOG_NONE)
+        return;
+
+    static const char *names[] = { "[ALL]: ", "[DEBUG]: ", "[INFO]: ", "[WARN]: ", "[ERROR]: ", "" };
+
+    FILE *out = (level >= NC_LOG_ERROR) ? stderr : stdout;
+    fprintf(out, "Nocturne %s", names[level > NC_LOG_NONE ? NC_LOG_NONE : level]);
+    vfprintf(out, fmt, args);
+    fprintf(out, "\n");
+    fflush(out);
+}
+
+void nc_log(NcLogLevel level, const char *fmt, ...)
+{
+    va_list args;
+    va_start(args, fmt);
+    nc__log_raw(level, fmt, args);
+    va_end(args);
+}
+
+//----------------------------------------------------------------------------------
+// Window lifecycle
+//----------------------------------------------------------------------------------
+
+// Track framebuffer size so the GL viewport can follow it exactly (HiDPI).
+static void nc__framebuffer_size_callback(GLFWwindow *window, int width, int height)
+{
+    (void)window;
+    nc.fb_width = width;
+    nc.fb_height = height;
+}
+
+// Track client-area size (also fires for user resizes through the window manager).
+static void nc__window_size_callback(GLFWwindow *window, int width, int height)
+{
+    (void)window;
+    nc.window_width = width;
+    nc.window_height = height;
+}
+
+bool nc_open_window(int width, int height, const char *title)
+{
+    if (nc.ready)
+        return true; // already running; opening twice is not an error
+
+    glfwSetErrorCallback(nc__glfw_error_callback);
+
+    if (!glfwInit())
+    {
+        nc_log(NC_LOG_ERROR, "nc_open_window: GLFW initialization failed");
+        return false;
+    }
+    nc.initialized = true;
+
+    // Default hints: legacy-compatible desktop OpenGL context (2.1+).
+    // No version request means the driver gives us the newest compatible
+    // profile, which is everywhere on Linux/Windows desktop GL.
+    GLFWwindow *window = glfwCreateWindow(width, height, title ? title : "Nocturne", NULL, NULL);
+    if (!window)
+    {
+        nc_log(NC_LOG_ERROR, "nc_open_window: could not create a %dx%d window", width, height);
+        glfwTerminate();
+        nc.initialized = false;
+        return false;
+    }
+    nc.window = window;
+
+    glfwSetFramebufferSizeCallback(window, nc__framebuffer_size_callback);
+    glfwSetWindowSizeCallback(window, nc__window_size_callback);
+
+    glfwMakeContextCurrent(window);
+    glfwGetWindowSize(window, &nc.window_width, &nc.window_height);
+    glfwGetFramebufferSize(window, &nc.fb_width, &nc.fb_height);
+
+    if (!nc__gl_load())
+    {
+        nc_log(NC_LOG_ERROR, "nc_open_window: OpenGL function loading failed");
+        nc_close_window();
+        return false;
+    }
+
+    // Timing defaults: 60 FPS manual frame pacing, vsync off.
+    glfwSwapInterval(0);
+    nc.vsync = false;
+    nc.target_fps = 60;
+    nc.frame_wait = 1.0 / 60.0;
+    nc.time_prev_frame = glfwGetTime();
+    nc.fps = 0;
+    nc.fps_counter = 0;
+    nc.fps_time_start = nc.time_prev_frame;
+    nc.frame_time = 0.0f;
+    nc.should_close = false;
+
+    // Initial input state: everything released, no wheel movement.
+    for (int i = 0; i < NC_KEY_COUNT; i++)
+        nc.keys_current[i] = nc.keys_previous[i] = false;
+    for (int i = 0; i < NC_MOUSE_BUTTON_COUNT; i++)
+        nc.mouse_current[i] = nc.mouse_previous[i] = false;
+    nc.wheel_accum_y = 0.0f;
+    nc.wheel_accum_x = 0.0f;
+    nc.wheel_frame_y = 0.0f;
+    nc.wheel_frame_x = 0.0f;
+    nc.mouse_x = 0.0f;
+    nc.mouse_y = 0.0f;
+
+    nc.ready = true;
+    nc_log(NC_LOG_INFO, "window %dx%d ready (Nocturne v%s)", width, height, NC_VERSION_STRING);
+    return true;
+}
+
+void nc_close_window(void)
+{
+    if (!nc.initialized)
+        return;
+
+    nc.ready = false;
+    nc.window = NULL;
+    glfwTerminate(); // destroys the window too and resets all callbacks
+    memset(&nc, 0, sizeof(nc)); // back to a clean slate
+    nc_log(NC_LOG_INFO, "window closed");
+}
+
+bool nc_window_should_close(void)
+{
+    if (!nc.ready)
+        return true; // no window: let user loops terminate immediately
+
+    // Combine our flag with the platform one so Alt-F4 and the title bar X work.
+    return nc.should_close || glfwWindowShouldClose(nc.window);
+}
+
+void nc_set_window_should_close(bool should_close)
+{
+    if (nc.ready)
+        nc.should_close = should_close;
+}
+
+//----------------------------------------------------------------------------------
+// Main loop
+//----------------------------------------------------------------------------------
+
+void nc_begin_drawing(void)
+{
+    if (!nc.ready)
+        return;
+
+    nc__poll_input();
+}
+
+// Sleep for the given amount of seconds with sub-millisecond accuracy:
+// nanosleep for the bulk of the wait, then spin the last fraction so we do
+// not systematically overshoot the frame budget.
+static void nc__wait_frame(double seconds)
+{
+    if (seconds <= 0.0)
+        return;
+
+    struct timespec req;
+    req.tv_sec = (time_t)seconds;
+    req.tv_nsec = (long)((seconds - (double)req.tv_sec) * 1e9);
+
+    // Keep ~0.5 ms of headroom out of the sleep for the spin phase.
+    if (req.tv_nsec > 500000)
+        req.tv_nsec -= 500000;
+    nanosleep(&req, NULL);
+
+    double deadline = glfwGetTime() + 0.0006;
+    while (glfwGetTime() < deadline)
+    {
+        // busy wait
+    }
+}
+
+void nc_end_drawing(void)
+{
+    if (!nc.ready)
+        return;
+
+    glfwSwapBuffers(nc.window);
+
+    // Frame pacing: without vsync, wait until this frame lasted 1/target_fps.
+    double now = glfwGetTime();
+    if (!nc.vsync && nc.target_fps > 0)
+    {
+        double target_end = nc.time_prev_frame + nc.frame_wait;
+        if (now < target_end)
+            nc__wait_frame(target_end - now);
+    }
+
+    // Timing bookkeeping.
+    now = glfwGetTime();
+    nc.frame_time = (float)(now - nc.time_prev_frame);
+    nc.time_prev_frame = now;
+
+    // FPS measurement over ~0.5 s windows.
+    nc.fps_counter++;
+    if (now - nc.fps_time_start >= 0.5)
+    {
+        nc.fps = (int)((double)nc.fps_counter / (now - nc.fps_time_start) + 0.5);
+        nc.fps_counter = 0;
+        nc.fps_time_start = now;
+    }
+
+    // This frame is over: its state becomes the "previous" one used to
+    // compute pressed/released edges during the next frame.
+    for (int i = 0; i < NC_KEY_COUNT; i++)
+        nc.keys_previous[i] = nc.keys_current[i];
+    for (int i = 0; i < NC_MOUSE_BUTTON_COUNT; i++)
+        nc.mouse_previous[i] = nc.mouse_current[i];
+}
+
+void nc_set_target_fps(int fps)
+{
+    if (fps < 0)
+        fps = 0;
+    nc.target_fps = fps;
+    nc.frame_wait = (fps > 0) ? 1.0 / (double)fps : 0.0;
+}
+
+int nc_get_fps(void)
+{
+    return nc.fps;
+}
+
+float nc_get_frame_time(void)
+{
+    return nc.frame_time;
+}
+
+double nc_get_time(void)
+{
+    return nc.ready ? glfwGetTime() : 0.0;
+}
+
+void nc_set_vsync(bool on)
+{
+    if (!nc.ready)
+        return;
+    nc.vsync = on;
+    glfwSwapInterval(on ? 1 : 0);
+}
+
+//----------------------------------------------------------------------------------
+// GLFW callbacks
+//----------------------------------------------------------------------------------
+
+void nc__glfw_error_callback(int code, const char *description)
+{
+    nc_log(NC_LOG_ERROR, "GLFW error %d: %s", code, description ? description : "(no description)");
+}

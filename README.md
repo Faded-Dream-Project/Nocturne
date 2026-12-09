@@ -1,2 +1,136 @@
 # Nocturne
 Nocturne is a simple, easy-to-use C library for making 2D and 3D games, part of the Faded Dream Project.
+
+It wants to feel like a small toolbox, not a framework: one window, one main
+loop, plain C99, and a naming scheme you can guess without looking it up.
+
+## Status
+
+Nocturne is under active development in phases. What exists **right now**:
+
+| Phase | Area | Status |
+|---|---|---|
+| 1 | Window, OpenGL context, main loop, timing, FPS control | **done** |
+| 1 | Keyboard and mouse input (state + pressed/released edges) | **done** |
+| 1 | Logging, basic math helpers (vectors, colors) | **done** |
+| 2 | 2D drawing: shapes, textures, sprites, text, 2D camera | planned |
+| 3 | Audio: sound effects, music streaming | planned |
+| 4 | Gamepad input (buttons, axes, connect/disconnect) | planned |
+| 5 | 3D: camera, primitives, meshes, models, lighting | planned |
+| 6 | Full example set, docs, polish | planned |
+
+The public API is the single header `nocturne.h` — everything Nocturne offers
+is declared there, documented inline.
+
+## Quick start
+
+A complete program (see `examples/01_hello_window.c`):
+
+```c
+#include "nocturne.h"
+
+int main(void)
+{
+    nc_open_window(800, 450, "Nocturne: hello window");
+    nc_set_target_fps(60);
+
+    while (!nc_window_should_close())
+    {
+        nc_begin_drawing();
+        nc_clear(NC_NOCTURNE);
+        nc_end_drawing();
+    }
+
+    nc_close_window();
+    return 0;
+}
+```
+
+## API naming conventions
+
+| Thing | Style | Examples |
+|---|---|---|
+| Types | `NcXxx` | `NcColor`, `NcVec2`, `NcKey` |
+| Functions | `nc_xxx` | `nc_open_window`, `nc_draw_circle` (later) |
+| Queries | `nc_get_xxx` | `nc_get_fps`, `nc_get_mouse_x` |
+| Setters | `nc_set_xxx` | `nc_set_target_fps`, `nc_set_window_title` |
+| Constants / enums | `NC_XXX` | `NC_KEY_A`, `NC_MOUSE_BUTTON_LEFT`, `NC_NOCTURNE` |
+
+## Building
+
+One command builds the library and all examples:
+
+```sh
+./build.sh        # or just: make
+```
+
+Requirements on Debian/Ubuntu (everything else is vendored):
+
+```sh
+sudo apt install build-essential \
+     libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev \
+     libxi-dev libxkbcommon-dev
+```
+
+A CMake build is also provided for other setups:
+
+```sh
+cmake -B build && cmake --build build
+```
+
+Outputs land in `build/` (`build-cmake/` for CMake):
+
+- `build/libnocturne.a` — the library, bundling the vendored dependencies
+- `build/examples/*` — one runnable example per feature
+- `make install PREFIX=...` installs `nocturne.h` and the library
+
+### Running the tests
+
+```sh
+make check
+```
+
+Tests need a display; the runner uses `$DISPLAY` if set and otherwise starts
+Xvfb automatically (install `xvfb` to run them headless).
+
+## Examples
+
+| Program | Shows |
+|---|---|
+| `examples/01_hello_window.c` | window, main loop, frame rate control |
+| `examples/02_input_basics.c` | keyboard presses, mouse buttons/position, wheel, FPS |
+
+Each is built by `make` and prints its own instructions.
+
+## Project layout
+
+```
+nocturne.h          single public header (the whole API)
+src/                library implementation, one module per file
+  nc_core.c         lifecycle, main loop, timing, logging
+  nc_window.c       window properties
+  nc_input.c        keyboard/mouse state
+  nc_gl.c           OpenGL loader (no system GL headers needed)
+  nc_math.c         vector/color helpers
+examples/           one small program per feature
+tests/              headless-testable checks (run with `make check`)
+third_party/        vendored GLFW, stb, miniaudio — see third_party/README.md
+```
+
+## Dependencies
+
+Only three small, well-known libraries, all vendored in `third_party/` with
+their licenses (see `third_party/README.md` for versions and links):
+
+- **GLFW** (zlib) — windowing, context and input platform layer
+- **stb** (public domain) — image decoding, font baking, OGG decoding
+- **miniaudio** (MIT-0) — audio device, decoding, mixing
+
+OpenGL functions are loaded by Nocturne itself; no GL headers or loader
+library are needed on the build machine.
+
+## License
+
+**Not chosen yet.** Until a license is picked, treat Nocturne as
+all-rights-reserved; the vendored third-party libraries keep their own
+permissive licenses regardless.

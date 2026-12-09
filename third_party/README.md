@@ -1,0 +1,31 @@
+# Third-party libraries
+
+Nocturne vendors the following libraries under this directory. Each keeps its
+upstream license file. These are the only external dependencies; everything
+else is original Nocturne code.
+
+| Library | Version / commit | Used for | License | Upstream |
+|---|---|---|---|---|
+| GLFW | 3.4 (commit `7b6aead9fb88b3623e3b3725ebb42670cbe4c579`) | Window creation, OpenGL context, keyboard/mouse/gamepad input, timing | zlib | https://github.com/glfw/glfw |
+| stb | commit `6b5799bae8a1fe3792691ef4b72ae26434c3e799` | `stb_image.h` (image decoding), `stb_image_write.h` (PNG screenshots), `stb_truetype.h` (font baking), `stb_vorbis.c` (OGG decoding) | Public Domain / MIT | https://github.com/nothings/stb |
+| miniaudio | 0.11.26 (commit `877ea4a7c2601c7b0f2a44e83dfac42e6470fea6`) | Audio output device, mixing, WAV/MP3/FLAC decoding | MIT-0 | https://github.com/mackron/miniaudio |
+
+## Notes
+
+- **GLFW** is compiled directly by Nocturne's build (Makefile and CMake) from
+  `glfw/src/*.c` using the hand-written `glfw/src/glfw_config.h`, which selects
+  the X11/GLX/POSIX platform. This is GLFW's documented way to build without
+  its own CMake project. The template `glfw_config.h.in` was removed; the
+  config file carries comments explaining each selection.
+- **miniaudio** is compiled via `miniaudio.c` (implementation define).
+- **stb** headers are included from single implementation points inside
+  Nocturne sources.
+- The default font bitmap baked into the library was rendered from
+  DejaVu Sans (copyright Bitstream Vera / DejaVu project, license file at
+  `third_party/licenses/DejaVuSans-LICENSE.txt`).
+
+## Updating
+
+Replace the directory contents with a newer upstream copy, keep the license
+files, and update the table above with the new version/commit. Nocturne code
+must build cleanly against the new version before it is committed.
