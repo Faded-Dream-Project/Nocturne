@@ -157,4 +157,50 @@ void nc__set_batch_matrix(const NcMat4 *matrix);
 // owns the buffer. Text files get no NUL terminator; binary is fine.
 unsigned char *nc__read_file(const char *path, int *out_size);
 
+//----------------------------------------------------------------------------------
+// nc_mesh.c / nc_draw3d.c
+//----------------------------------------------------------------------------------
+
+// Interleaved 3D vertex: position, normal, UV, tint color.
+typedef struct NcVertex3D {
+    float x, y, z;
+    float nx, ny, nz;
+    float u, v;
+    float r, g, b, a;
+} NcVertex3D; // 12 floats
+
+// Temporary CPU-side mesh builder used by generators and the OBJ loader.
+typedef struct NcMeshBuilder {
+    NcVertex3D *vertices;
+    int vertex_count;
+    int vertex_capacity;
+    unsigned int *indices;
+    int index_count;
+    int index_capacity;
+} NcMeshBuilder;
+
+void nc__mesh_builder_init(NcMeshBuilder *b);
+void nc__mesh_builder_free(NcMeshBuilder *b);
+void nc__mesh_builder_vertex(NcMeshBuilder *b, NcVertex3D v);
+void nc__mesh_builder_index(NcMeshBuilder *b, unsigned int index);
+// Upload a builder to the GPU; the builder can be freed afterwards.
+NcMesh nc__mesh_upload(const NcMeshBuilder *b);
+
+// Internal mesh drawing (nc_draw3d.c): draws a mesh with a model transform,
+// material texture (0 = white) and tint through the 3D shader. Only valid
+// inside nc_begin_mode3d/nc_end_mode3d.
+void nc__draw_mesh(const NcMesh *mesh, NcMat4 model, unsigned int texture,
+                   NcColor tint, bool unlit);
+
+// Re-bind the 2D vertex attributes after another pipeline touched them
+// (called by nc_end_mode3d). Implemented in nc_draw2d.c.
+void nc__bind_2d_attributes(void);
+
+// True while inside begin/end_mode3d; 2D draws then log a warning and drop.
+bool nc__mode3d_active(void);
+
+// Primitives use shared unit meshes; created with the 2D renderer.
+void nc__draw3d_init(void);
+void nc__draw3d_shutdown(void);
+
 #endif // NC_INTERNAL_H

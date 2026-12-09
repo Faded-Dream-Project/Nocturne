@@ -652,6 +652,113 @@ float nc_gamepad_axis(int gamepad, NcGamepadAxis axis);
 // deadzone report as 0.
 void nc_set_gamepad_deadzone(float deadzone);
 
+//----------------------------------------------------------------------------------
+// 3D: camera
+//----------------------------------------------------------------------------------
+
+typedef enum NcCameraProjection {
+    NC_CAMERA_PERSPECTIVE = 0,
+    NC_CAMERA_ORTHOGRAPHIC
+} NcCameraProjection;
+
+typedef struct NcCamera3D {
+    NcVec3 position;
+    NcVec3 target;    // the point looked at
+    NcVec3 up;        // usually (0, 1, 0)
+    float fov_y;      // vertical field of view, degrees (perspective only)
+    NcCameraProjection projection;
+} NcCamera3D;
+
+// Draw the world through a 3D camera. Everything between these two calls
+// is 3D geometry; 2D drawing (HUD, text) resumes after nc_end_mode3d().
+// Depth testing is enabled during mode3d and disabled after.
+void nc_begin_mode3d(NcCamera3D camera);
+void nc_end_mode3d(void);
+
+// Where a world point appears on the screen, in window coordinates.
+// Points behind the camera return (-1, -1).
+NcVec2 nc_world_to_screen3d(NcCamera3D camera, NcVec3 world);
+
+//----------------------------------------------------------------------------------
+// 3D: meshes and models
+//----------------------------------------------------------------------------------
+
+typedef struct NcMesh {
+    unsigned int vbo;   // GL buffers; 0 = invalid
+    unsigned int ibo;
+    int vertex_count;
+    int index_count;
+} NcMesh;
+
+// A model: one or more meshes plus a shared material texture (white when
+// unset). The texture is owned by the model and released with it.
+typedef struct NcModel {
+    NcMesh *meshes;
+    int mesh_count;
+    NcTexture material; // drawn as pure white when id == 0
+} NcModel;
+
+NcMesh nc_gen_mesh_cube(void);     // 1x1x1, centered
+NcMesh nc_gen_mesh_sphere(int segments); // radius 1 (segments 0 = 24)
+NcMesh nc_gen_mesh_plane(int slices);    // 1x1 on the XZ plane (ground)
+NcMesh nc_gen_mesh_cylinder(int segments); // radius 1, height 1, on Y
+NcMesh nc_load_mesh_from_obj(const char *path); // .obj (positions, UVs, normals)
+void nc_unload_mesh(NcMesh mesh);
+
+// Load a model from a .obj file. A texture named the same as the obj but
+// ending in .png (model.obj -> model.png) is loaded as its material if
+// present. Otherwise the model draws untextured (white).
+NcModel nc_load_model(const char *path);
+void nc_unload_model(NcModel model);
+
+void nc_draw_model(NcModel model, NcVec3 position, float scale, NcColor tint);
+void nc_draw_model_ex(NcModel model, NcVec3 position, NcVec3 rotation_deg,
+                      float scale, NcColor tint);
+
+//----------------------------------------------------------------------------------
+// 3D: primitives and lines
+//----------------------------------------------------------------------------------
+
+// Sizes are full extents (a size of 2 gives a 1-unit half-extent).
+void nc_draw_cube(NcVec3 center, NcVec3 size, NcColor color);
+void nc_draw_sphere(NcVec3 center, float radius, NcColor color);
+void nc_draw_cylinder(NcVec3 center, float radius, float height, NcColor color);
+void nc_draw_plane(NcVec3 center, NcVec2 size, NcColor color); // ground plane
+// Line between two points, thickness in world units (a thin box).
+void nc_draw_line3d(NcVec3 start, NcVec3 end, float thickness, NcColor color);
+// Grid of lines on the XZ plane centered at the origin.
+void nc_draw_grid(int slices, float spacing);
+
+//----------------------------------------------------------------------------------
+// 3D: lighting
+//----------------------------------------------------------------------------------
+
+#define NC_MAX_LIGHTS 8
+
+typedef enum NcLightType {
+    NC_LIGHT_DIRECTIONAL = 0, // shines from a direction (like the sun)
+    NC_LIGHT_POINT               // shines from a position, fading with range
+} NcLightType;
+
+typedef struct NcLight {
+    bool enabled;
+    NcLightType type;
+    NcVec3 position;  // point lights
+    NcVec3 direction; // directional lights (normalized internally)
+    NcColor color;
+    float range;      // point light falloff distance (0 = infinite)
+} NcLight;
+
+// Environment light that is everywhere; default dark blue-gray.
+void nc_set_ambient_light(NcColor color);
+
+// Set a light slot (0..NC_MAX_LIGHTS-1). Unused slots are off.
+void nc_set_light(int index, NcLight light);
+
+// Helpers that fill in sensible defaults.
+NcLight nc_make_directional_light(NcVec3 direction, NcColor color);
+NcLight nc_make_point_light(NcVec3 position, NcColor color, float range);
+
 #ifdef __cplusplus
 }
 #endif

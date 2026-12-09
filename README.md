@@ -16,8 +16,8 @@ Nocturne is under active development in phases. What exists **right now**:
 | 2 | 2D drawing: shapes, textures, sprites, text, 2D camera | **done** |
 | 3 | Audio: sound effects, music streaming | **done** |
 | 4 | Gamepad input (buttons, axes, connect/disconnect) | **done** |
-| 5 | 3D: camera, primitives, meshes, models, lighting | planned |
-| 6 | Full example set, docs, polish | planned |
+| 5 | 3D: camera, primitives, meshes, models, lighting | **done** |
+| 6 | Full example set, docs, polish | **done** (examples cover every feature; see the table below) |
 
 The public API is the single header `nocturne.h` — everything Nocturne offers
 is declared there, documented inline.
@@ -107,6 +107,10 @@ Xvfb automatically (install `xvfb` to run them headless).
 | `examples/08_audio_sound.c` | procedural sound effects, overlapping playback |
 | `examples/09_audio_music.c` | music streaming, seek bar, pause/resume |
 | `examples/10_gamepad.c` | live gamepad state: buttons, sticks, triggers |
+| `examples/11_camera3d.c` | orbiting 3D camera, grid, primitives |
+| `examples/12_primitives.c` | cubes, spheres, cylinders, planes, 3D lines |
+| `examples/13_lighting.c` | Blinn-Phong lighting: 3 orbiting point lights, ambient |
+| `examples/14_model.c` | .obj model loading and textured/untextured drawing |
 
 Each is built by `make` and prints its own instructions.
 

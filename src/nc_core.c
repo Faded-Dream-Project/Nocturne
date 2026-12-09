@@ -106,6 +106,7 @@ bool nc_open_window(int width, int height, const char *title)
     }
 
     nc__draw2d_init(); // 2D renderer: shaders, batch buffers, white texture
+    nc__draw3d_init(); // 3D renderer: shader, lights, primitive meshes
 
     // Timing defaults: 60 FPS manual frame pacing, vsync off.
     glfwSwapInterval(0);
@@ -142,6 +143,7 @@ void nc_close_window(void)
         return;
 
     nc__flush_batch(); // submit anything still pending before tearing down GL
+    nc__draw3d_shutdown();
     nc__draw2d_shutdown();
 
     nc.ready = false;

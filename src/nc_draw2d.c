@@ -73,6 +73,21 @@ static NcTexture white_tex = {0};
 
 static NcMat4 default_matrix;     // window-space projection, no camera
 static bool scissor_on = false;
+static bool warned_2d_in_3d = false;
+
+// Re-bind the 2D vertex attributes to the shared 2D VBO. The 3D pipeline
+// uses different attribute layouts, so it must rebind them on mode switch.
+void nc__bind_2d_attributes(void)
+{
+    nc_gl.BindBuffer(GL_ARRAY_BUFFER, vbo);
+    nc_gl.EnableVertexAttribArray(0); // aPos
+    nc_gl.VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(NcVertex2D), (void *)0);
+    nc_gl.EnableVertexAttribArray(1); // aColor
+    nc_gl.VertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(NcVertex2D), (void *)(2 * sizeof(float)));
+    nc_gl.EnableVertexAttribArray(2); // aUV
+    nc_gl.VertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(NcVertex2D), (void *)(6 * sizeof(float)));
+    nc_gl.DisableVertexAttribArray(3); // aNormal, used by the 3D layout only
+}
 
 //----------------------------------------------------------------------------------
 // Vertex helpers
@@ -174,6 +189,18 @@ void nc__flush_batch(void)
 
 void nc__batch_quad(unsigned int texture, const NcVertex2D v[4])
 {
+    if (nc__mode3d_active())
+    {
+        // 2D draws have no defined matrix inside a mode3d block; end the
+        // block before drawing HUD/text (order: 3D world first, then 2D).
+        if (!warned_2d_in_3d)
+        {
+            nc_log(NC_LOG_WARNING,
+                   "2D drawing inside mode3d is dropped; call nc_end_mode3d first");
+            warned_2d_in_3d = true;
+        }
+        return;
+    }
     nc__batch_set_texture(texture);
     if (batch.vert_count + 4 > NC_BATCH_MAX_VERTS || batch.index_count + 6 > NC_BATCH_MAX_INDEX)
         nc__flush_batch();
@@ -193,6 +220,16 @@ void nc__batch_quad(unsigned int texture, const NcVertex2D v[4])
 
 void nc__batch_triangle(unsigned int texture, const NcVertex2D v[3])
 {
+    if (nc__mode3d_active())
+    {
+        if (!warned_2d_in_3d)
+        {
+            nc_log(NC_LOG_WARNING,
+                   "2D drawing inside mode3d is dropped; call nc_end_mode3d first");
+            warned_2d_in_3d = true;
+        }
+        return;
+    }
     nc__batch_set_texture(texture);
     if (batch.vert_count + 3 > NC_BATCH_MAX_VERTS || batch.index_count + 3 > NC_BATCH_MAX_INDEX)
         nc__flush_batch();
@@ -240,12 +277,7 @@ void nc__draw2d_init(void)
                      NULL, GL_DYNAMIC_DRAW);
 
     // Vertex attributes for the 2D format (bound to the VBO above).
-    nc_gl.EnableVertexAttribArray(0); // aPos
-    nc_gl.VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(NcVertex2D), (void *)0);
-    nc_gl.EnableVertexAttribArray(1); // aColor
-    nc_gl.VertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(NcVertex2D), (void *)(2 * sizeof(float)));
-    nc_gl.EnableVertexAttribArray(2); // aUV
-    nc_gl.VertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(NcVertex2D), (void *)(6 * sizeof(float)));
+    nc__bind_2d_attributes();
 
     // 2D state: no depth, no culling, alpha blending on.
     nc_gl.Disable(GL_DEPTH_TEST);
