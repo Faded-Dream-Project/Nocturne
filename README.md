@@ -112,7 +112,15 @@ Xvfb automatically (install `xvfb` to run them headless).
 | `examples/13_lighting.c` | Blinn-Phong lighting: 3 orbiting point lights, ambient |
 | `examples/14_model.c` | .obj model loading and textured/untextured drawing |
 
-Each is built by `make` and prints its own instructions.
+Each is built by `make` and prints its own instructions. `docs/API.md` is the
+full API tour.
+
+## Testing
+
+`make check` runs the test programs in `tests/` — 127 checks covering the
+window/loop machinery, pixel-verified 2D and 3D rendering (framebuffer
+readback), audio state machines and input guards. Tests need a display; the
+runner starts Xvfb automatically when `$DISPLAY` is unset (install `xvfb`).
 
 ## Project layout
 
@@ -122,10 +130,21 @@ src/                library implementation, one module per file
   nc_core.c         lifecycle, main loop, timing, logging
   nc_window.c       window properties
   nc_input.c        keyboard/mouse state
-  nc_gl.c           OpenGL loader (no system GL headers needed)
-  nc_math.c         vector/color helpers
+  nc_gamepad.c      gamepad state
+  nc_gl.[ch]        internal GL declarations + loader (no system GL headers)
+  nc_draw2d.c       batched 2D renderer, textures, sprites, camera2d
+  nc_shapes2d.c     shape primitives
+  nc_font.c         font baking + text rendering
+  nc_audio.c        sounds and music (miniaudio)
+  nc_draw3d.c       3D shader, camera3d, primitives, lighting
+  nc_mesh.c         mesh generation + OBJ loading
+  nc_math.c         vector/matrix/color helpers
+  nc_image.c        images, screen capture, screenshots
+  nc_texture.c      texture upload/filtering
 examples/           one small program per feature
 tests/              headless-testable checks (run with `make check`)
+docs/API.md         full API tour
+tools/              generator for the built-in font atlas
 third_party/        vendored GLFW, stb, miniaudio — see third_party/README.md
 ```
 

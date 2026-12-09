@@ -92,7 +92,7 @@ typedef struct NcColor { uint8_t r, g, b, a; } NcColor;
 #define NC_BROWN         NC_COLOR(127, 106,  79, 255)
 #define NC_BEIGE         NC_COLOR(211, 176, 131, 255)
 #define NC_SKYBLUE       NC_COLOR(102, 191, 255, 255)
-#define NC_RAYWHITE      NC_COLOR(245, 245, 245, 255) // soft white, reads well on colored backgrounds
+#define NC_SOFTWHITE     NC_COLOR(245, 245, 245, 255) // off-white, reads well on colored backgrounds
 #define NC_NOCTURNE      NC_COLOR( 16,  12,  38, 255) // project brand color (deep night blue)
 
 // 2D float vector.

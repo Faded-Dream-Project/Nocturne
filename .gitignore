@@ -4,3 +4,4 @@ build-cmake/
 
 # sandbox-only local prefixes
 tools/
+core
