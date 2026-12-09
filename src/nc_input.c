@@ -134,6 +134,8 @@ void nc__poll_input(void)
 
     glfwPollEvents();
 
+    nc__poll_gamepads();
+
     // Keyboard: ask the platform for the logical state of every key.
     for (int i = 0; i < NC_KEY_COUNT; i++)
     {

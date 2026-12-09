@@ -92,6 +92,7 @@ bool nc_open_window(int width, int height, const char *title)
 
     glfwSetFramebufferSizeCallback(window, nc__framebuffer_size_callback);
     glfwSetWindowSizeCallback(window, nc__window_size_callback);
+    glfwSetJoystickCallback(nc__glfw_joystick_callback);
 
     glfwMakeContextCurrent(window);
     glfwGetWindowSize(window, &nc.window_width, &nc.window_height);
@@ -239,6 +240,7 @@ void nc_end_drawing(void)
         nc.keys_previous[i] = nc.keys_current[i];
     for (int i = 0; i < NC_MOUSE_BUTTON_COUNT; i++)
         nc.mouse_previous[i] = nc.mouse_current[i];
+    nc__gamepad_end_frame();
 }
 
 void nc_set_target_fps(int fps)

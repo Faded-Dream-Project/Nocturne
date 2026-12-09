@@ -85,6 +85,20 @@ void nc__glfw_scroll_callback(GLFWwindow *window, double xoffset, double yoffset
 void nc__glfw_error_callback(int code, const char *description);
 
 //----------------------------------------------------------------------------------
+// nc_gamepad.c
+//----------------------------------------------------------------------------------
+
+// Poll all gamepads; called from nc__poll_input.
+void nc__poll_gamepads(void);
+
+// End-of-frame edge bookkeeping (like keyboard/mouse); called from
+// nc_end_drawing.
+void nc__gamepad_end_frame(void);
+
+// GLFW joystick connect/disconnect callback.
+void nc__glfw_joystick_callback(int jid, int event);
+
+//----------------------------------------------------------------------------------
 // nc_gl.c
 //----------------------------------------------------------------------------------
 

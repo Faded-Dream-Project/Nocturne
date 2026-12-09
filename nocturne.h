@@ -594,6 +594,64 @@ float nc_get_music_time_played(NcMusic music);
 float nc_get_music_time_length(NcMusic music);
 void nc_seek_music(NcMusic music, float seconds);
 
+//----------------------------------------------------------------------------------
+// Input: gamepads
+//----------------------------------------------------------------------------------
+
+// Up to 16 gamepads, indexes 0..15. GLFW maps common pads to this layout
+// automatically; unmapped controllers still report axes/buttons through
+// their native layout when possible.
+
+typedef enum NcGamepadButton {
+    NC_PAD_BUTTON_A = 0,      // bottom face button
+    NC_PAD_BUTTON_B,         // right face button
+    NC_PAD_BUTTON_X,         // left face button
+    NC_PAD_BUTTON_Y,         // top face button
+    NC_PAD_BUTTON_LEFT_SHOULDER,
+    NC_PAD_BUTTON_RIGHT_SHOULDER,
+    NC_PAD_BUTTON_BACK,      // select
+    NC_PAD_BUTTON_START,     // menu
+    NC_PAD_BUTTON_GUIDE,     // home/logo button
+    NC_PAD_BUTTON_LEFT_THUMB,  // pressing the left stick
+    NC_PAD_BUTTON_RIGHT_THUMB,
+    NC_PAD_BUTTON_UP,        // d-pad
+    NC_PAD_BUTTON_RIGHT,
+    NC_PAD_BUTTON_DOWN,
+    NC_PAD_BUTTON_LEFT,
+    NC_PAD_BUTTON_COUNT      // internal sentinel
+} NcGamepadButton;
+
+typedef enum NcGamepadAxis {
+    NC_PAD_AXIS_LEFT_X = 0,
+    NC_PAD_AXIS_LEFT_Y,
+    NC_PAD_AXIS_RIGHT_X,
+    NC_PAD_AXIS_RIGHT_Y,
+    NC_PAD_AXIS_TRIGGER_LEFT,  // 0..1 (buttons below are not axes)
+    NC_PAD_AXIS_TRIGGER_RIGHT, // 0..1
+    NC_PAD_AXIS_COUNT
+} NcGamepadAxis;
+
+// Called with (gamepad index, connected?) whenever a gamepad is plugged in
+// or removed; fires during nc_begin_drawing(). NULL disables the callback.
+typedef void (*NcGamepadCallback)(int gamepad, bool connected);
+void nc_set_gamepad_connect_callback(NcGamepadCallback callback);
+
+bool nc_gamepad_connected(int gamepad);
+const char *nc_gamepad_name(int gamepad); // NULL when not connected
+
+bool nc_gamepad_button_down(int gamepad, NcGamepadButton button);
+bool nc_gamepad_button_up(int gamepad, NcGamepadButton button);
+bool nc_gamepad_button_pressed(int gamepad, NcGamepadButton button);
+bool nc_gamepad_button_released(int gamepad, NcGamepadButton button);
+
+// Axis value: sticks -1..1 (a small deadzone is applied, see below),
+// triggers 0..1.
+float nc_gamepad_axis(int gamepad, NcGamepadAxis axis);
+
+// Deadzone applied to stick axes; 0.15 by default. Values inside the
+// deadzone report as 0.
+void nc_set_gamepad_deadzone(float deadzone);
+
 #ifdef __cplusplus
 }
 #endif

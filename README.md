@@ -15,7 +15,7 @@ Nocturne is under active development in phases. What exists **right now**:
 | 1 | Logging, basic math helpers (vectors, colors) | **done** |
 | 2 | 2D drawing: shapes, textures, sprites, text, 2D camera | **done** |
 | 3 | Audio: sound effects, music streaming | **done** |
-| 4 | Gamepad input (buttons, axes, connect/disconnect) | planned |
+| 4 | Gamepad input (buttons, axes, connect/disconnect) | **done** |
 | 5 | 3D: camera, primitives, meshes, models, lighting | planned |
 | 6 | Full example set, docs, polish | planned |
 
@@ -106,6 +106,7 @@ Xvfb automatically (install `xvfb` to run them headless).
 | `examples/07_camera2d.c` | camera follow, zoom, rotation, world picking |
 | `examples/08_audio_sound.c` | procedural sound effects, overlapping playback |
 | `examples/09_audio_music.c` | music streaming, seek bar, pause/resume |
+| `examples/10_gamepad.c` | live gamepad state: buttons, sticks, triggers |
 
 Each is built by `make` and prints its own instructions.
 
