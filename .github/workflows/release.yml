@@ -1,0 +1,70 @@
+# Nocturne releases: build and publish prebuilt artifacts on a version
+# tag (v0.2.0, ...). The tag name must match NC_VERSION_STRING in
+# nocturne.h; the build fails otherwise, so a release can never claim the
+# wrong version.
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  build:
+    name: Build release artifacts (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify the tag matches nocturne.h
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          HEADER_VERSION="$(sed -n 's/^#define NC_VERSION_STRING "\(.*\)"/\1/p' nocturne.h)"
+          if [ "$TAG" != "v$HEADER_VERSION" ]; then
+            echo "tag $TAG does not match nocturne.h version $HEADER_VERSION" >&2
+            exit 1
+          fi
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev \
+            libxi-dev libxkbcommon-dev xvfb
+
+      - name: Build (strict), test, and verify install
+        run: |
+          make -j"$(nproc)" STRICT=1
+          make check STRICT=1
+          make amalgamation STRICT=1
+          make check-amalg STRICT=1
+          make install PREFIX=/tmp/nocturne-release
+
+      - name: Package
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          DIST="dist/nocturne-$TAG-linux-x64"
+          mkdir -p "$DIST/include" "$DIST"
+          cp build/libnocturne.a "$DIST/"
+          cp build/libnocturne_all.a "$DIST/"
+          cp nocturne.h "$DIST/"
+          cp nocturne_all.c "$DIST/"
+          cp LICENSE README.md CHANGELOG.md "$DIST/"
+          cp -r examples docs "$DIST/"
+          tar -C dist -czf "dist/nocturne-$TAG-linux-x64.tar.gz" "nocturne-$TAG-linux-x64"
+
+      - name: Create GitHub release and upload artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          gh release create "$TAG" \
+            --title "Nocturne $TAG" \
+            --generate-notes \
+            dist/nocturne-*.tar.gz \
+          || gh release upload "$TAG" dist/nocturne-*.tar.gz --clobber

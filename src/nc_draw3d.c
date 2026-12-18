@@ -116,11 +116,11 @@ typedef struct NcDraw3D {
     float grid_spacing;
 } NcDraw3D;
 
-static NcDraw3D d3 = {0};
+static NcDraw3D renderer3d = {0};
 
 bool nc__mode3d_active(void)
 {
-    return d3.active;
+    return renderer3d.active;
 }
 
 //----------------------------------------------------------------------------------
@@ -129,50 +129,50 @@ bool nc__mode3d_active(void)
 
 void nc__draw3d_init(void)
 {
-    d3.shader = nc__gl_compile_shaders(NC_SHADER_3D_VS, NC_SHADER_3D_FS, "shader3d");
-    if (d3.shader == 0)
+    renderer3d.shader = nc__gl_compile_shaders(NC_SHADER_3D_VS, NC_SHADER_3D_FS, "shader3d");
+    if (renderer3d.shader == 0)
     {
         nc_log(NC_LOG_ERROR, "3D renderer init failed; 3D drawing will not work");
         return;
     }
 
-    d3.loc_model = nc_gl.GetUniformLocation(d3.shader, "uModel");
-    d3.loc_viewproj = nc_gl.GetUniformLocation(d3.shader, "uViewProj");
-    d3.loc_texture = nc_gl.GetUniformLocation(d3.shader, "uTexture");
-    d3.loc_tint = nc_gl.GetUniformLocation(d3.shader, "uTint");
-    d3.loc_ambient = nc_gl.GetUniformLocation(d3.shader, "uAmbient");
-    d3.loc_camera = nc_gl.GetUniformLocation(d3.shader, "uCameraPos");
-    d3.loc_unlit = nc_gl.GetUniformLocation(d3.shader, "uUnlit");
-    d3.loc_light_pos = nc_gl.GetUniformLocation(d3.shader, "uLightPos[0]");
-    d3.loc_light_dir = nc_gl.GetUniformLocation(d3.shader, "uLightDir[0]");
-    d3.loc_light_color = nc_gl.GetUniformLocation(d3.shader, "uLightColor[0]");
-    d3.loc_light_range = nc_gl.GetUniformLocation(d3.shader, "uLightRange[0]");
-    d3.loc_light_type = nc_gl.GetUniformLocation(d3.shader, "uLightType[0]");
-    d3.loc_light_enabled = nc_gl.GetUniformLocation(d3.shader, "uLightEnabled[0]");
+    renderer3d.loc_model = nc_gl.GetUniformLocation(renderer3d.shader, "uModel");
+    renderer3d.loc_viewproj = nc_gl.GetUniformLocation(renderer3d.shader, "uViewProj");
+    renderer3d.loc_texture = nc_gl.GetUniformLocation(renderer3d.shader, "uTexture");
+    renderer3d.loc_tint = nc_gl.GetUniformLocation(renderer3d.shader, "uTint");
+    renderer3d.loc_ambient = nc_gl.GetUniformLocation(renderer3d.shader, "uAmbient");
+    renderer3d.loc_camera = nc_gl.GetUniformLocation(renderer3d.shader, "uCameraPos");
+    renderer3d.loc_unlit = nc_gl.GetUniformLocation(renderer3d.shader, "uUnlit");
+    renderer3d.loc_light_pos = nc_gl.GetUniformLocation(renderer3d.shader, "uLightPos[0]");
+    renderer3d.loc_light_dir = nc_gl.GetUniformLocation(renderer3d.shader, "uLightDir[0]");
+    renderer3d.loc_light_color = nc_gl.GetUniformLocation(renderer3d.shader, "uLightColor[0]");
+    renderer3d.loc_light_range = nc_gl.GetUniformLocation(renderer3d.shader, "uLightRange[0]");
+    renderer3d.loc_light_type = nc_gl.GetUniformLocation(renderer3d.shader, "uLightType[0]");
+    renderer3d.loc_light_enabled = nc_gl.GetUniformLocation(renderer3d.shader, "uLightEnabled[0]");
 
     // Sensible starting lighting: dim ambient + a sun-ish directional.
-    d3.ambient = NC_COLOR(30, 30, 45, 255);
-    memset(&d3.lights, 0, sizeof(d3.lights));
-    d3.lights[0] = nc_make_directional_light((NcVec3){ 0.4f, -1.0f, 0.3f }, NC_WHITE);
-    d3.lights[0].enabled = true;
+    renderer3d.ambient = NC_COLOR(30, 30, 45, 255);
+    memset(&renderer3d.lights, 0, sizeof(renderer3d.lights));
+    renderer3d.lights[0] = nc_make_directional_light((NcVec3){ 0.4f, -1.0f, 0.3f }, NC_WHITE);
+    renderer3d.lights[0].enabled = true;
 
-    d3.cube = nc_gen_mesh_cube();
-    d3.sphere = nc_gen_mesh_sphere(24);
-    d3.cylinder = nc_gen_mesh_cylinder(24);
-    d3.plane = nc_gen_mesh_plane(1);
+    renderer3d.cube = nc_gen_mesh_cube();
+    renderer3d.sphere = nc_gen_mesh_sphere(24);
+    renderer3d.cylinder = nc_gen_mesh_cylinder(24);
+    renderer3d.plane = nc_gen_mesh_plane(1);
 }
 
 void nc__draw3d_shutdown(void)
 {
-    nc_unload_mesh(d3.cube);
-    nc_unload_mesh(d3.sphere);
-    nc_unload_mesh(d3.cylinder);
-    nc_unload_mesh(d3.plane);
-    if (d3.grid_vbo != 0)
-        nc_gl.DeleteBuffers(1, &d3.grid_vbo);
-    if (d3.shader != 0)
-        nc_gl.DeleteProgram(d3.shader);
-    memset(&d3, 0, sizeof(d3));
+    nc_unload_mesh(renderer3d.cube);
+    nc_unload_mesh(renderer3d.sphere);
+    nc_unload_mesh(renderer3d.cylinder);
+    nc_unload_mesh(renderer3d.plane);
+    if (renderer3d.grid_vbo != 0)
+        nc_gl.DeleteBuffers(1, &renderer3d.grid_vbo);
+    if (renderer3d.shader != 0)
+        nc_gl.DeleteProgram(renderer3d.shader);
+    memset(&renderer3d, 0, sizeof(renderer3d));
 }
 
 //----------------------------------------------------------------------------------
@@ -181,12 +181,12 @@ void nc__draw3d_shutdown(void)
 
 void nc_begin_mode3d(NcCamera3D camera)
 {
-    if (!nc.ready || d3.active)
+    if (!nc.ready || renderer3d.active)
         return;
 
     nc__flush_batch(); // 2D first: the pipelines share attribute state
-    d3.active = true;
-    d3.camera = camera;
+    renderer3d.active = true;
+    renderer3d.camera = camera;
 
     float aspect = (nc.window_height > 0) ? (float)nc.window_width / (float)nc.window_height : 1.0f;
 
@@ -206,20 +206,20 @@ void nc_begin_mode3d(NcCamera3D camera)
     }
 
     NcMat4 view = nc_mat4_look_at(camera.position, camera.target, camera.up);
-    d3.viewproj = nc_mat4_multiply(proj, view);
+    renderer3d.viewproj = nc_mat4_multiply(proj, view);
 
     nc_gl.Enable(GL_DEPTH_TEST);
-    nc_gl.UseProgram(d3.shader);
-    nc_gl.UniformMatrix4fv(d3.loc_viewproj, 1, GL_FALSE, d3.viewproj.m);
-    nc_gl.Uniform1i(d3.loc_texture, 0);
+    nc_gl.UseProgram(renderer3d.shader);
+    nc_gl.UniformMatrix4fv(renderer3d.loc_viewproj, 1, GL_FALSE, renderer3d.viewproj.m);
+    nc_gl.Uniform1i(renderer3d.loc_texture, 0);
 
     // Camera for specular highlights.
-    nc_gl.Uniform3f(d3.loc_camera, camera.position.x, camera.position.y, camera.position.z);
+    nc_gl.Uniform3f(renderer3d.loc_camera, camera.position.x, camera.position.y, camera.position.z);
 
     // Upload all lights once per mode3d block.
-    nc_gl.Uniform4f(d3.loc_ambient,
-                    d3.ambient.r / 255.0f, d3.ambient.g / 255.0f,
-                    d3.ambient.b / 255.0f, d3.ambient.a / 255.0f);
+    nc_gl.Uniform4f(renderer3d.loc_ambient,
+                    renderer3d.ambient.r / 255.0f, renderer3d.ambient.g / 255.0f,
+                    renderer3d.ambient.b / 255.0f, renderer3d.ambient.a / 255.0f);
     float pos[NC_MAX_LIGHTS][3];
     float dir[NC_MAX_LIGHTS][3];
     float color[NC_MAX_LIGHTS][4];
@@ -228,7 +228,7 @@ void nc_begin_mode3d(NcCamera3D camera)
     float enabled[NC_MAX_LIGHTS];
     for (int i = 0; i < NC_MAX_LIGHTS; i++)
     {
-        const NcLight *l = &d3.lights[i];
+        const NcLight *l = &renderer3d.lights[i];
         NcVec3 nd = nc_vec3_normalize(l->direction);
         pos[i][0] = l->position.x; pos[i][1] = l->position.y; pos[i][2] = l->position.z;
         dir[i][0] = nd.x; dir[i][1] = nd.y; dir[i][2] = nd.z;
@@ -240,20 +240,20 @@ void nc_begin_mode3d(NcCamera3D camera)
         type[i] = (l->type == NC_LIGHT_POINT) ? 1.0f : 0.0f;
         enabled[i] = l->enabled ? 1.0f : 0.0f;
     }
-    nc_gl.Uniform3fv(d3.loc_light_pos, NC_MAX_LIGHTS, &pos[0][0]);
-    nc_gl.Uniform3fv(d3.loc_light_dir, NC_MAX_LIGHTS, &dir[0][0]);
-    nc_gl.Uniform4fv(d3.loc_light_color, NC_MAX_LIGHTS, &color[0][0]);
-    nc_gl.Uniform1fv(d3.loc_light_range, NC_MAX_LIGHTS, range);
-    nc_gl.Uniform1fv(d3.loc_light_type, NC_MAX_LIGHTS, type);
-    nc_gl.Uniform1fv(d3.loc_light_enabled, NC_MAX_LIGHTS, enabled);
+    nc_gl.Uniform3fv(renderer3d.loc_light_pos, NC_MAX_LIGHTS, &pos[0][0]);
+    nc_gl.Uniform3fv(renderer3d.loc_light_dir, NC_MAX_LIGHTS, &dir[0][0]);
+    nc_gl.Uniform4fv(renderer3d.loc_light_color, NC_MAX_LIGHTS, &color[0][0]);
+    nc_gl.Uniform1fv(renderer3d.loc_light_range, NC_MAX_LIGHTS, range);
+    nc_gl.Uniform1fv(renderer3d.loc_light_type, NC_MAX_LIGHTS, type);
+    nc_gl.Uniform1fv(renderer3d.loc_light_enabled, NC_MAX_LIGHTS, enabled);
 }
 
 void nc_end_mode3d(void)
 {
-    if (!nc.ready || !d3.active)
+    if (!nc.ready || !renderer3d.active)
         return;
 
-    d3.active = false;
+    renderer3d.active = false;
     nc_gl.Disable(GL_DEPTH_TEST);
     nc__bind_2d_attributes(); // back to the 2D pipeline layout
 }
@@ -289,17 +289,17 @@ NcVec2 nc_world_to_screen3d(NcCamera3D camera, NcVec3 world)
 void nc__draw_mesh(const NcMesh *mesh, NcMat4 model, unsigned int texture,
                    NcColor tint, bool unlit)
 {
-    if (!d3.active || mesh == NULL || mesh->vbo == 0)
+    if (!renderer3d.active || mesh == NULL || mesh->vbo == 0)
         return;
 
     if (texture == 0)
         texture = nc__white_texture().id;
 
     nc_gl.BindTexture(GL_TEXTURE_2D, texture);
-    nc_gl.UniformMatrix4fv(d3.loc_model, 1, GL_FALSE, model.m);
-    nc_gl.Uniform4f(d3.loc_tint, tint.r / 255.0f, tint.g / 255.0f,
+    nc_gl.UniformMatrix4fv(renderer3d.loc_model, 1, GL_FALSE, model.m);
+    nc_gl.Uniform4f(renderer3d.loc_tint, tint.r / 255.0f, tint.g / 255.0f,
                     tint.b / 255.0f, tint.a / 255.0f);
-    nc_gl.Uniform1f(d3.loc_unlit, unlit ? 1.0f : 0.0f);
+    nc_gl.Uniform1f(renderer3d.loc_unlit, unlit ? 1.0f : 0.0f);
 
     // 3D vertex attributes for this mesh's buffer.
     nc_gl.BindBuffer(GL_ARRAY_BUFFER, mesh->vbo);
@@ -327,28 +327,28 @@ void nc_draw_cube(NcVec3 center, NcVec3 size, NcColor color)
 {
     NcMat4 model = nc_mat4_multiply(nc_mat4_translate(center.x, center.y, center.z),
                                     nc_mat4_scale(size.x, size.y, size.z));
-    nc__draw_mesh(&d3.cube, model, 0, color, false);
+    nc__draw_mesh(&renderer3d.cube, model, 0, color, false);
 }
 
 void nc_draw_sphere(NcVec3 center, float radius, NcColor color)
 {
     NcMat4 model = nc_mat4_multiply(nc_mat4_translate(center.x, center.y, center.z),
                                     nc_mat4_scale(radius, radius, radius));
-    nc__draw_mesh(&d3.sphere, model, 0, color, false);
+    nc__draw_mesh(&renderer3d.sphere, model, 0, color, false);
 }
 
 void nc_draw_cylinder(NcVec3 center, float radius, float height, NcColor color)
 {
     NcMat4 model = nc_mat4_multiply(nc_mat4_translate(center.x, center.y, center.z),
                                     nc_mat4_scale(radius, height, radius));
-    nc__draw_mesh(&d3.cylinder, model, 0, color, false);
+    nc__draw_mesh(&renderer3d.cylinder, model, 0, color, false);
 }
 
 void nc_draw_plane(NcVec3 center, NcVec2 size, NcColor color)
 {
     NcMat4 model = nc_mat4_multiply(nc_mat4_translate(center.x, center.y, center.z),
                                     nc_mat4_scale(size.x, 1.0f, size.y));
-    nc__draw_mesh(&d3.plane, model, 0, color, false);
+    nc__draw_mesh(&renderer3d.plane, model, 0, color, false);
 }
 
 // Rotation around an arbitrary axis (Rodrigues' formula as a matrix).
@@ -393,16 +393,16 @@ void nc_draw_line3d(NcVec3 start, NcVec3 end, float thickness, NcColor color)
     NcMat4 model = nc_mat4_translate(mid.x, mid.y, mid.z);
     model = nc_mat4_multiply(model, nc__mat4_rotate_axis(axis, degrees));
     model = nc_mat4_multiply(model, nc_mat4_scale(thickness, length, thickness));
-    nc__draw_mesh(&d3.cube, model, 0, color, true); // lines are unlit
+    nc__draw_mesh(&renderer3d.cube, model, 0, color, true); // lines are unlit
 }
 
 void nc_draw_grid(int slices, float spacing)
 {
-    if (!d3.active || slices <= 0 || spacing <= 0.0f)
+    if (!renderer3d.active || slices <= 0 || spacing <= 0.0f)
         return;
 
     // Rebuild the cached line buffer only when the parameters changed.
-    if (d3.grid_vbo == 0 || slices != d3.grid_slices || spacing != d3.grid_spacing)
+    if (renderer3d.grid_vbo == 0 || slices != renderer3d.grid_slices || spacing != renderer3d.grid_spacing)
     {
         int count = (slices + 1) * 2 * 2;
         NcVertex3D *verts = (NcVertex3D *)malloc((size_t)count * sizeof(NcVertex3D));
@@ -432,24 +432,24 @@ void nc_draw_grid(int slices, float spacing)
             i++;
         }
 
-        if (d3.grid_vbo == 0)
-            nc_gl.GenBuffers(1, &d3.grid_vbo);
-        nc_gl.BindBuffer(GL_ARRAY_BUFFER, d3.grid_vbo);
+        if (renderer3d.grid_vbo == 0)
+            nc_gl.GenBuffers(1, &renderer3d.grid_vbo);
+        nc_gl.BindBuffer(GL_ARRAY_BUFFER, renderer3d.grid_vbo);
         nc_gl.BufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(count * sizeof(NcVertex3D)),
                          verts, GL_STATIC_DRAW);
         free(verts);
 
-        d3.grid_slices = slices;
-        d3.grid_spacing = spacing;
-        d3.grid_vertex_count = count;
+        renderer3d.grid_slices = slices;
+        renderer3d.grid_spacing = spacing;
+        renderer3d.grid_vertex_count = count;
     }
 
     // Draw the lines: unlit, dark gray, through the 3D shader.
-    nc_gl.UniformMatrix4fv(d3.loc_model, 1, GL_FALSE, nc_mat4_identity().m);
-    nc_gl.Uniform4f(d3.loc_tint, 0.35f, 0.35f, 0.4f, 1.0f);
-    nc_gl.Uniform1f(d3.loc_unlit, 1.0f);
+    nc_gl.UniformMatrix4fv(renderer3d.loc_model, 1, GL_FALSE, nc_mat4_identity().m);
+    nc_gl.Uniform4f(renderer3d.loc_tint, 0.35f, 0.35f, 0.4f, 1.0f);
+    nc_gl.Uniform1f(renderer3d.loc_unlit, 1.0f);
 
-    nc_gl.BindBuffer(GL_ARRAY_BUFFER, d3.grid_vbo);
+    nc_gl.BindBuffer(GL_ARRAY_BUFFER, renderer3d.grid_vbo);
     nc_gl.EnableVertexAttribArray(0);
     nc_gl.VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(NcVertex3D), (void *)0);
     nc_gl.EnableVertexAttribArray(1);
@@ -462,7 +462,7 @@ void nc_draw_grid(int slices, float spacing)
     nc_gl.VertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(NcVertex3D),
                               (void *)(8 * sizeof(float)));
 
-    nc_gl.DrawArrays(GL_LINES, 0, d3.grid_vertex_count);
+    nc_gl.DrawArrays(GL_LINES, 0, renderer3d.grid_vertex_count);
 }
 
 //----------------------------------------------------------------------------------
@@ -540,14 +540,14 @@ void nc_draw_model_ex(NcModel model, NcVec3 position, NcVec3 rotation_deg,
 
 void nc_set_ambient_light(NcColor color)
 {
-    d3.ambient = color;
+    renderer3d.ambient = color;
 }
 
 void nc_set_light(int index, NcLight light)
 {
     if (index < 0 || index >= NC_MAX_LIGHTS)
         return;
-    d3.lights[index] = light;
+    renderer3d.lights[index] = light;
 }
 
 NcLight nc_make_directional_light(NcVec3 direction, NcColor color)

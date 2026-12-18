@@ -1,6 +1,5 @@
-# build outputs
-build/
-build-cmake/
+# build outputs (build/, build-cmake/, build-amalg/, build-asan/, ...)
+build*/
 
 # sandbox-only local prefixes
 tools/

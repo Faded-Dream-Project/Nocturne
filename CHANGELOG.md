@@ -1,0 +1,60 @@
+# Changelog
+
+All notable changes to Nocturne are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning is
+[Semantic Versioning](https://semver.org/) as exposed by the
+`NC_VERSION_*` macros in `nocturne.h`.
+
+Before 1.0 the API may change freely; breaking changes are listed here
+explicitly so FDGP games can migrate in small steps.
+
+## [Unreleased]
+
+Nothing yet.
+
+## [0.1.0] - 2026-12-18
+
+First tagged release: the phase 1–6 feature set (~6,900 lines of C99,
+14 examples, 127 tests) plus everything phase 7 added to make the library
+usable by others.
+
+### Added
+
+- **Phase 1:** window and OpenGL context, main loop, timing, FPS control,
+  keyboard and mouse input (state + pressed/released edges), logging,
+  vector/matrix/color math.
+- **Phase 2:** 2D drawing — batched shapes, textures, sprites, TTF font
+  baking plus a built-in font, `NcCamera2D`, scissor clipping, blend modes.
+- **Phase 3:** audio — sound effects (WAV/MP3/FLAC/OGG via miniaudio and
+  stb_vorbis), music streaming, volume/pitch/pan, sounds from raw PCM.
+- **Phase 4:** gamepad input — up to 16 pads, buttons, axes with deadzone,
+  hotplug callback.
+- **Phase 5:** 3D — `NcCamera3D`, primitives, generated meshes, OBJ models,
+  Blinn-Phong lighting with 8 light slots.
+- **Phase 6:** 14 examples covering every feature, `docs/API.md`, Makefile
+  and CMake builds, 127 tests (rendering verified by pixel readback, audio
+  by state machines).
+- **Phase 7 — licensing, CI, install:**
+  - zlib `LICENSE` (same as GLFW and raylib: no friction for anyone).
+  - Continuous integration on every push and pull request (GitHub Actions):
+    `make check` under Xvfb with gcc and clang, strict warnings
+    (`-Wall -Wextra -Wpedantic -Werror`), AddressSanitizer + UBSan with
+    leak checking (system-graphics noise suppressed, not disabled), and a
+    CMake build with `ctest` plus a `find_package(Nocturne)` round-trip.
+  - `make install` now also installs a `nocturne.pc` pkg-config file; the
+    CMake build installs `NocturneConfig.cmake` /
+    `NocturneConfigVersion.cmake` so downstream projects can
+    `find_package(Nocturne 0.1 REQUIRED)` and link `Nocturne::nocturne`.
+  - Single-file amalgamation `nocturne_all.c` (`make amalgamation`,
+    `make check-amalg` runs the full test suite against it).
+  - Release workflow: pushing a `v*` tag builds and publishes prebuilt
+    static libraries (release fails if the tag does not match
+    `NC_VERSION_STRING`).
+  - `CONTRIBUTING.md`, issue and pull-request templates,
+    `docs/CODE_STYLE.md`, `docs/roadmap.md`.
+
+### Fixed
+
+- The 3D renderer's internal state variable no longer collides with a
+  local in `stb_image_write.h` when the library is compiled as one
+  translation unit (`nc_draw3d.c` internal rename; no public API change).

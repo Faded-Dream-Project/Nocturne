@@ -5,25 +5,35 @@
 #   3. a manually started Xvfb
 #
 # Usage: run_tests.sh [build-dir] [single-test-name]
+#
+# Set NC_TEST_WRAPPER to run every test through a command, e.g.:
+#   NC_TEST_WRAPPER="valgrind --error-exitcode=99" bash tests/run_tests.sh build
 set -u
 
 BUILD="${1:-build}"
 ONLY="${2:-}"
 cd "$(dirname "$0")/.."
 
+# Optional wrapper around each test binary. Split on spaces; meant for
+# simple commands like "valgrind --error-exitcode=99".
+WRAP="${NC_TEST_WRAPPER:-}"
+
 run_one()
 {
     if [ -n "${DISPLAY:-}" ]; then
-        "$@"
+        # shellcheck disable=SC2086
+        if [ -n "$WRAP" ]; then $WRAP "$@"; else "$@"; fi
     elif command -v xvfb-run >/dev/null 2>&1 && command -v xauth >/dev/null 2>&1; then
-        xvfb-run -a "$@"
+        # shellcheck disable=SC2086
+        if [ -n "$WRAP" ]; then xvfb-run -a $WRAP "$@"; else xvfb-run -a "$@"; fi
     elif command -v Xvfb >/dev/null 2>&1; then
         local D=97
         while [ -e "/tmp/.X11-unix/X$D" ]; do D=$((D + 1)); done
         Xvfb ":$D" -screen 0 1280x1024x24 >/dev/null 2>&1 &
         local PID=$!
         sleep 0.5
-        DISPLAY=":$D" "$@"
+        # shellcheck disable=SC2086
+        DISPLAY=":$D" $WRAP "$@"
         local RC=$?
         kill "$PID" 2>/dev/null
         wait "$PID" 2>/dev/null

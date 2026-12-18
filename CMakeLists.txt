@@ -16,6 +16,17 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 option(NOCTURNE_BUILD_EXAMPLES "Build the example programs" ON)
 option(NOCTURNE_BUILD_TESTS "Build the test programs" ON)
 
+# The library version comes from nocturne.h (single source of truth).
+file(STRINGS "${CMAKE_SOURCE_DIR}/nocturne.h" _nc_version_line
+     REGEX "^#define NC_VERSION_STRING")
+string(REGEX REPLACE ".*\"([0-9]+\\.[0-9]+\\.[0-9]+)\".*" "\\1"
+       NOCTURNE_VERSION "${_nc_version_line}")
+message(STATUS "Nocturne version: ${NOCTURNE_VERSION}")
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type (default Release)" FORCE)
+endif()
+
 if(NOT (UNIX AND NOT APPLE))
     message(FATAL_ERROR "This build currently supports Linux/X11. See the Makefile for the platform selection.")
 endif()
@@ -63,6 +74,8 @@ if(NOCTURNE_BUILD_EXAMPLES)
         get_filename_component(name ${example} NAME_WE)
         add_executable(${name} ${example})
         target_link_libraries(${name} PRIVATE nocturne)
+        set_target_properties(${name} PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/examples)
     endforeach()
 endif()
 
@@ -74,9 +87,43 @@ if(NOCTURNE_BUILD_TESTS)
         get_filename_component(name ${test} NAME_WE)
         add_executable(${name} ${test})
         target_link_libraries(${name} PRIVATE nocturne)
-        add_test(NAME ${name} COMMAND tests/run_tests.sh ${CMAKE_BINARY_DIR} ${name})
+        # tests/run_tests.sh expects the binaries under <build>/tests/,
+        # the same layout the Makefile produces.
+        set_target_properties(${name} PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
+        add_test(NAME ${name}
+                 COMMAND ${CMAKE_SOURCE_DIR}/tests/run_tests.sh ${CMAKE_BINARY_DIR} ${name})
     endforeach()
     add_custom_target(check
-        COMMAND tests/run_tests.sh ${CMAKE_BINARY_DIR}
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/run_tests.sh ${CMAKE_BINARY_DIR}
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endif()
+
+# --- Install: libnocturne.a, nocturne.h, pkg-config and find_package support ---
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+install(TARGETS nocturne
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(FILES nocturne.h
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+
+# pkg-config file (same one `make install` produces).
+set(prefix "${CMAKE_INSTALL_PREFIX}")
+set(version "${NOCTURNE_VERSION}")
+configure_file(nocturne.pc.in nocturne.pc @ONLY)
+install(FILES ${CMAKE_BINARY_DIR}/nocturne.pc
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+
+# find_package(Nocturne) support.
+configure_package_config_file(
+    cmake/NocturneConfig.cmake.in
+    ${CMAKE_BINARY_DIR}/NocturneConfig.cmake
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Nocturne)
+write_basic_package_version_file(
+    ${CMAKE_BINARY_DIR}/NocturneConfigVersion.cmake
+    VERSION ${NOCTURNE_VERSION}
+    COMPATIBILITY SameMajorVersion)
+install(FILES ${CMAKE_BINARY_DIR}/NocturneConfig.cmake
+              ${CMAKE_BINARY_DIR}/NocturneConfigVersion.cmake
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Nocturne)

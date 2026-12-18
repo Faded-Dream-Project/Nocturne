@@ -32,7 +32,8 @@
     opened the window. Query functions called before a window exists return
     zero / false values instead of crashing.
 
-    License: TBD (the project owner has not picked one yet).
+    License: zlib (see LICENSE at the repo root; same license as GLFW, so
+    Nocturne and its windowing layer never disagree on what you may do).
     Third-party dependencies and their licenses: see third_party/README.md.
 */
 

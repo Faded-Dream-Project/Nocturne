@@ -1,0 +1,196 @@
+# Nocturne CI - build + tests on every push and pull request.
+#
+# Jobs:
+#   linux      - gcc and clang: strict warnings, all examples, full test
+#                suite under Xvfb, plus the amalgamation build + its tests
+#   sanitizers - AddressSanitizer + UBSan on the test suite
+#   valgrind   - memcheck on the test suite
+#   cmake      - the CMake build, ctest, and a find_package(Nocturne)
+#                round-trip against an installed tree
+#   install    - `make install` + pkg-config round-trip (the "exit
+#                criteria" check: a stranger must be able to build and run)
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux / ${{ matrix.cc }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev \
+            libxi-dev libxkbcommon-dev xvfb clang
+
+      - name: Build library and examples (strict warnings)
+        run: make -j"$(nproc)" STRICT=1
+
+      - name: Run test suite under Xvfb
+        run: make check STRICT=1
+
+      - name: Amalgamation build and tests
+        run: |
+          make amalgamation STRICT=1
+          make check-amalg STRICT=1
+
+  sanitizers:
+    name: AddressSanitizer + UBSan
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # Keep frame pointers for useful sanitizer traces.
+      NC_SAN_FLAGS: "-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -g -O1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev \
+            libxi-dev libxkbcommon-dev xvfb
+
+      - name: Build tests with sanitizers
+        run: make -j"$(nproc)" tests CFLAGS="$NC_SAN_FLAGS" LDFLAGS="$NC_SAN_FLAGS"
+
+      - name: Run test suite
+        env:
+          LSAN_OPTIONS: suppressions=tests/lsan_suppressions.txt
+        # Leak detection stays ON; tests/lsan_suppressions.txt only hides
+        # the one-time allocations made by the system graphics/audio stack
+        # (Mesa/X11/ALSA report as "<unknown module>" with no Nocturne
+        # frames). Any leak Nocturne itself causes still fails the job.
+        run: |
+          make check CFLAGS="$NC_SAN_FLAGS" LDFLAGS="$NC_SAN_FLAGS"
+
+  valgrind:
+    name: Valgrind memcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev \
+            libxi-dev libxkbcommon-dev xvfb valgrind libc6-dbg
+
+      - name: Build tests
+        run: make -j"$(nproc)" tests
+
+      - name: Run test suite under valgrind
+        # Memcheck only (--leak-check=no): the system graphics stack leaks
+        # on process exit and is not ours to fix; ASan/LSan in the
+        # sanitizers job covers our leak checking with suppression of
+        # exactly that system noise.
+        run: |
+          make check NC_TEST_WRAPPER="valgrind --error-exitcode=99 --quiet --leak-check=no"
+
+  cmake:
+    name: CMake build + ctest + find_package
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev \
+            libxi-dev libxkbcommon-dev xvfb
+
+      - name: Configure and build
+        run: |
+          cmake -B build-cmake
+          cmake --build build-cmake -j"$(nproc)"
+
+      - name: ctest
+        run: ctest --test-dir build-cmake --output-on-failure
+
+      - name: Install and use find_package(Nocturne)
+        run: |
+          cmake --install build-cmake --prefix /tmp/nocturne-cmake
+          mkdir -p /tmp/nocturne-cmake-test
+          cat > /tmp/nocturne-cmake-test/CMakeLists.txt <<'EOF'
+          cmake_minimum_required(VERSION 3.13)
+          project(nocturne_consume C)
+          find_package(Nocturne 0.1 REQUIRED)
+          add_executable(consume main.c)
+          target_link_libraries(consume PRIVATE Nocturne::nocturne)
+          EOF
+          cat > /tmp/nocturne-cmake-test/main.c <<'EOF'
+          #include "nocturne.h"
+          int main(void)
+          {
+              if (!nc_open_window(64, 64, "install check"))
+                  return 1;
+              nc_close_window();
+              return 0;
+          }
+          EOF
+          cmake -S /tmp/nocturne-cmake-test -B /tmp/nocturne-cmake-test/build \
+                -DCMAKE_PREFIX_PATH=/tmp/nocturne-cmake
+          cmake --build /tmp/nocturne-cmake-test/build
+          xvfb-run -a /tmp/nocturne-cmake-test/build/consume
+
+  install:
+    name: make install + pkg-config round-trip
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev \
+            libxi-dev libxkbcommon-dev xvfb pkg-config
+
+      - name: Build and install to a local prefix
+        run: |
+          make -j"$(nproc)" STRICT=1
+          make install PREFIX=/tmp/nocturne-install
+
+      - name: Compile and run a game via pkg-config
+        run: |
+          cat > /tmp/install_check.c <<'EOF'
+          #include "nocturne.h"
+          int main(void)
+          {
+              if (!nc_open_window(64, 64, "install check"))
+                  return 1;
+              nc_close_window();
+              return 0;
+          }
+          EOF
+          export PKG_CONFIG_PATH=/tmp/nocturne-install/lib/pkgconfig
+          echo "pkg-config says: $(pkg-config --cflags --libs nocturne)"
+          test "$(pkg-config --modversion nocturne)" = \
+               "$(sed -n 's/^#define NC_VERSION_STRING "\(.*\)"/\1/p' nocturne.h)" \
+            || { echo "installed .pc version does not match nocturne.h"; exit 1; }
+          cc /tmp/install_check.c $(pkg-config --cflags --libs nocturne) -o /tmp/install_check
+          xvfb-run -a /tmp/install_check

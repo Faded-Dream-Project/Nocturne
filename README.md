@@ -4,6 +4,8 @@ Nocturne is a simple, easy-to-use C library for making 2D and 3D games, part of 
 It wants to feel like a small toolbox, not a framework: one window, one main
 loop, plain C99, and a naming scheme you can guess without looking it up.
 
+[![CI](https://github.com/Faded-Dream-Project/Nocturne/actions/workflows/ci.yml/badge.svg)](https://github.com/Faded-Dream-Project/Nocturne/actions/workflows/ci.yml)
+
 ## Status
 
 Nocturne is under active development in phases. What exists **right now**:
@@ -81,8 +83,30 @@ cmake -B build && cmake --build build
 Outputs land in `build/` (`build-cmake/` for CMake):
 
 - `build/libnocturne.a` — the library, bundling the vendored dependencies
+- `build/libnocturne_all.a` — the same, with all Nocturne code as one
+  translation unit (`make amalgamation`; see `nocturne_all.c`)
 - `build/examples/*` — one runnable example per feature
-- `make install PREFIX=...` installs `nocturne.h` and the library
+
+### Installing and using in your game
+
+```sh
+make install PREFIX=/usr/local        # or any prefix; sudo as needed
+```
+
+installs `nocturne.h` into `include/`, `libnocturne.a` into `lib/`, and a
+pkg-config file into `lib/pkgconfig/`. Then compile a game with:
+
+```sh
+cc my_game.c $(pkg-config --cflags --libs nocturne) -o my_game
+```
+
+CMake users can `find_package(Nocturne 0.1 REQUIRED)` and link
+`Nocturne::nocturne` (the install ships `NocturneConfig.cmake`). The
+single-file `nocturne_all.c` is also available if you prefer compiling
+Nocturne as one translation unit inside your own build.
+
+Prebuilt static libraries are attached to every tagged release under
+[Releases](https://github.com/Faded-Dream-Project/Nocturne/releases).
 
 ### Running the tests
 
@@ -144,7 +168,9 @@ src/                library implementation, one module per file
 examples/           one small program per feature
 tests/              headless-testable checks (run with `make check`)
 docs/API.md         full API tour
-tools/              generator for the built-in font atlas
+docs/CODE_STYLE.md  the code style the project follows
+docs/roadmap.md     project roadmap: phases, targets, risks
+nocturne_all.c      single-translation-unit build of the whole library
 third_party/        vendored GLFW, stb, miniaudio — see third_party/README.md
 ```
 
@@ -160,8 +186,22 @@ their licenses (see `third_party/README.md` for versions and links):
 OpenGL functions are loaded by Nocturne itself; no GL headers or loader
 library are needed on the build machine.
 
+## Roadmap
+
+The full roadmap — platforms, renderer backends, glTF, tilemaps, audio
+buses, and everything else planned through 1.0 and beyond — lives in
+[docs/roadmap.md](docs/roadmap.md).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). The short version: plain C99,
+one public header, safe by default, every feature ships with an example,
+a doc entry and tests, and warnings are errors.
+
 ## License
 
-**Not chosen yet.** Until a license is picked, treat Nocturne as
-all-rights-reserved; the vendored third-party libraries keep their own
-permissive licenses regardless.
+Nocturne is licensed under the **zlib license** — see [LICENSE](LICENSE).
+That is the same license as GLFW (and raylib), so Nocturne and its
+windowing layer never disagree on what you may do with them. The vendored
+third-party libraries keep their own permissive licenses (see
+[third_party/README.md](third_party/README.md)).

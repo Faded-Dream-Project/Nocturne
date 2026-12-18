@@ -1,0 +1,9 @@
+# LSan suppressions for Nocturne's sanitizer CI.
+#
+# The leaks reported by LeakSanitizer when running the tests under Xvfb all
+# come from one-time allocations inside the system graphics/audio stack
+# (Mesa swrast, X11, ALSA). Their stack traces contain no Nocturne frames
+# (they show as "<unknown module>"), they are shared by every GL app on
+# Linux, and we cannot fix them from Nocturne. Suppress them so the CI
+# signal stays on leaks Nocturne actually causes.
+leak:<unknown module>

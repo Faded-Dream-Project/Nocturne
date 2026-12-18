@@ -1,0 +1,19 @@
+# pkg-config file for Nocturne, installed to <prefix>/lib/pkgconfig/.
+# @prefix@, @version@ and the library list are filled in by `make install`.
+
+prefix=@prefix@
+exec_prefix=${prefix}
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: Nocturne
+Description: Small C99 game library for 2D and 3D games (Faded Dream Project)
+URL: https://github.com/Faded-Dream-Project/Nocturne
+Version: @version@
+Cflags: -I${includedir}
+
+# Nocturne ships a static archive only, so the system libraries it needs
+# (X11 windowing via the vendored GLFW) are listed here, not in
+# Libs.private: `cc game.c $(pkg-config --cflags --libs nocturne)` must
+# link out of the box.
+Libs: -L${libdir} -lnocturne -lX11 -lXrandr -lXcursor -lXinerama -lXi -lxkbcommon -lpthread -ldl -lm
