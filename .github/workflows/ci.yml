@@ -45,7 +45,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev \
-            libxi-dev libxkbcommon-dev xvfb clang
+            libxi-dev libxkbcommon-dev libwayland-dev xvfb clang
 
       - name: Build library and examples (strict warnings)
         run: make -j"$(nproc)" STRICT=1
@@ -212,7 +212,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev \
-            libxi-dev libxkbcommon-dev xvfb
+            libxi-dev libxkbcommon-dev libwayland-dev xvfb
 
       - name: Build tests with sanitizers
         run: make -j"$(nproc)" tests CFLAGS="$NC_SAN_FLAGS" LDFLAGS="$NC_SAN_FLAGS"
@@ -239,7 +239,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev \
-            libxi-dev libxkbcommon-dev xvfb valgrind libc6-dbg
+            libxi-dev libxkbcommon-dev libwayland-dev xvfb valgrind libc6-dbg
 
       - name: Build tests
         run: make -j"$(nproc)" tests
@@ -264,7 +264,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev \
-            libxi-dev libxkbcommon-dev xvfb
+            libxi-dev libxkbcommon-dev libwayland-dev xvfb
 
       - name: Configure and build
         run: |
@@ -312,7 +312,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev \
-            libxi-dev libxkbcommon-dev xvfb pkg-config
+            libxi-dev libxkbcommon-dev libwayland-dev xvfb pkg-config
 
       - name: Build and install to a local prefix
         run: |
