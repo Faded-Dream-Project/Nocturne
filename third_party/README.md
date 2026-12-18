@@ -24,8 +24,18 @@ else is original Nocturne code.
   DejaVu Sans (copyright Bitstream Vera / DejaVu project, license file at
   `third_party/licenses/DejaVuSans-LICENSE.txt`).
 
+## Local patches to vendored code
+
+- **glfw/src/nsgl_context.m**: `NSOpenGLPFAAccelerated` is only added to
+  the CGL pixel format request when `NOCTURNE_GL_ALLOW_SOFTWARE` is *not*
+  set. Virtualized macOS (the GitHub CI runners) has no accelerated
+  OpenGL renderer, and upstream GLFW then fails every window creation;
+  the env var opts into whatever renderer CGL offers. Re-apply when
+  updating GLFW.
+
 ## Updating
 
 Replace the directory contents with a newer upstream copy, keep the license
-files, and update the table above with the new version/commit. Nocturne code
+files, update the table above with the new version/commit, and re-apply
+the local patches listed above. Nocturne code
 must build cleanly against the new version before it is committed.

@@ -204,7 +204,14 @@ GLFWbool _glfwCreateContextNSGL(_GLFWwindow* window,
     NSOpenGLPixelFormatAttribute attribs[40];
     int index = 0;
 
-    ADD_ATTRIB(NSOpenGLPFAAccelerated);
+    // Nocturne vendored patch: upstream GLFW always requires a
+    // hardware-accelerated pixel format, but virtualized macOS machines
+    // (CI VMs, remote Macs) expose no accelerated OpenGL renderer, so
+    // window creation there fails with "Failed to find a suitable pixel
+    // format". With NOCTURNE_GL_ALLOW_SOFTWARE set, let CGL pick any
+    // renderer; without it the request is exactly what upstream sends.
+    if (getenv("NOCTURNE_GL_ALLOW_SOFTWARE") == NULL)
+        ADD_ATTRIB(NSOpenGLPFAAccelerated);
     ADD_ATTRIB(NSOpenGLPFAClosestPolicy);
 
     if (ctxconfig->nsgl.offline)

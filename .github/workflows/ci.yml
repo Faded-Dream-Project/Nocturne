@@ -132,6 +132,10 @@ jobs:
     name: macOS / clang (Cocoa + NSGL)
     runs-on: macos-latest
     timeout-minutes: 25
+    env:
+      # The VM has no accelerated OpenGL renderer; the vendored GLFW
+      # patch (see third_party/README.md) lets CGL pick another one.
+      NOCTURNE_GL_ALLOW_SOFTWARE: "1"
     steps:
       - uses: actions/checkout@v4
 

@@ -42,6 +42,10 @@ explicitly so FDGP games can migrate in small steps.
   zip. The legacy-compatible GL context the engine requests is exactly
   the 2.1-class context macOS provides without deprecation issues; a
   Metal backend remains future work (roadmap Phase 4+).
+- The vendored GLFW allows non-accelerated NSGL pixel formats when
+  `NOCTURNE_GL_ALLOW_SOFTWARE` is set (virtualized macOS - CI VMs,
+  remote Macs - has no accelerated OpenGL renderer and upstream GLFW
+  fails every window creation there; see `third_party/README.md`).
 - **The GL renderer is now logged** at window open
   (`OpenGL <version> (<renderer>)`). Every CI log therefore states its
   renderer — on the headless runners it is Mesa's llvmpipe software
