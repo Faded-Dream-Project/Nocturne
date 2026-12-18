@@ -33,6 +33,18 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Added (Phase 3 — platforms)
 
+- **Native Wayland support (alongside X11, runtime-selected):** the
+  Linux library now compiles GLFW's X11 and Wayland backends into one
+  binary; GLFW picks from the session at init (`XDG_SESSION_TYPE`,
+  `WAYLAND_DISPLAY` vs `DISPLAY`) and the engine logs the active
+  backend at window open. GL contexts come from GLX on X11 and EGL on
+  Wayland (dlopened by GLFW, no extra link dependencies); libdecor is
+  loaded at runtime when present, with GLFW's own decorations as the
+  fallback. The Wayland protocol bindings GLFW needs are pre-generated
+  into the vendored tree, so nothing new is needed at build time
+  beyond `libwayland-dev`. CI runs the full test suite against a real
+  headless compositor (weston), with `DISPLAY` unset so the Wayland
+  path itself is exercised.
 - **macOS support (Cocoa/NSGL):** `make` auto-detects macOS and builds
   the library, examples and test suite natively — Cocoa windows, NSGL
   contexts, CoreAudio through miniaudio, with GLFW's Objective-C sources
@@ -83,6 +95,11 @@ explicitly so FDGP games can migrate in small steps.
   aColor at slots 0..3, matching the vertex struct order), and the 2D
   and 3D pipelines share that one contract. Found via the new macOS CI
   job.
+- **Font loading no longer crashes without a window:** the font
+  entry points baked their atlas and touched the GL function table -
+  all NULLs when `nc_open_window` had failed - instead of bailing out
+  the way `nc_load_texture` already did. Found by the headless Wayland
+  run (window creation failure plus a continuing test).
 - **Audio devices that open but never run are now detected** and
   replaced by the silent null backend automatically. Virtualized
   macOS (the CI runners, some VDI hosts) exposes a CoreAudio HAL

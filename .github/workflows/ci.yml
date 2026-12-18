@@ -128,6 +128,38 @@ jobs:
           test "$N" -eq 16
           test "$(ls build-web/*.wasm | wc -l)" -eq 16
 
+  wayland:
+    name: Linux / Wayland (weston headless)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      # Phase 3 of the roadmap: the Linux library builds X11 and Wayland
+      # into one binary (GLFW picks at runtime). This job runs the whole
+      # test suite against a real compositor; DISPLAY stays unset, so
+      # the Wayland backend itself is exercised - nothing can silently
+      # fall back to XWayland. The engine's "windowing backend" log line
+      # confirms the path in the log.
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev \
+            libxi-dev libxkbcommon-dev libwayland-dev weston
+
+      - name: Build library and examples (strict warnings)
+        run: make -j"$(nproc)" STRICT=1
+
+      - name: Run test suite under headless weston
+        env:
+          XDG_RUNTIME_DIR: /tmp/xdg-run
+        run: |
+          mkdir -m 700 -p "$XDG_RUNTIME_DIR"
+          weston --backend=headless-backend.so --socket=wl-test --idle-time=0 &
+          sleep 2
+          WAYLAND_DISPLAY=wl-test make check STRICT=1
+
   macos:
     name: macOS / clang (Cocoa + NSGL)
     runs-on: macos-latest

@@ -26,12 +26,33 @@ else is original Nocturne code.
 
 ## Local patches to vendored code
 
+- **glfw/src/wl_init.c**: `wl_seat_get_version` is only called when a
+  seat was actually advertised. Compositors without input support
+  (weston's headless backend, used by the Wayland CI job) expose no
+  wl_seat and upstream dereferences NULL. Re-apply when updating GLFW.
 - **glfw/src/nsgl_context.m**: `NSOpenGLPFAAccelerated` is only added to
   the CGL pixel format request when `NOCTURNE_GL_ALLOW_SOFTWARE` is *not*
   set. Virtualized macOS (the GitHub CI runners) has no accelerated
   OpenGL renderer, and upstream GLFW then fails every window creation;
   the env var opts into whatever renderer CGL offers. Re-apply when
   updating GLFW.
+
+## Generated Wayland protocol files
+
+`glfw/src/*-client-protocol.h` and `*-client-protocol-code.h` are the
+Wayland protocol bindings GLFW's `wl_*.c` sources include. They were
+generated with `wayland-scanner` from:
+
+- `wayland.xml` (core) from Debian trixie's `libwayland-bin` 1.23.1
+- the `wayland-protocols` 1.44 XMLs: xdg-shell, viewporter,
+  fractional-scale-v1, xdg-activation-v1, xdg-decoration-unstable-v1,
+  relative-pointer-unstable-v1, pointer-constraints-unstable-v1,
+  idle-inhibit-unstable-v1
+
+They are committed so builds never need wayland-scanner or the XMLs
+(the Wayland backend must build wherever the X11 one does). Regenerate
+with `scripts/gen_wayland_protocols.sh` (edit the version notes there
+if the protocol set changes upstream).
 
 ## Updating
 

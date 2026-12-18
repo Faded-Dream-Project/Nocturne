@@ -853,7 +853,11 @@ int _glfwInitWayland(void)
         }
     }
 
-    if (wl_seat_get_version(_glfw.wl.seat) >= WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION)
+    // Nocturne vendored patch: compositors without input support (the
+    // headless weston backend used by CI) advertise no seat at all;
+    // upstream assumes one exists and calls wl_seat_get_version(NULL).
+    if (_glfw.wl.seat &&
+        wl_seat_get_version(_glfw.wl.seat) >= WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION)
     {
         _glfw.wl.keyRepeatTimerfd =
             timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);

@@ -83,9 +83,18 @@ EXE =
 endif
 
 ifeq ($(PLATFORM),linux)
-GLFW_PLATFORM_DEF = -D_GLFW_X11
-# Libraries the vendored windowing code links against on Linux/X11.
-LIBS = -lX11 -lXrandr -lXcursor -lXinerama -lXi -lxkbcommon -lpthread -ldl -lm
+# Both Linux window systems in one binary: GLFW picks X11 or Wayland at
+# init from the session environment (XDG_SESSION_TYPE / WAYLAND_DISPLAY
+# vs DISPLAY), see platform.c in the vendored GLFW. The Wayland protocol
+# headers GLFW includes are pre-generated in third_party/glfw/src/
+# (regen script in scripts/, versions in third_party/README.md).
+GLFW_PLATFORM_DEF = -D_GLFW_X11 -D_GLFW_WAYLAND
+# Libraries the vendored windowing code links against on Linux: the X11
+# set plus the Wayland client and cursor libraries. GL contexts come
+# from GLX (X11) and EGL (Wayland); GLFW dlopens libEGL itself when it
+# needs it, so it is not on the link line. libdecor is also dlopened
+# optionally at runtime.
+LIBS = -lX11 -lXrandr -lXcursor -lXinerama -lXi -lwayland-client -lwayland-cursor -lxkbcommon -lpthread -ldl -lm
 EXE =
 endif
 

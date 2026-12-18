@@ -209,7 +209,9 @@ look_at, `nc_vec3_transform`; helpers `nc_clamp`, `nc_lerp`,
 
 ## Platforms
 
-Nocturne builds for Linux/X11, macOS (Cocoa/NSGL, auto-detected by
+Nocturne builds for Linux (X11 and Wayland in one library; GLFW
+selects at runtime from the session, and the engine logs the choice as
+`windowing backend: x11|wayland`), macOS (Cocoa/NSGL, auto-detected by
 `make`), Windows (Win32/WGL, cross-compiled from Linux with MinGW via
 `make windows`) and the browser (Emscripten/WebGL2 via `make web`).
 Platform-conditional game code:

@@ -1,9 +1,10 @@
 #!/bin/bash
 # Run Nocturne's test programs. Tries, in order:
 #   1. on macOS: directly (the WindowServer is always there)
-#   2. the current $DISPLAY
-#   3. xvfb-run (needs xauth)
-#   4. a manually started Xvfb
+#   2. $WAYLAND_DISPLAY set: directly against that compositor
+#   3. the current $DISPLAY
+#   4. xvfb-run (needs xauth)
+#   5. a manually started Xvfb
 #
 # Usage: run_tests.sh [build-dir] [single-test-name]
 #
@@ -24,6 +25,12 @@ run_one()
     if [ "$(uname -s)" = "Darwin" ]; then
         # macOS has no $DISPLAY and no Xvfb, but the WindowServer runs
         # every GUI app - including GLFW windows - directly.
+        # shellcheck disable=SC2086
+        if [ -n "$WRAP" ]; then $WRAP "$@"; else "$@"; fi
+    elif [ -n "${WAYLAND_DISPLAY:-}" ]; then
+        # A Wayland compositor socket exists (e.g. weston headless):
+        # run against it; DISPLAY stays unset so nothing falls back to
+        # XWayland - the tests must exercise the Wayland path itself.
         # shellcheck disable=SC2086
         if [ -n "$WRAP" ]; then $WRAP "$@"; else "$@"; fi
     elif [ -n "${DISPLAY:-}" ]; then

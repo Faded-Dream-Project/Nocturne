@@ -85,6 +85,24 @@ bool nc_open_window(int width, int height, const char *title)
     }
     nc.initialized = true;
 
+    // Which window system is actually serving us? Logged so mixed
+    // X11/Wayland setups (and CI runs) can see the active backend.
+    {
+        int platform = glfwGetPlatform();
+        const char *backend = "unknown";
+        if (platform == GLFW_PLATFORM_X11)
+            backend = "x11";
+        else if (platform == GLFW_PLATFORM_WAYLAND)
+            backend = "wayland";
+        else if (platform == GLFW_PLATFORM_WIN32)
+            backend = "win32";
+        else if (platform == GLFW_PLATFORM_COCOA)
+            backend = "cocoa";
+        else if (platform == GLFW_PLATFORM_NULL)
+            backend = "web"; // the web build's GLFW-compatible shim
+        nc_log(NC_LOG_INFO, "windowing backend: %s", backend);
+    }
+
     // Default hints: legacy-compatible desktop OpenGL context (2.1+).
     // No version request means the driver gives us the newest compatible
     // profile, which is everywhere on Linux/Windows desktop GL.

@@ -15,7 +15,7 @@ Nocturne is under active development in phases (the full plan is the
 |---|---|---|
 | 1 | Foundation: window/input/timing, 2D drawing, audio, gamepads, 3D, images, examples and docs | **done** |
 | 2 | Make it usable by others: zlib license, CI on every push (gcc/clang, sanitizers, valgrind, CMake), install support (pkg-config + `find_package`), amalgamation build, release pipeline | **done** |
-| 3 | Platforms: Windows (MinGW), web (Emscripten/WebGL2), macOS (Cocoa/NSGL) and software rendering without a GPU — all in CI | **in progress** — Wayland and mobile pending |
+| 3 | Platforms: Windows (MinGW), web (Emscripten/WebGL2), macOS (Cocoa/NSGL), Linux X11 + Wayland in one binary, software rendering without a GPU — all in CI | **in progress** — mobile pending |
 | 4 | Renderer core and shaders: custom shaders with hot reload, render textures with depth, render statistics | **in progress** — backend abstraction, MSAA, instancing and post-processing pending |
 
 The public API is the single header `nocturne.h` — everything Nocturne offers
@@ -68,8 +68,15 @@ Requirements on Debian/Ubuntu (everything else is vendored):
 ```sh
 sudo apt install build-essential \
      libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev \
-     libxi-dev libxkbcommon-dev
+     libxi-dev libxkbcommon-dev libwayland-dev
 ```
+
+One build covers both Linux window systems: X11 and Wayland are
+compiled into the same library, and GLFW picks at runtime from the
+session (`XDG_SESSION_TYPE`, `WAYLAND_DISPLAY`/`DISPLAY`). The engine
+logs the active backend at window open
+(`windowing backend: x11` or `wayland`), and CI runs the full test
+suite against each of them separately.
 
 A CMake build is also provided for other setups:
 

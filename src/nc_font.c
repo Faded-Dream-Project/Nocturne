@@ -96,6 +96,11 @@ NcFont nc_load_font_ex(const char *path, int size, const int *codepoints, int co
         nc_log(NC_LOG_ERROR, "nc_load_font_ex: invalid arguments");
         return font;
     }
+    if (!nc.ready)
+    {
+        nc_log(NC_LOG_ERROR, "nc_load_font_ex: no window is open");
+        return font;
+    }
 
     unsigned char *ttf = nc__read_file(path, NULL);
     if (ttf == NULL)
@@ -249,6 +254,14 @@ NcFont nc_load_font_default(void)
 {
     if (nc__default_font.texture.id != 0)
         return nc__default_font; // load once, share
+    if (!nc.ready)
+    {
+        // The draw-text paths already handle "not even a default font";
+        // the important part is not touching the GL table with a
+        // failed/missing window (it would be all NULL).
+        nc_log(NC_LOG_ERROR, "nc_load_font_default: no window is open");
+        return nc__default_font;
+    }
 
     int w = NC_DEFAULT_FONT_ATLAS_W;
     int h = NC_DEFAULT_FONT_ATLAS_H;

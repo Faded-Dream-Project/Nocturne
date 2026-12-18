@@ -77,6 +77,11 @@ typedef char nc_webg_axes_offset_check[offsetof(GLFWgamepadstate, axes) == 16 ? 
 // Init / window
 //----------------------------------------------------------------------------------
 
+int glfwGetPlatform(void)
+{
+    return GLFW_PLATFORM_NULL; // nc_core.c logs this as the web backend
+}
+
 int glfwInit(void)
 {
     static bool inited = false;

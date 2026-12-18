@@ -54,7 +54,7 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 
 - [ ] **Windows** (MinGW and MSVC): GLFW Win32 config, WGL loader path, CI build. (MinGW cross-compile via `make windows` and its CI job are done; MSVC pending.)
 - [x] **macOS** (Intel + Apple Silicon): Cocoa/NSGL, core-profile GL. Plan the Metal path (see Phase 4) because Apple's GL is deprecated. (Done: Cocoa/NSGL via GLFW's Objective-C sources, auto-detected by `make`; CI runs the full test suite on Apple Silicon plus a universal arm64 + x86_64 build check; releases ship a universal artifact. The legacy 2.1-class context covers everything the engine uses, so no core-profile work was needed; Metal stays a Phase 4+ item.)
-- [ ] **Linux Wayland** (GLFW Wayland backend alongside X11) and a runtime choice between them.
+- [x] **Linux Wayland** (GLFW Wayland backend alongside X11) and a runtime choice between them. (Done: one library carries both backends, GLFW selects at init from the session, and the engine logs the active one; the Wayland protocol bindings are pre-generated in the vendored tree. CI runs the whole test suite against headless weston with `DISPLAY` unset, so the Wayland path itself — not XWayland — is what gets tested. Compositors without input support were fixed in the vendored GLFW: weston's headless backend advertises no seat.)
 - [x] **Web** via Emscripten (WebGL2 + WebAudio): the single biggest reach feature. Includes an in-browser example playground. (Done: `make web` builds every example plus the playground; input, audio, custom shaders and render textures all work in the browser; CI builds it on every push.)
 - [ ] **Raspberry Pi / ARM Linux** via GLES 3 (and DRM/KMS without a window system for kiosks and handhelds).
 - [ ] **Android** (NativeActivity, GLES 3, touch, lifecycle pause/resume).
@@ -208,7 +208,7 @@ Claims have to be measurable.
 ## Suggested order
 
 1. **Phase 2** (license, CI, releases). Cheap and blocks everything else. — Done.
-2. **Phase 3** (Windows, macOS, web first). Reach for FDGP games. — Windows (MinGW), web (Emscripten/WebGL2), macOS (Cocoa/NSGL), software rendering and release artifacts for all targets are done and in CI; Wayland and mobile remain.
+2. **Phase 3** (Windows, macOS, web first). Reach for FDGP games. — Windows (MinGW), web (Emscripten/WebGL2), macOS (Cocoa/NSGL), Linux X11+Wayland, software rendering and release artifacts for all targets are done and in CI; mobile remains.
 3. **Phase 4** (shaders and render textures). Largest technical gap vs raylib. — Started: custom shaders, render textures and render stats are in.
 4. **Phase 5 + 6** (glTF/animation, tilemaps/particles/atlases) as FDGP games demand them.
 5. **Phases 7–9** (audio, input, collision).
