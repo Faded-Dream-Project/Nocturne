@@ -8,18 +8,15 @@ loop, plain C99, and a naming scheme you can guess without looking it up.
 
 ## Status
 
-Nocturne is under active development in phases. What exists **right now**:
+Nocturne is under active development in phases (the full plan is the
+[roadmap](docs/roadmap.md)). What exists **right now**:
 
 | Phase | Area | Status |
 |---|---|---|
-| 1 | Window, OpenGL context, main loop, timing, FPS control | **done** |
-| 1 | Keyboard and mouse input (state + pressed/released edges) | **done** |
-| 1 | Logging, basic math helpers (vectors, colors) | **done** |
-| 2 | 2D drawing: shapes, textures, sprites, text, 2D camera | **done** |
-| 3 | Audio: sound effects, music streaming | **done** |
-| 4 | Gamepad input (buttons, axes, connect/disconnect) | **done** |
-| 5 | 3D: camera, primitives, meshes, models, lighting | **done** |
-| 6 | Full example set, docs, polish | **done** (examples cover every feature; see the table below) |
+| 1 | Foundation: window/input/timing, 2D drawing, audio, gamepads, 3D, images, examples and docs | **done** |
+| 2 | Make it usable by others: zlib license, CI on every push (gcc/clang, sanitizers, valgrind, CMake), install support (pkg-config + `find_package`), amalgamation build, release pipeline | **done** |
+| 3 | Platforms: Windows via MinGW cross-compile + CI | **in progress** — macOS, Wayland, web, mobile and the software renderer pending |
+| 4 | Renderer core and shaders: custom shaders with hot reload, render textures with depth, render statistics | **in progress** — backend abstraction, MSAA, instancing and post-processing pending |
 
 The public API is the single header `nocturne.h` — everything Nocturne offers
 is declared there, documented inline.
@@ -93,7 +90,7 @@ make windows
 Outputs land in `build-windows/` (`*.exe`, linked fully static: no MinGW
 runtime DLLs need to ship with the game). The same build runs in CI on
 every push. Running the test binaries themselves on Windows still needs a
-Windows machine — see `docs/roadmap.md` (Phase 8) for what is left there.
+Windows machine — see `docs/roadmap.md` (Phase 3) for what is left there.
 
 Outputs land in `build/` (`build-cmake/` for CMake):
 

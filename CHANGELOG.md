@@ -10,7 +10,7 @@ explicitly so FDGP games can migrate in small steps.
 
 ## [Unreleased]
 
-### Added (Phase 9 — renderer core and shaders)
+### Added (Phase 4 — renderer core and shaders)
 
 - **Custom shaders:** `nc_load_shader` (files) / `nc_load_shader_from_string`,
   `nc_unload_shader`, `nc_get_shader_location`, uniform setters
@@ -28,10 +28,10 @@ explicitly so FDGP games can migrate in small steps.
   like any other texture (no manual flipping).
 - **Render statistics:** `nc_get_render_stats` — draw calls, triangles,
   vertices and batch state changes per frame.
-- New test suite `tests/test_shader.c` (38 pixel-verified checks), new
+- New test suite `tests/test_shader.c` (40 pixel-verified checks), new
   examples `15_shaders.c` and `16_render_texture.c`.
 
-### Added (Phase 8 — platforms)
+### Added (Phase 3 — platforms)
 
 - **Windows cross-compile from Linux (MinGW-w64):** `make windows` builds
   `libnocturne.a`, all 14 examples and all 5 test programs as static
@@ -49,27 +49,27 @@ explicitly so FDGP games can migrate in small steps.
 
 ## [0.1.0] - 2026-12-18
 
-First tagged release: the phase 1–6 feature set (~6,900 lines of C99,
-14 examples, 127 tests) plus everything phase 7 added to make the library
-usable by others.
+First versioned snapshot: the Foundation phase (~6,900 lines of C99,
+14 examples, 127 tests) plus everything Phase 2 (make it usable by others)
+added on top.
 
 ### Added
 
-- **Phase 1:** window and OpenGL context, main loop, timing, FPS control,
+- **Foundation (window/input):** window and OpenGL context, main loop, timing, FPS control,
   keyboard and mouse input (state + pressed/released edges), logging,
   vector/matrix/color math.
-- **Phase 2:** 2D drawing — batched shapes, textures, sprites, TTF font
+- **Foundation (2D):** 2D drawing — batched shapes, textures, sprites, TTF font
   baking plus a built-in font, `NcCamera2D`, scissor clipping, blend modes.
-- **Phase 3:** audio — sound effects (WAV/MP3/FLAC/OGG via miniaudio and
+- **Foundation (audio):** sound effects (WAV/MP3/FLAC/OGG via miniaudio and
   stb_vorbis), music streaming, volume/pitch/pan, sounds from raw PCM.
-- **Phase 4:** gamepad input — up to 16 pads, buttons, axes with deadzone,
+- **Foundation (gamepads):** up to 16 pads, buttons, axes with deadzone,
   hotplug callback.
-- **Phase 5:** 3D — `NcCamera3D`, primitives, generated meshes, OBJ models,
+- **Foundation (3D):** `NcCamera3D`, primitives, generated meshes, OBJ models,
   Blinn-Phong lighting with 8 light slots.
-- **Phase 6:** 14 examples covering every feature, `docs/API.md`, Makefile
-  and CMake builds, 127 tests (rendering verified by pixel readback, audio
-  by state machines).
-- **Phase 7 — licensing, CI, install:**
+- **Foundation (examples/docs):** 14 examples covering every feature,
+  `docs/API.md`, Makefile and CMake builds, 127 tests (rendering verified
+  by pixel readback, audio by state machines).
+- **Phase 2 — licensing, CI, install:**
   - zlib `LICENSE` (same as GLFW and raylib: no friction for anyone).
   - Continuous integration on every push and pull request (GitHub Actions):
     `make check` under Xvfb with gcc and clang, strict warnings
@@ -84,7 +84,8 @@ usable by others.
     `make check-amalg` runs the full test suite against it).
   - Release workflow: pushing a `v*` tag builds and publishes prebuilt
     static libraries (release fails if the tag does not match
-    `NC_VERSION_STRING`).
+    `NC_VERSION_STRING`). Per project decision the first tag ships only
+    when the whole roadmap is complete, so none exists yet.
   - `CONTRIBUTING.md`, issue and pull-request templates,
     `docs/CODE_STYLE.md`, `docs/roadmap.md`.
 

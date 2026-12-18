@@ -2,11 +2,11 @@
 
 **Mission:** Nocturne becomes the engine behind every Faded Dream Games Project (FDGP) game, and the best small C game library available: smaller, faster, safer, better tested and better documented than raylib, on every platform FDGP ships to.
 
-This roadmap starts from where the code is today (phases 1–6, ~6,900 lines of C99, 14 examples, 127 tests) and lists what has to exist for that to be true.
+This roadmap starts from where the code is today (the Foundation phase: ~6,900 lines of C99, 14 examples, 127 tests) and lists what has to exist for that to be true.
 
 ---
 
-## 0. Ground rules
+## Ground rules
 
 These decide which features get built and how.
 
@@ -19,7 +19,7 @@ These decide which features get built and how.
 
 ---
 
-## 1. Foundation (done)
+## Phase 1 — Foundation (done)
 
 - [x] Window, OpenGL context, main loop, timing, FPS control
 - [x] Keyboard, mouse (state + pressed/released edges), gamepad (16 pads, deadzone, hotplug callback)
@@ -32,60 +32,60 @@ These decide which features get built and how.
 
 ---
 
-## 2. Phase 7 — Make it usable by others (1.0 blockers)
+## Phase 2 — Make it usable by others (1.0 blockers) (done)
 
 Nothing else matters if the library can't be legally used or reliably built.
 
-- [ ] **Pick a license.** Recommended: zlib (same as raylib and GLFW, so no friction for FDGP or third parties). Add `LICENSE`.
-- [ ] **CI on every push** (GitHub Actions): build + `make check` under Xvfb for Linux (gcc and clang), later Windows and macOS.
-- [ ] Compiler hardening in CI: `-Wall -Wextra -Wpedantic -Werror`, AddressSanitizer, UBSan, valgrind on tests.
-- [ ] Semantic versioning, `NC_VERSION_*` macros, `CHANGELOG.md`, git tags, GitHub Releases with prebuilt static libs.
-- [ ] `CONTRIBUTING.md`, issue and PR templates, code style doc.
-- [ ] Install support: `pkg-config` file, CMake `find_package(Nocturne)` config, `make install` verified.
-- [ ] Single-file "amalgamation" build option (`nocturne_all.c`) so a game can compile Nocturne as one translation unit.
+- [x] **Pick a license.** zlib (same as raylib and GLFW, so no friction for FDGP or third parties). `LICENSE` added.
+- [x] **CI on every push** (GitHub Actions): build + `make check` under Xvfb for Linux (gcc and clang), later Windows and macOS.
+- [x] Compiler hardening in CI: `-Wall -Wextra -Wpedantic -Werror`, AddressSanitizer, UBSan, valgrind on tests.
+- [x] Semantic versioning, `NC_VERSION_*` macros, `CHANGELOG.md`, git tags, GitHub Releases with prebuilt static libs. (Release workflow in place; per project decision the first tag ships only when every phase of this roadmap is complete.)
+- [x] `CONTRIBUTING.md`, issue and PR templates, code style doc.
+- [x] Install support: `pkg-config` file, CMake `find_package(Nocturne)` config, `make install` verified.
+- [x] Single-file "amalgamation" build option (`nocturne_all.c`) so a game can compile Nocturne as one translation unit.
 
-**Exit criteria:** a stranger can clone, build and run all examples on Linux, with a license, in under 2 minutes.
+**Exit criteria:** a stranger can clone, build and run all examples on Linux, with a license, in under 2 minutes. — Met; the CI install job performs exactly this round-trip on every push.
 
 ---
 
-## 3. Phase 8 — Platforms
+## Phase 3 — Platforms
 
 raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same reach.
 
-- [ ] **Windows** (MinGW and MSVC): GLFW Win32 config, WGL loader path, CI build.
-- [ ] **macOS** (Intel + Apple Silicon): Cocoa/NSGL, core-profile GL. Plan the Metal path (see Phase 9) because Apple's GL is deprecated.
+- [ ] **Windows** (MinGW and MSVC): GLFW Win32 config, WGL loader path, CI build. (MinGW cross-compile via `make windows` and its CI job are done; MSVC pending.)
+- [ ] **macOS** (Intel + Apple Silicon): Cocoa/NSGL, core-profile GL. Plan the Metal path (see Phase 4) because Apple's GL is deprecated.
 - [ ] **Linux Wayland** (GLFW Wayland backend alongside X11) and a runtime choice between them.
 - [ ] **Web** via Emscripten (WebGL2 + WebAudio): the single biggest reach feature. Includes an in-browser example playground.
 - [ ] **Raspberry Pi / ARM Linux** via GLES 3 (and DRM/KMS without a window system for kiosks and handhelds).
 - [ ] **Android** (NativeActivity, GLES 3, touch, lifecycle pause/resume).
 - [ ] **iOS** (Metal backend, touch, lifecycle).
-- [ ] Cross-compile recipes for Linux→Windows (MinGW) and CI-built release artifacts for all targets.
+- [ ] Cross-compile recipes for Linux→Windows (MinGW) and CI-built release artifacts for all targets. (The Linux→Windows recipe and its CI artifacts exist; the other targets are pending.)
 - [ ] **Software renderer fallback** so games run with no GPU/driver (VMs, CI, old hardware). Also used for deterministic rendering tests.
 
 **Exit criteria:** every example builds and runs on Linux, Windows, macOS and the web, with CI proof.
 
 ---
 
-## 4. Phase 9 — Renderer core and shaders
+## Phase 4 — Renderer core and shaders
 
-Today Nocturne has one hard-coded shader for lighting and a batched 2D pipeline. raylib exposes much more.
+The first items are done — custom shaders, render textures and render statistics. The rest of this phase is what raylib still exposes that Nocturne does not.
 
 - [ ] **Renderer backend abstraction** (`nc_gfx_*` internal layer). GL 3.3 core, GLES 3 and WebGL2 first. Leave room for Vulkan, Metal and D3D11 later.
-- [ ] **Custom shaders:** `nc_load_shader(vs, fs)` (files and strings), uniform setters, `nc_begin_shader_mode` / `nc_end_shader_mode`, shader hot reload in debug builds.
-- [ ] **Render textures** (offscreen targets) with depth, plus resolve for MSAA.
-- [ ] MSAA, anisotropic filtering, mipmaps, texture wrapping modes, compressed textures (BC/ETC/ASTC), cubemaps.
+- [x] **Custom shaders:** `nc_load_shader(vs, fs)` (files and strings), uniform setters, `nc_begin_shader_mode` / `nc_end_shader_mode`, shader hot reload in debug builds.
+- [x] **Render textures** (offscreen targets) with sampleable depth.
+- [ ] MSAA (including render-texture resolve), anisotropic filtering, mipmaps, texture wrapping modes, compressed textures (BC/ETC/ASTC), cubemaps.
 - [ ] More blend modes (premultiplied alpha, subtract, custom blend functions), depth/stencil/cull controls, wireframe mode.
 - [ ] **Instanced drawing** and mesh batching for 3D and particles.
 - [ ] Post-processing helpers (full-screen pass API) and a few shipped effects (bloom, FXAA, vignette, CRT).
 - [ ] Window features: resizable/fullscreen/borderless toggle, multiple monitors, DPI scaling, window icon, `NC_FLAG_*` configuration, high-refresh and adaptive vsync, letterboxed virtual resolution.
 - [ ] **Vulkan, Metal and D3D11 backends** (beyond raylib's scope): better performance and first-class support on Apple and Windows.
-- [ ] Draw call, triangle and state-change counters (`nc_get_render_stats()`).
+- [x] Draw call, triangle and state-change counters (`nc_get_render_stats()`).
 
 **Exit criteria:** a shader-based example (water, CRT, outline) and a render-texture example (minimap, mirror) run on every platform.
 
 ---
 
-## 5. Phase 10 — 3D assets, materials, animation
+## Phase 5 — 3D assets, materials, animation
 
 - [ ] **glTF 2.0 / GLB loader** (meshes, materials, textures, node hierarchy, cameras). This is the modern interchange format and the main 3D gap today.
 - [ ] **Skeletal animation:** skinning (GPU), animation clips, blending, state machines, root motion.
@@ -102,7 +102,7 @@ Today Nocturne has one hard-coded shader for lighting and a batched 2D pipeline.
 
 ---
 
-## 6. Phase 11 — 2D toolkit
+## Phase 6 — 2D toolkit
 
 - [ ] **Sprite atlases** and sprite-sheet animation (`NcAnimation`, frame events, flip/loop/ping-pong).
 - [ ] **Tilemaps:** Tiled (`.tmj`/`.tmx`) import, layers, animated tiles, auto culling, collisions from tile data.
@@ -115,7 +115,7 @@ Today Nocturne has one hard-coded shader for lighting and a batched 2D pipeline.
 
 ---
 
-## 7. Phase 12 — Audio
+## Phase 7 — Audio
 
 - [ ] More formats: tracker modules (XM, MOD), Opus; keep WAV/MP3/FLAC/OGG.
 - [ ] **Mixer buses / groups** (music, sfx, voice) with per-bus volume, mute and effects.
@@ -127,7 +127,7 @@ Today Nocturne has one hard-coded shader for lighting and a batched 2D pipeline.
 
 ---
 
-## 8. Phase 13 — Input and windowing
+## Phase 8 — Input and windowing
 
 - [ ] **Touch and gestures** (tap, drag, pinch, swipe, rotate) on mobile and touch screens.
 - [ ] Text input with UTF-8, IME support, clipboard, drag-and-drop files.
@@ -139,7 +139,7 @@ Today Nocturne has one hard-coded shader for lighting and a batched 2D pipeline.
 
 ---
 
-## 9. Phase 14 — Collision and physics
+## Phase 9 — Collision and physics
 
 - [ ] 2D and 3D collision tests: point/rect/circle/box/sphere/capsule/triangle, ray and sweep queries.
 - [ ] Spatial structures: uniform grid, quadtree, BVH, with query APIs.
@@ -148,7 +148,7 @@ Today Nocturne has one hard-coded shader for lighting and a batched 2D pipeline.
 
 ---
 
-## 10. Phase 15 — Beyond raylib: game-level systems
+## Phase 10 — Beyond raylib: game-level systems
 
 This is where Nocturne goes past a graphics/input/audio library and gives FDGP games what raylib users have to build or hunt for themselves.
 
@@ -168,7 +168,7 @@ This is where Nocturne goes past a graphics/input/audio library and gives FDGP g
 
 ---
 
-## 11. Phase 16 — Docs, tooling, ecosystem
+## Phase 11 — Docs, tooling, ecosystem
 
 raylib's biggest lead is not code, it is a decade of community. This phase is how to close that gap deliberately.
 
@@ -184,21 +184,7 @@ raylib's biggest lead is not code, it is a decade of community. This phase is ho
 
 ---
 
-## 12. Phase 17 — Migrating FDGP games
-
-Replace the engine in every FDGP repo one game at a time, without freezing development.
-
-- [ ] Inventory every FDGP game repo: engine used, platforms shipped, features relied on (list in `docs/migration/INVENTORY.md`).
-- [ ] **Compatibility header** (`nocturne_raylib_compat.h`) mapping common raylib calls to Nocturne (`DrawRectangle` → `nc_draw_rectangle`, etc.) so games can move in steps rather than all at once. Intended to be temporary.
-- [ ] **Migration guide:** a table of raylib function → Nocturne function, with gaps marked as issues.
-- [ ] Pick a **pilot game**, migrate it end to end, and file every missing feature it hits back into this roadmap.
-- [ ] Per-game migration checklist: builds on all shipped platforms, no regressions in frame time, same or smaller binary, input and save data still working.
-- [ ] Tag the Nocturne **1.0** release only after the pilot game ships on it.
-- [ ] Retire the old engine from each repo only after its game ships a release on Nocturne.
-
----
-
-## 13. Targets: what "better than raylib" means
+## Targets: what "better than raylib" means
 
 Claims have to be measurable.
 
@@ -210,7 +196,7 @@ Claims have to be measurable.
 | Shaders | yes | yes, with hot reload and a post-processing API |
 | Audio | multi-format, streams, effects hooks | the same, plus mixer buses, built-in DSP and 3D spatial audio |
 | UI | optional raygui | FDK integration, debug overlay, console |
-| Tests | few automated | 127 now, aim for 1,000+ including pixel-verified rendering on every platform |
+| Tests | few automated | 167 now, aim for 1,000+ including pixel-verified rendering on every platform |
 | Safety | C, manual care | no-crash-on-bad-input guarantee, sanitizers in CI, fuzzing for file loaders |
 | Tooling | examples, cheatsheet | profiler, asset packer, hot reload, deterministic replay |
 | Docs | cheatsheet, examples, wiki | generated reference, tutorials, 100+ examples, web playground |
@@ -219,23 +205,22 @@ Claims have to be measurable.
 
 ---
 
-## 14. Suggested order
+## Suggested order
 
-1. **Phase 7** (license, CI, releases). Cheap and blocks everything else.
-2. **Phase 8** (Windows, macOS, web first). Reach for FDGP games.
-3. **Phase 9** (shaders and render textures). Largest technical gap vs raylib.
-4. **Phase 17 inventory + pilot game** in parallel from here. Real games find real gaps faster than any roadmap.
-5. **Phase 10 + 11** (glTF/animation, tilemaps/particles/atlases) as the pilot demands.
-6. **Phases 12–14** (audio, input, collision).
-7. **Phase 15** (FDK bridge, debug tools, asset system) as the main differentiators.
-8. **Phase 16** continuously; docs and examples ship with each phase, not after.
-9. **1.0** after the pilot FDGP game ships; migrate the rest.
+1. **Phase 2** (license, CI, releases). Cheap and blocks everything else. — Done.
+2. **Phase 3** (Windows, macOS, web first). Reach for FDGP games. — Started: the Windows MinGW cross-compile runs in CI.
+3. **Phase 4** (shaders and render textures). Largest technical gap vs raylib. — Started: custom shaders, render textures and render stats are in.
+4. **Phase 5 + 6** (glTF/animation, tilemaps/particles/atlases) as FDGP games demand them.
+5. **Phases 7–9** (audio, input, collision).
+6. **Phase 10** (FDK bridge, debug tools, asset system) as the main differentiators.
+7. **Phase 11** continuously; docs and examples ship with each phase, not after.
+8. **1.0** once FDGP games ship on Nocturne.
 
 ---
 
-## 15. Risks
+## Risks
 
-- **Scope.** This list is years of work. A single maintainer cannot deliver all of it quickly, so the pilot game decides what gets built first, and optional modules (physics, networking, scripting) stay optional.
+- **Scope.** This list is years of work. A single maintainer cannot deliver all of it quickly, so FDGP games decide what gets built first, and optional modules (physics, networking, scripting) stay optional.
 - **Ecosystem gap.** raylib's community, bindings and tutorials come from time, not code. Examples, docs and the web playground are the way to close it.
 - **Multiple backends.** Vulkan/Metal/D3D multiply testing cost. Do them only after the GL/GLES/WebGL2 backend is stable and the abstraction layer has survived the shader and render-texture work.
 - **Breaking changes** before 1.0 will hurt FDGP games already migrated. Track them in the changelog and keep the compat layer working.

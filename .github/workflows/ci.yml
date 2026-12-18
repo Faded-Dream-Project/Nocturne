@@ -65,10 +65,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
 
-      # Phase 8 of the roadmap: Linux -> Windows cross-compile. Builds the
+      # Phase 3 of the roadmap: Linux -> Windows cross-compile. Builds the
       # library, all examples and the test programs as static Win32/WGL
       # executables. The binaries cannot run on the Linux runner; running
-      # the tests on Windows is future work (see docs/roadmap.md, Phase 8).
+      # the tests on Windows is future work (see docs/roadmap.md, Phase 3).
       - name: Cross-compile for Windows
         run: make windows STRICT=1
 

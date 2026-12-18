@@ -1,7 +1,7 @@
 # Contributing to Nocturne
 
 Thanks for wanting to help. Nocturne is a small library on purpose: before
-anything else, read the [ground rules](roadmap.md#0-ground-rules) in the
+anything else, read the [ground rules](roadmap.md#ground-rules) in the
 roadmap — plain C99, one public header, safe by default, every feature
 ships with an example, a doc entry and tests. If a change breaks one of
 those, it will not be merged no matter how good it looks.

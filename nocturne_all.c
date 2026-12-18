@@ -34,5 +34,6 @@
 #include "src/nc_math.c"
 #include "src/nc_mesh.c"
 #include "src/nc_shapes2d.c"
+#include "src/nc_shader.c"
 #include "src/nc_texture.c"
 #include "src/nc_window.c"
