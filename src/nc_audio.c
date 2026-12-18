@@ -18,11 +18,13 @@
 
 #include <miniaudio.h>
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #ifdef __EMSCRIPTEN__
+#include <emscripten.h> // emscripten_get_now for the null-backend music clock
 // The device probe below is not compiled for the web: WebAudio stays
 // suspended until the first user gesture and would fail it.
 #else
@@ -63,11 +65,43 @@ typedef struct NcSoundData {
 typedef struct NcMusicData {
     ma_sound sound;
     bool loaded;
+    // The null backend is silent, and on some systems (GitHub's macOS
+    // runners) its mixing thread never delivers frames at all - so
+    // music position there is tracked from a wall clock instead,
+    // anchored by the play/pause/seek calls below.
+    double clock_at_start; // monotonic seconds when playback last (re)started
+    double pos_at_start;   // music position at that moment
     struct NcMusicData *next;
 } NcMusicData;
 
 static NcSoundData *nc__sounds = NULL;
 static NcMusicData *nc__musics = NULL;
+
+// True when the audio engine ended up on the silent null backend.
+static bool nc_audio_null = false;
+
+// Monotonic seconds for the null backend's wall-clock position.
+static double nc__audio_clock(void)
+{
+#ifdef __EMSCRIPTEN__
+    return emscripten_get_now() / 1000.0;
+#elif defined(_WIN32)
+    return (double)GetTickCount64() / 1000.0;
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+#endif
+}
+
+// Effective wall-clock position of a music track (null backend).
+static double nc__music_clock_pos(const NcMusicData *data)
+{
+    double pos = data->pos_at_start;
+    if (ma_sound_is_playing(&data->sound))
+        pos += nc__audio_clock() - data->clock_at_start;
+    return pos;
+}
 
 #ifndef __EMSCRIPTEN__
 // Coarse millisecond sleep for the device probe below (the frame
@@ -142,6 +176,7 @@ void nc_init_audio(void)
         if (result == MA_SUCCESS)
         {
             nc_audio_ready = true;
+            nc_audio_null = true;
             nc_log(NC_LOG_WARNING,
                    "no audio device found; running silently (null backend)");
             return;
@@ -503,6 +538,8 @@ void nc_play_music(NcMusic music)
         return;
     ma_sound_seek_to_second(&data->sound, 0);
     ma_sound_start(&data->sound);
+    data->pos_at_start = 0.0;
+    data->clock_at_start = nc__audio_clock();
 }
 
 void nc_stop_music(NcMusic music)
@@ -510,6 +547,8 @@ void nc_stop_music(NcMusic music)
     NcMusicData *data = nc__music_data(music);
     if (data == NULL)
         return;
+    data->pos_at_start = 0.0;
+    data->clock_at_start = 0.0;
     ma_sound_stop(&data->sound);
     ma_sound_seek_to_second(&data->sound, 0);
 }
@@ -519,6 +558,8 @@ void nc_pause_music(NcMusic music)
     NcMusicData *data = nc__music_data(music);
     if (data == NULL)
         return;
+    data->pos_at_start = nc__music_clock_pos(data);
+    data->clock_at_start = 0.0;
     ma_sound_stop(&data->sound);
 }
 
@@ -527,6 +568,7 @@ void nc_resume_music(NcMusic music)
     NcMusicData *data = nc__music_data(music);
     if (data == NULL)
         return;
+    data->clock_at_start = nc__audio_clock();
     ma_sound_start(&data->sound);
 }
 
@@ -580,6 +622,25 @@ float nc_get_music_time_played(NcMusic music)
     float seconds = 0.0f;
     if (data == NULL)
         return seconds;
+    if (nc_audio_null)
+    {
+        // Silent null backend: the position is defined by when the
+        // play/pause/seek calls happened (some systems - GitHub's
+        // macOS runners - never deliver frames on this backend, so
+        // miniaudio's cursor cannot be trusted there).
+        double pos = nc__music_clock_pos(data);
+        float lengthf = 0.0f;
+        ma_sound_get_length_in_seconds(&data->sound, &lengthf);
+        double length = (double)lengthf;
+        if (length > 0.0)
+        {
+            if (ma_sound_is_looping(&data->sound))
+                pos = fmod(pos, length);
+            else if (pos > length)
+                pos = length;
+        }
+        return (float)pos;
+    }
     ma_sound_get_cursor_in_seconds(&data->sound, &seconds);
     return seconds;
 }
@@ -602,4 +663,7 @@ void nc_seek_music(NcMusic music, float seconds)
     if (seconds < 0.0f)
         seconds = 0.0f;
     ma_sound_seek_to_second(&data->sound, (double)seconds);
+    // Re-anchor the null backend's wall-clock position.
+    data->pos_at_start = (double)seconds;
+    data->clock_at_start = nc__audio_clock();
 }

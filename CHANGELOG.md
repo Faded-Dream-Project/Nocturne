@@ -100,6 +100,14 @@ explicitly so FDGP games can migrate in small steps.
   all NULLs when `nc_open_window` had failed - instead of bailing out
   the way `nc_load_texture` already did. Found by the headless Wayland
   run (window creation failure plus a continuing test).
+- **Music position on the silent null backend now tracks a wall
+  clock.** miniaudio's null device is driven by a generic worker
+  thread, and on GitHub's macOS runners that thread never delivers
+  frames - engine time advanced but every music cursor sat at 0 (the
+  last failing macOS CI check). The engine now anchors play/pause/
+  seek on a monotonic clock whenever it is on the null backend, so
+  positions are exact and platform-independent; real devices keep
+  miniaudio's own cursor.
 - **Audio devices that open but never run are now detected** and
   replaced by the silent null backend automatically. Virtualized
   macOS (the CI runners, some VDI hosts) exposes a CoreAudio HAL
