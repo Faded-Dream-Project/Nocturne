@@ -17,7 +17,8 @@
 # needed; NC flags always include -Wall -Wextra for Nocturne's own code.
 # STRICT=1 adds -Wpedantic -Werror (what CI enforces). AMALG=1 swaps the
 # per-module objects for the single-TU nocturne_all.c build. PLATFORM
-# selects the target: linux (default), windows or web.
+# selects the target: linux (default on Linux), macos (default on macOS),
+# windows or web; `make windows` and `make web` pass it for you.
 #
 # On Debian/Ubuntu the cross compiler comes from:
 #   sudo apt install gcc-mingw-w64-x86-64
@@ -29,8 +30,15 @@ BUILD   ?= build
 
 # Platform selection. GLFW compiles the sources for every platform and
 # keeps only the one named by the define, so the same file list builds
-# the X11 or the Win32 backend.
-PLATFORM ?= linux
+# the X11, Win32 or Cocoa backend. Linux and macOS are auto-detected;
+# windows and web are cross builds passed in by `make windows`/`make web`.
+# (No parens in the $(shell ...): the `)` in `Darwin)` would end make's
+# own parse of the expression.)
+PLATFORM ?= $(shell uname -s | grep -q Darwin && echo macos || echo linux)
+
+# Each platform block below is self-contained (no `else ifeq` chains:
+# Apple still ships GNU make 3.81), and a typo in PLATFORM is an error
+# instead of silently building Linux.
 
 ifeq ($(PLATFORM),windows)
 CROSS   ?= x86_64-w64-mingw32
@@ -44,7 +52,9 @@ LIBS = -lopengl32 -lgdi32 -luser32 -lshell32 -limm32 -lole32 -loleaut32 -luuid -
 # Fully static binaries: no MinGW runtime DLLs to ship next to the game.
 LDFLAGS += -static
 EXE = .exe
-else ifeq ($(PLATFORM),web)
+endif
+
+ifeq ($(PLATFORM),web)
 CC = emcc
 AR = emar
 BUILD := build-web
@@ -58,11 +68,29 @@ EXE =
 LDFLAGS += -sASYNCIFY -sALLOW_MEMORY_GROWTH=1 -sFORCE_FILESYSTEM=1 \
            -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 \
            --js-library src/nc_webg.js
-else
+endif
+
+ifeq ($(PLATFORM),macos)
+GLFW_PLATFORM_DEF = -D_GLFW_COCOA
+# macOS system frameworks: Cocoa windows + events, IOKit joysticks and
+# monitors, CoreVideo display modes, and the CoreAudio frameworks
+# miniaudio's default backend links against. GL entry points come
+# through the NSGL context (glfwGetProcAddress), so no OpenGL link line.
+LIBS = -framework Cocoa -framework IOKit -framework CoreFoundation \
+       -framework CoreVideo -framework CoreAudio -framework AudioUnit \
+       -framework AudioToolbox
+EXE =
+endif
+
+ifeq ($(PLATFORM),linux)
 GLFW_PLATFORM_DEF = -D_GLFW_X11
 # Libraries the vendored windowing code links against on Linux/X11.
 LIBS = -lX11 -lXrandr -lXcursor -lXinerama -lXi -lxkbcommon -lpthread -ldl -lm
 EXE =
+endif
+
+ifneq ($(PLATFORM),$(filter $(PLATFORM),linux macos windows web))
+$(error unknown PLATFORM '$(PLATFORM)': expected linux, macos, windows or web)
 endif
 
 # Nocturne's own code: strict C99, all warnings.
@@ -91,6 +119,15 @@ NC_SRC := $(filter-out src/nc_webg.c,$(NC_SRC))
 endif
 NC_OBJ   := $(NC_SRC:src/%.c=$(BUILD)/nc/%.o)
 GLFW_OBJ := $(GLFW_SRC:third_party/glfw/src/%.c=$(BUILD)/glfw/%.o)
+
+# GLFW's Cocoa backend is written in Objective-C (cocoa_*.m,
+# nsgl_context.m); only macOS compiles them, with the same muted flags.
+ifeq ($(PLATFORM),macos)
+GLFW_M_SRC := $(wildcard third_party/glfw/src/*.m)
+else
+GLFW_M_SRC :=
+endif
+GLFW_MOBJ := $(GLFW_M_SRC:third_party/glfw/src/%.m=$(BUILD)/glfw/%.o)
 
 # Amalgamation: all of Nocturne compiled as one translation unit
 # (nocturne_all.c). With AMALG=1 the library archive is built from that
@@ -177,14 +214,14 @@ check-amalg: amalgamation
 
 # The single archive bundles Nocturne + the vendored GLFW objects, so games
 # only ever link -lnocturne (plus the system libraries above).
-$(BUILD)/libnocturne.a: $(NC_OBJ) $(GLFW_OBJ) $(MA_OBJ)
+$(BUILD)/libnocturne.a: $(NC_OBJ) $(GLFW_OBJ) $(GLFW_MOBJ) $(MA_OBJ)
 	@mkdir -p $(BUILD)
-	$(AR) rcs $@ $(NC_OBJ) $(GLFW_OBJ) $(MA_OBJ)
+	$(AR) rcs $@ $(NC_OBJ) $(GLFW_OBJ) $(GLFW_MOBJ) $(MA_OBJ)
 
 # Same, but Nocturne's code comes from the one-TU object.
-$(BUILD)/libnocturne_all.a: $(AMALG_OBJ) $(GLFW_OBJ) $(MA_OBJ)
+$(BUILD)/libnocturne_all.a: $(AMALG_OBJ) $(GLFW_OBJ) $(GLFW_MOBJ) $(MA_OBJ)
 	@mkdir -p $(BUILD)
-	$(AR) rcs $@ $(AMALG_OBJ) $(GLFW_OBJ) $(MA_OBJ)
+	$(AR) rcs $@ $(AMALG_OBJ) $(GLFW_OBJ) $(GLFW_MOBJ) $(MA_OBJ)
 
 $(BUILD)/nc/%.o: src/%.c
 	@mkdir -p $(BUILD)/nc
@@ -195,6 +232,10 @@ $(BUILD)/nc/nocturne_all.o: nocturne_all.c $(NC_SRC) $(wildcard src/*.h)
 	$(CC) $(NC_FLAGS) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/glfw/%.o: third_party/glfw/src/%.c
+	@mkdir -p $(BUILD)/glfw
+	$(CC) $(GLFW_FLAGS) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/glfw/%.o: third_party/glfw/src/%.m
 	@mkdir -p $(BUILD)/glfw
 	$(CC) $(GLFW_FLAGS) $(CFLAGS) -c $< -o $@
 

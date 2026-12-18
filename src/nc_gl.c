@@ -121,7 +121,10 @@ bool nc__gl_load(void)
 
     const char *version = (const char *)nc_gl.GetString(0x1F02 /* GL_VERSION */);
     if (version)
-        nc_log(NC_LOG_INFO, "OpenGL %s", version);
+    {
+        const char *renderer = (const char *)nc_gl.GetString(0x1F01 /* GL_RENDERER */);
+        nc_log(NC_LOG_INFO, "OpenGL %s (%s)", version, renderer ? renderer : "?");
+    }
 
     return true;
 }

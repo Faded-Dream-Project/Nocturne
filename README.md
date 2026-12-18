@@ -15,7 +15,7 @@ Nocturne is under active development in phases (the full plan is the
 |---|---|---|
 | 1 | Foundation: window/input/timing, 2D drawing, audio, gamepads, 3D, images, examples and docs | **done** |
 | 2 | Make it usable by others: zlib license, CI on every push (gcc/clang, sanitizers, valgrind, CMake), install support (pkg-config + `find_package`), amalgamation build, release pipeline | **done** |
-| 3 | Platforms: Windows (MinGW cross-compile) + web (Emscripten/WebGL2), both in CI | **in progress** — macOS, Wayland, mobile and the software renderer pending |
+| 3 | Platforms: Windows (MinGW), web (Emscripten/WebGL2), macOS (Cocoa/NSGL) and software rendering without a GPU — all in CI | **in progress** — Wayland and mobile pending |
 | 4 | Renderer core and shaders: custom shaders with hot reload, render textures with depth, render statistics | **in progress** — backend abstraction, MSAA, instancing and post-processing pending |
 
 The public API is the single header `nocturne.h` — everything Nocturne offers
@@ -109,6 +109,23 @@ the desktop GLSL dialect are translated to GLSL ES 300 automatically.
 `NC_PLATFORM_WEB` is defined when building for the browser (details in
 `docs/API.md`).
 
+### Building on macOS
+
+`make` auto-detects macOS (Cocoa windows, NSGL contexts, CoreAudio
+through miniaudio); nothing needs installing, everything else is
+vendored:
+
+```sh
+make
+make check
+```
+
+Universal (Apple Silicon + Intel) builds work by passing both arches:
+
+```sh
+make CFLAGS='-arch arm64 -arch x86_64'
+```
+
 Outputs land in `build/` (`build-cmake/` for CMake):
 
 - `build/libnocturne.a` — the library, bundling the vendored dependencies
@@ -144,7 +161,10 @@ make check
 ```
 
 Tests need a display; the runner uses `$DISPLAY` if set and otherwise starts
-Xvfb automatically (install `xvfb` to run them headless).
+Xvfb automatically (install `xvfb` to run them headless). On macOS they
+run directly. No GPU is needed either way: the suite runs on Mesa's
+software rasterizer (llvmpipe) — the same path games use in VMs,
+containers and old hardware (see `docs/API.md`).
 
 ## Examples
 

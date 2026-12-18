@@ -111,3 +111,88 @@ jobs:
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
           gh release upload "$TAG" dist/nocturne-*.tar.gz --clobber
+
+  # macOS artifact: universal (arm64 + x86_64) static library and
+  # examples (roadmap Phase 3). Mirrors the CI macos job's universal
+  # build check.
+  macos:
+    name: macOS artifacts (universal)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify the tag matches nocturne.h
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          HEADER_VERSION="$(sed -n 's/^#define NC_VERSION_STRING "\(.*\)"/\1/p' nocturne.h)"
+          if [ "$TAG" != "v$HEADER_VERSION" ]; then
+            echo "tag $TAG does not match nocturne.h version $HEADER_VERSION" >&2
+            exit 1
+          fi
+
+      - name: Build (strict, arm64 + x86_64)
+        run: make -j3 STRICT=1 CFLAGS='-arch arm64 -arch x86_64'
+
+      - name: Package
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          DIST="dist/nocturne-$TAG-macos-universal"
+          mkdir -p "$DIST/include"
+          cp build/libnocturne.a "$DIST/"
+          cp nocturne.h "$DIST/"
+          cp -r build/examples "$DIST/examples"
+          cp LICENSE README.md CHANGELOG.md "$DIST/"
+          tar -C dist -czf "dist/nocturne-$TAG-macos-universal.tar.gz" "nocturne-$TAG-macos-universal"
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          gh release upload "$TAG" dist/nocturne-*.tar.gz --clobber
+
+  # Web artifact: every example as a browser page plus the playground
+  # (roadmap Phase 3). Mirrors the CI web build.
+  web:
+    name: Web playground artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache emsdk
+        uses: actions/cache@v4
+        with:
+          path: ~/emsdk
+          key: emsdk-7.0.5
+
+      - name: Install Emscripten 7.0.5
+        run: |
+          if [ ! -x "$HOME/emsdk/upstream/emscripten/emcc" ]; then
+            git clone -q --depth 1 https://github.com/emscripten-core/emsdk.git "$HOME/emsdk"
+            "$HOME/emsdk/emsdk" install 7.0.5
+          fi
+          "$HOME/emsdk/emsdk" activate 7.0.5
+          echo "$HOME/emsdk/upstream/emscripten" >> "$GITHUB_PATH"
+
+      - name: Build all examples and the playground
+        run: make web STRICT=1
+
+      - name: Package
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          DIST="dist/nocturne-$TAG-web"
+          mkdir -p "$DIST"
+          cp -r build-web "$DIST/playground"
+          printf 'Nocturne %s web build.\n\nUnzip, then serve with any static file server\n(e.g. python3 -m http.server -d playground) and open\nhttp://localhost:8000\n' "$TAG" > "$DIST/README.txt"
+          (cd dist && zip -rq "nocturne-$TAG-web.zip" "nocturne-$TAG-web")
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          gh release upload "$TAG" dist/nocturne-*.zip --clobber

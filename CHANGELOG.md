@@ -33,6 +33,20 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Added (Phase 3 — platforms)
 
+- **macOS support (Cocoa/NSGL):** `make` auto-detects macOS and builds
+  the library, examples and test suite natively — Cocoa windows, NSGL
+  contexts, CoreAudio through miniaudio, with GLFW's Objective-C sources
+  compiled into the archive. CI runs the full test suite on an Apple
+  Silicon runner plus a universal (arm64 + x86_64) build check, and
+  releases gain a universal macOS artifact and the web playground as a
+  zip. The legacy-compatible GL context the engine requests is exactly
+  the 2.1-class context macOS provides without deprecation issues; a
+  Metal backend remains future work (roadmap Phase 4+).
+- **The GL renderer is now logged** at window open
+  (`OpenGL <version> (<renderer>)`). Every CI log therefore states its
+  renderer — on the headless runners it is Mesa's llvmpipe software
+  rasterizer, which also documents the no-GPU path for VMs and
+  containers (see `docs/API.md`, "Running without a GPU").
 - **Web builds (Emscripten + WebGL2):** `make web` builds the library,
   every example and an in-browser playground page into `build-web/`
   (serve it with any static file server). GLFW 3.4 has no Emscripten

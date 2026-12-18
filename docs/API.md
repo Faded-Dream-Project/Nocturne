@@ -209,9 +209,10 @@ look_at, `nc_vec3_transform`; helpers `nc_clamp`, `nc_lerp`,
 
 ## Platforms
 
-Nocturne builds for Linux/X11, Windows (Win32/WGL, cross-compiled from
-Linux with MinGW via `make windows`) and the browser
-(Emscripten/WebGL2 via `make web`). Platform-conditional game code:
+Nocturne builds for Linux/X11, macOS (Cocoa/NSGL, auto-detected by
+`make`), Windows (Win32/WGL, cross-compiled from Linux with MinGW via
+`make windows`) and the browser (Emscripten/WebGL2 via `make web`).
+Platform-conditional game code:
 
 | Macro | Defined when |
 |---|---|
@@ -232,6 +233,15 @@ Notes for the web build:
   gesture (a click or key press), as their autoplay policies require.
 - Files written to `/tmp` (scratch assets, screenshots) live in the
   in-memory filesystem; screenshots are not saved to the user's disk.
+
+### Running without a GPU
+
+Nocturne needs any OpenGL 2.1-class driver — including software ones.
+On Mesa systems (Linux) the llvmpipe software rasterizer runs the whole
+engine with no GPU at all, which is also how the test suite runs in CI
+(under Xvfb) and how games work in VMs and containers. The renderer in
+use is logged at window open (`OpenGL <version> (<renderer>)`), and the
+pixel-readback render tests are deterministic under llvmpipe.
 
 ## Shaders, render textures, render stats (0.2.0)
 

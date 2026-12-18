@@ -1,8 +1,9 @@
 #!/bin/bash
 # Run Nocturne's test programs. Tries, in order:
-#   1. the current $DISPLAY
-#   2. xvfb-run (needs xauth)
-#   3. a manually started Xvfb
+#   1. on macOS: directly (the WindowServer is always there)
+#   2. the current $DISPLAY
+#   3. xvfb-run (needs xauth)
+#   4. a manually started Xvfb
 #
 # Usage: run_tests.sh [build-dir] [single-test-name]
 #
@@ -20,7 +21,12 @@ WRAP="${NC_TEST_WRAPPER:-}"
 
 run_one()
 {
-    if [ -n "${DISPLAY:-}" ]; then
+    if [ "$(uname -s)" = "Darwin" ]; then
+        # macOS has no $DISPLAY and no Xvfb, but the WindowServer runs
+        # every GUI app - including GLFW windows - directly.
+        # shellcheck disable=SC2086
+        if [ -n "$WRAP" ]; then $WRAP "$@"; else "$@"; fi
+    elif [ -n "${DISPLAY:-}" ]; then
         # shellcheck disable=SC2086
         if [ -n "$WRAP" ]; then $WRAP "$@"; else "$@"; fi
     elif command -v xvfb-run >/dev/null 2>&1 && command -v xauth >/dev/null 2>&1; then

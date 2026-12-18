@@ -6,6 +6,8 @@
 #   windows    - MinGW-w64 cross-compile of library, examples, tests
 #   web        - Emscripten/WebGL2 build of the library, every example
 #                and the playground page
+#   macos      - native Cocoa/NSGL build + full test suite on Apple
+#                Silicon, plus a universal (arm64 + x86_64) build check
 #   sanitizers - AddressSanitizer + UBSan on the test suite
 #   valgrind   - memcheck on the test suite
 #   cmake      - the CMake build, ctest, and a find_package(Nocturne)
@@ -125,6 +127,39 @@ jobs:
           echo "example pages: $N"
           test "$N" -eq 16
           test "$(ls build-web/*.wasm | wc -l)" -eq 16
+
+  macos:
+    name: macOS / clang (Cocoa + NSGL)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      # Phase 3 of the roadmap: native macOS build (Cocoa windows, NSGL
+      # contexts, CoreAudio through miniaudio). The platform is picked
+      # automatically from uname, so plain `make` builds it. Apple's
+      # OpenGL is deprecated but the legacy 2.1-class context is exactly
+      # the GL the engine targets (see docs/roadmap.md Phase 3).
+      - name: Build library and examples (strict warnings)
+        run: |
+          make --version | head -1
+          make -j3 STRICT=1
+
+      - name: Run test suite
+        run: make check STRICT=1
+
+      - name: Amalgamation build and tests
+        run: |
+          make amalgamation STRICT=1
+          make check-amalg STRICT=1
+
+      # One archive that covers both Apple Silicon and Intel Macs.
+      - name: Universal (arm64 + x86_64) build check
+        run: |
+          make clean
+          make -j3 STRICT=1 CFLAGS='-arch arm64 -arch x86_64' BUILD=build-universal
+          file build-universal/examples/01_hello_window | grep -q arm64
+          file build-universal/examples/01_hello_window | grep -q x86_64
 
   sanitizers:
     name: AddressSanitizer + UBSan

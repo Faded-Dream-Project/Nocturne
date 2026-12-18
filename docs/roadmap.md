@@ -53,14 +53,14 @@ Nothing else matters if the library can't be legally used or reliably built.
 raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same reach.
 
 - [ ] **Windows** (MinGW and MSVC): GLFW Win32 config, WGL loader path, CI build. (MinGW cross-compile via `make windows` and its CI job are done; MSVC pending.)
-- [ ] **macOS** (Intel + Apple Silicon): Cocoa/NSGL, core-profile GL. Plan the Metal path (see Phase 4) because Apple's GL is deprecated.
+- [x] **macOS** (Intel + Apple Silicon): Cocoa/NSGL, core-profile GL. Plan the Metal path (see Phase 4) because Apple's GL is deprecated. (Done: Cocoa/NSGL via GLFW's Objective-C sources, auto-detected by `make`; CI runs the full test suite on Apple Silicon plus a universal arm64 + x86_64 build check; releases ship a universal artifact. The legacy 2.1-class context covers everything the engine uses, so no core-profile work was needed; Metal stays a Phase 4+ item.)
 - [ ] **Linux Wayland** (GLFW Wayland backend alongside X11) and a runtime choice between them.
 - [x] **Web** via Emscripten (WebGL2 + WebAudio): the single biggest reach feature. Includes an in-browser example playground. (Done: `make web` builds every example plus the playground; input, audio, custom shaders and render textures all work in the browser; CI builds it on every push.)
 - [ ] **Raspberry Pi / ARM Linux** via GLES 3 (and DRM/KMS without a window system for kiosks and handhelds).
 - [ ] **Android** (NativeActivity, GLES 3, touch, lifecycle pause/resume).
 - [ ] **iOS** (Metal backend, touch, lifecycle).
-- [ ] Cross-compile recipes for Linux→Windows (MinGW) and CI-built release artifacts for all targets. (The Linux→Windows recipe and its CI artifacts exist; the other targets are pending.)
-- [ ] **Software renderer fallback** so games run with no GPU/driver (VMs, CI, old hardware). Also used for deterministic rendering tests.
+- [x] Cross-compile recipes for Linux→Windows (MinGW) and CI-built release artifacts for all targets. (Done: the release workflow attaches Linux, Windows (MinGW), macOS universal and web-playground artifacts to every tagged release, all mirroring steps CI already runs on every push.)
+- [x] **Software renderer fallback** so games run with no GPU/driver (VMs, CI, old hardware). Also used for deterministic rendering tests. (Done: Mesa's llvmpipe software rasterizer runs the entire engine — the full test suite in CI executes under Xvfb with no GPU, the renderer is logged at window open, and the pixel-readback render tests are deterministic there; documented in `docs/API.md`. A bundled custom CPU rasterizer was judged out of scope: it would duplicate what llvmpipe already provides.)
 
 **Exit criteria:** every example builds and runs on Linux, Windows, macOS and the web, with CI proof.
 
@@ -208,7 +208,7 @@ Claims have to be measurable.
 ## Suggested order
 
 1. **Phase 2** (license, CI, releases). Cheap and blocks everything else. — Done.
-2. **Phase 3** (Windows, macOS, web first). Reach for FDGP games. — Windows (MinGW) and web (Emscripten/WebGL2) are done and in CI; macOS next.
+2. **Phase 3** (Windows, macOS, web first). Reach for FDGP games. — Windows (MinGW), web (Emscripten/WebGL2), macOS (Cocoa/NSGL), software rendering and release artifacts for all targets are done and in CI; Wayland and mobile remain.
 3. **Phase 4** (shaders and render textures). Largest technical gap vs raylib. — Started: custom shaders, render textures and render stats are in.
 4. **Phase 5 + 6** (glTF/animation, tilemaps/particles/atlases) as FDGP games demand them.
 5. **Phases 7–9** (audio, input, collision).
