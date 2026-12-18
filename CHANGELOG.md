@@ -33,6 +33,19 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Added (Phase 3 — platforms)
 
+- **Web builds (Emscripten + WebGL2):** `make web` builds the library,
+  every example and an in-browser playground page into `build-web/`
+  (serve it with any static file server). GLFW 3.4 has no Emscripten
+  backend, so the web build compiles a drop-in shim (`src/nc_webg.c` +
+  `src/nc_webg.js`) over the canvas, DOM events and
+  `navigator.getGamepads()` instead — desktop platforms keep the
+  vendored GLFW, and game code compiles for both unchanged. The blocking
+  game loop works under `-sASYNCIFY`, desktop-GLSL shaders are
+  translated to GLSL ES 300 on the fly, audio runs on miniaudio's
+  WebAudio backend, and `NC_PLATFORM_WEB` is defined for browser builds.
+  All 16 examples were verified in a real (headless) browser: rendering,
+  input edges, 60 FPS pacing, WebAudio init. CI builds the pages on
+  every push.
 - **Windows cross-compile from Linux (MinGW-w64):** `make windows` builds
   `libnocturne.a`, all 14 examples and all 5 test programs as static
   Win32/WGL executables in `build-windows/` (strict warnings, no MinGW
@@ -40,6 +53,22 @@ explicitly so FDGP games can migrate in small steps.
   a `nocturne-<tag>-windows-x64` tarball with the static library and
   example executables. Running the tests on a real Windows machine is the
   remaining step (tracked in the roadmap).
+
+### Fixed
+
+- **Input edges were erased before game code could read them** (all
+  platforms): the previous-frame keyboard/mouse/gamepad state was
+  committed at the end of `nc_end_drawing()`, so `nc_key_pressed()` and
+  friends were always false for input read after `nc_end_drawing()`.
+  The commit now happens at the start of each frame's poll, keeping
+  edges visible for the whole frame. Found by the web port's browser
+  tests (`examples/02_input_basics.c` had never printed a single key,
+  on desktop either).
+- The mouse wheel callback was never registered with GLFW, so
+  `nc_get_mouse_wheel()` always returned 0 outside the test suite.
+- CI's Windows smoke check compared stale counts in a `[ a ] && [ b ]`
+  form that cannot fail a step under `set -e`; it now uses standalone
+  `test` lines with current counts.
 
 ### Changed
 

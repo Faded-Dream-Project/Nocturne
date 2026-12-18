@@ -36,4 +36,5 @@
 #include "src/nc_shapes2d.c"
 #include "src/nc_shader.c"
 #include "src/nc_texture.c"
+#include "src/nc_webg.c" // web only: no-op on desktop platforms
 #include "src/nc_window.c"

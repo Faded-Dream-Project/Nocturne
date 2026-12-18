@@ -15,7 +15,7 @@ Nocturne is under active development in phases (the full plan is the
 |---|---|---|
 | 1 | Foundation: window/input/timing, 2D drawing, audio, gamepads, 3D, images, examples and docs | **done** |
 | 2 | Make it usable by others: zlib license, CI on every push (gcc/clang, sanitizers, valgrind, CMake), install support (pkg-config + `find_package`), amalgamation build, release pipeline | **done** |
-| 3 | Platforms: Windows via MinGW cross-compile + CI | **in progress** — macOS, Wayland, web, mobile and the software renderer pending |
+| 3 | Platforms: Windows (MinGW cross-compile) + web (Emscripten/WebGL2), both in CI | **in progress** — macOS, Wayland, mobile and the software renderer pending |
 | 4 | Renderer core and shaders: custom shaders with hot reload, render textures with depth, render statistics | **in progress** — backend abstraction, MSAA, instancing and post-processing pending |
 
 The public API is the single header `nocturne.h` — everything Nocturne offers
@@ -91,6 +91,23 @@ Outputs land in `build-windows/` (`*.exe`, linked fully static: no MinGW
 runtime DLLs need to ship with the game). The same build runs in CI on
 every push. Running the test binaries themselves on Windows still needs a
 Windows machine — see `docs/roadmap.md` (Phase 3) for what is left there.
+
+### Building for the browser (Emscripten)
+
+With the [Emscripten SDK](https://emscripten.org/) installed, one target
+builds the library, every example and a playground page as WebGL2 browser
+pages:
+
+```sh
+make web
+python3 -m http.server -d build-web   # then open http://localhost:8000
+```
+
+The same example source compiles for desktop and web unchanged: the
+blocking game loop keeps working in the browser, and shaders written in
+the desktop GLSL dialect are translated to GLSL ES 300 automatically.
+`NC_PLATFORM_WEB` is defined when building for the browser (details in
+`docs/API.md`).
 
 Outputs land in `build/` (`build-cmake/` for CMake):
 

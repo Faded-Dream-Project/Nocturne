@@ -8,6 +8,8 @@
 #   make amalgamation   build build/libnocturne_all.a (single-TU Nocturne)
 #   make check-amalg   run the test suite against the amalgamation build
 #   make windows    cross-compile everything for Windows (MinGW-w64)
+#   make web        build the library, all examples and a playground page
+#                   as browser pages (Emscripten/WebGL2) into build-web/
 #   make install    install to PREFIX (default /usr/local) + pkg-config file
 #   make clean      remove build/
 #
@@ -15,7 +17,7 @@
 # needed; NC flags always include -Wall -Wextra for Nocturne's own code.
 # STRICT=1 adds -Wpedantic -Werror (what CI enforces). AMALG=1 swaps the
 # per-module objects for the single-TU nocturne_all.c build. PLATFORM
-# selects the target: linux (default) or windows.
+# selects the target: linux (default), windows or web.
 #
 # On Debian/Ubuntu the cross compiler comes from:
 #   sudo apt install gcc-mingw-w64-x86-64
@@ -42,6 +44,20 @@ LIBS = -lopengl32 -lgdi32 -luser32 -lshell32 -limm32 -lole32 -loleaut32 -luuid -
 # Fully static binaries: no MinGW runtime DLLs to ship next to the game.
 LDFLAGS += -static
 EXE = .exe
+else ifeq ($(PLATFORM),web)
+CC = emcc
+AR = emar
+BUILD := build-web
+GLFW_PLATFORM_DEF = # no GLFW sources: src/nc_webg.c is the web backend
+LIBS =
+EXE =
+# The browser owns the main thread: ASYNCIFY lets the frame limiter's
+# sleep and miniaudio's WebAudio init yield to the event loop, which is
+# what makes the plain blocking game loop work in a browser. The WebGL2
+# context is created in nc_webg.c; the canvas events are in nc_webg.js.
+LDFLAGS += -sASYNCIFY -sALLOW_MEMORY_GROWTH=1 -sFORCE_FILESYSTEM=1 \
+           -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 \
+           --js-library src/nc_webg.js
 else
 GLFW_PLATFORM_DEF = -D_GLFW_X11
 # Libraries the vendored windowing code links against on Linux/X11.
@@ -64,6 +80,15 @@ GLFW_FLAGS = $(GLFW_PLATFORM_DEF) -w -O2 -Ithird_party/glfw/include -Ithird_part
 
 NC_SRC   := $(wildcard src/*.c)
 GLFW_SRC := $(wildcard third_party/glfw/src/*.c)
+
+# The web backend replaces GLFW entirely (src/nc_webg.c + src/nc_webg.js).
+# On every other platform nc_webg.c is a no-op that is kept out of the
+# build, so it never lands in desktop archives.
+ifeq ($(PLATFORM),web)
+GLFW_SRC :=
+else
+NC_SRC := $(filter-out src/nc_webg.c,$(NC_SRC))
+endif
 NC_OBJ   := $(NC_SRC:src/%.c=$(BUILD)/nc/%.o)
 GLFW_OBJ := $(GLFW_SRC:third_party/glfw/src/%.c=$(BUILD)/glfw/%.o)
 
@@ -83,10 +108,34 @@ MA_FLAGS = -w -O2 -Ithird_party/stb -Ithird_party/miniaudio
 EXAMPLE_SRC := $(wildcard examples/*.c)
 EXAMPLE_BIN := $(EXAMPLE_SRC:examples/%.c=$(BUILD)/examples/%$(EXE))
 
+ifeq ($(PLATFORM),web)
+# Web pages sit flat in build-web/, next to the playground index.
+EXAMPLE_BIN := $(EXAMPLE_SRC:examples/%.c=$(BUILD)/%.html)
+endif
+
 TEST_SRC := $(wildcard tests/test_*.c)
 TEST_BIN := $(TEST_SRC:tests/%.c=$(BUILD)/tests/%$(EXE))
 
-.PHONY: all lib examples tests check amalgamation check-amalg windows install clean
+# Web pages for every example + the playground index (`make web`).
+WEB_DIR := build-web
+
+# Link one example as a browser page: library + ASYNCIFY/WebGL2 flags
+# (the LDFLAGS in the web branch above) + the Nocturne canvas shell.
+ifeq ($(PLATFORM),web)
+$(WEB_DIR)/%.html: examples/%.c $(BUILD)/libnocturne.a web/shell.html src/nc_webg.js
+	@mkdir -p $(WEB_DIR)
+	$(CC) $(NC_FLAGS) $< $(BUILD)/libnocturne.a $(LDFLAGS) $(LIBS) \
+	      --shell-file web/shell.html -o $@
+endif
+
+# The playground lists every built example (manifest generated from the
+# pages above) and runs the selected one in an iframe.
+$(WEB_DIR)/index.html: $(EXAMPLE_BIN) web/playground.html web/make_manifest.py
+	cp web/playground.html $@
+	python3 web/make_manifest.py $(WEB_DIR) > $(WEB_DIR)/manifest.json
+	@echo "web playground + $(words $(EXAMPLE_BIN)) example pages in $(WEB_DIR)/"
+
+.PHONY: all lib examples tests check amalgamation check-amalg windows web install clean
 
 all: lib examples
 
@@ -105,6 +154,12 @@ check: tests
 # a Windows machine.
 windows:
 	$(MAKE) PLATFORM=windows STRICT=$(STRICT) all tests
+
+# Build the library, all examples and the playground index as browser
+# pages (Emscripten/WebGL2); serve them with any static file server,
+# e.g.  python3 -m http.server -d build-web
+web:
+	$(MAKE) PLATFORM=web STRICT=$(STRICT) $(WEB_DIR)/index.html
 
 # Build the single-translation-unit archive (nocturne_all.c + vendored
 # GLFW + miniaudio). A game links against it exactly like libnocturne.a.

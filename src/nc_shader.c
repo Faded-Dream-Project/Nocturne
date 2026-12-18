@@ -426,12 +426,18 @@ NcRenderTexture nc_load_render_texture(int width, int height)
     nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
     // Depth target as a texture, so shaders can sample it later (shadow
-    // maps, depth fog). GL_DEPTH_COMPONENT is universally supported.
+    // maps, depth fog). GL_DEPTH_COMPONENT is universally supported on
+    // desktop; WebGL2 additionally requires the *sized* variant.
     unsigned int depth = 0;
     nc_gl.GenTextures(1, &depth);
     nc_gl.BindTexture(GL_TEXTURE_2D, depth);
+#ifdef __EMSCRIPTEN__
+    nc_gl.TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0,
+                     GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
+#else
     nc_gl.TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, width, height, 0,
                      GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
+#endif
     nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);

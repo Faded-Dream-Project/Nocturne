@@ -93,7 +93,6 @@ void nc__poll_gamepads(void);
 
 // End-of-frame edge bookkeeping (like keyboard/mouse); called from
 // nc_end_drawing.
-void nc__gamepad_end_frame(void);
 
 // GLFW joystick connect/disconnect callback.
 void nc__glfw_joystick_callback(int jid, int event);

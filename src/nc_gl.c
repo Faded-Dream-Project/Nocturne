@@ -130,12 +130,145 @@ bool nc__gl_load(void)
 // Shared GL helpers
 //----------------------------------------------------------------------------------
 
+#ifdef __EMSCRIPTEN__
+//----------------------------------------------------------------------------------
+// Desktop GLSL -> GLSL ES 300 (WebGL2)
+//----------------------------------------------------------------------------------
+
+// WebGL2 only accepts GLSL ES 300, while Nocturne's shaders - and the
+// shaders games hand to nc_load_shader() - are written in the desktop
+// dialect (implicit 120, or an explicit "#version 330 core"). The
+// differences in that dialect are a small fixed set, so the same source
+// strings are translated here instead of maintaining two shader copies:
+//   * any #version line  -> "#version 300 es" + precision statements
+//   * gl_FragColor      -> a declared out variable (gone in ES 300)
+//   * attribute/varying -> in/out
+//   * texture2D()       -> texture()
+// Everything else (uniforms, mat4, layout locations) already matches.
+static bool nc__glsl_isident(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_';
+}
+
+// Returns a malloc'd ES 300 translation of `src`, or NULL on allocation
+// failure (the caller then falls back to the original and lets the
+// shader compiler produce the error).
+static char *nc__glsl_to_es(const char *src, bool fragment)
+{
+    if (src == NULL)
+        return NULL;
+
+    // Drop a leading #version directive (and any blank lines before it).
+    const char *body = src;
+    while (*body == '\n' || *body == '\r' || *body == ' ' || *body == '\t')
+        body++;
+    if (strncmp(body, "#version", 8) == 0)
+    {
+        while (*body != '\0' && *body != '\n')
+            body++;
+        if (*body == '\n')
+            body++;
+    }
+
+    // Does the fragment shader use gl_FragColor? If not, it already
+    // declares its own output (330-style) and must not get ours on top:
+    // two outs at location 0 would fail to link.
+    bool frag_color = false;
+    if (fragment)
+    {
+        for (const char *p = body; *p != '\0'; p++)
+            if (strncmp(p, "gl_FragColor", 12) == 0 && !nc__glsl_isident(p[-1]) &&
+                !nc__glsl_isident(p[12]))
+            {
+                frag_color = true;
+                break;
+            }
+    }
+
+    // Every rewrite is shorter than the word it replaces, so the prefix
+    // plus the body always fits in this much.
+    char *out = (char *)malloc(strlen(body) + 160);
+    if (out == NULL)
+        return NULL;
+    char *dst = out;
+
+    dst += sprintf(dst, "#version 300 es\n");
+    dst += sprintf(dst, "precision highp float;\nprecision highp int;\n");
+    if (frag_color)
+        dst += sprintf(dst, "out vec4 nc_frag_out;\n");
+
+    // Word-wise copy with the renames; non-identifier bytes pass through.
+    const char *s = body;
+    while (*s != '\0')
+    {
+        if (!nc__glsl_isident(*s))
+        {
+            *dst++ = *s++;
+            continue;
+        }
+        const char *start = s;
+        while (nc__glsl_isident(*s))
+            s++;
+        size_t len = (size_t)(s - start);
+
+        if (!fragment && len == 9 && memcmp(start, "attribute", 9) == 0)
+        {
+            memcpy(dst, "in", 2);
+            dst += 2;
+        }
+        else if (len == 7 && memcmp(start, "varying", 7) == 0)
+        {
+            if (fragment)
+            {
+                memcpy(dst, "in", 2);
+                dst += 2;
+            }
+            else
+            {
+                memcpy(dst, "out", 3);
+                dst += 3;
+            }
+        }
+        else if (frag_color && len == 12 && memcmp(start, "gl_FragColor", 12) == 0)
+        {
+            memcpy(dst, "nc_frag_out", 11);
+            dst += 11;
+        }
+        else if (len == 9 && memcmp(start, "texture2D", 9) == 0)
+        {
+            memcpy(dst, "texture", 7);
+            dst += 7;
+        }
+        else
+        {
+            memcpy(dst, start, len);
+            dst += len;
+        }
+    }
+    *dst = '\0';
+    return out;
+}
+#endif // __EMSCRIPTEN__
+
 // Compile a vertex+fragment shader pair. Logs and returns 0 on failure.
 unsigned int nc__gl_compile_shaders(const char *vertex_src, const char *fragment_src, const char *name)
 {
     GLuint program = 0;
     GLuint vs = nc_gl.CreateShader(GL_VERTEX_SHADER);
     GLuint fs = nc_gl.CreateShader(GL_FRAGMENT_SHADER);
+
+#ifdef __EMSCRIPTEN__
+    // Translate the desktop dialect to GLSL ES 300 for WebGL2; on
+    // failure fall back to the original so the compiler still speaks.
+    char *es_vs = nc__glsl_to_es(vertex_src, false);
+    char *es_fs = nc__glsl_to_es(fragment_src, true);
+    if (es_vs != NULL && es_fs != NULL)
+    {
+        vertex_src = es_vs;
+        fragment_src = es_fs;
+    }
+#endif
 
     GLint ok = 0;
     GLsizei len = 0;
@@ -149,9 +282,7 @@ unsigned int nc__gl_compile_shaders(const char *vertex_src, const char *fragment
         nc_gl.GetShaderInfoLog(vs, sizeof(log) - 1, &len, log);
         log[len] = '\0';
         nc_log(NC_LOG_ERROR, "%s: vertex shader: %s", name, log);
-        nc_gl.DeleteShader(vs);
-        nc_gl.DeleteShader(fs);
-        return 0;
+        goto fail;
     }
 
     nc_gl.ShaderSource(fs, 1, &fragment_src, NULL);
@@ -162,9 +293,7 @@ unsigned int nc__gl_compile_shaders(const char *vertex_src, const char *fragment
         nc_gl.GetShaderInfoLog(fs, sizeof(log) - 1, &len, log);
         log[len] = '\0';
         nc_log(NC_LOG_ERROR, "%s: fragment shader: %s", name, log);
-        nc_gl.DeleteShader(vs);
-        nc_gl.DeleteShader(fs);
-        return 0;
+        goto fail;
     }
 
     program = nc_gl.CreateProgram();
@@ -178,15 +307,27 @@ unsigned int nc__gl_compile_shaders(const char *vertex_src, const char *fragment
         log[len] = '\0';
         nc_log(NC_LOG_ERROR, "%s: link: %s", name, log);
         nc_gl.DeleteProgram(program);
-        nc_gl.DeleteShader(vs);
-        nc_gl.DeleteShader(fs);
-        return 0;
+        program = 0;
+        goto fail;
     }
 
     // Detached after linking; the program keeps working without them.
     nc_gl.DeleteShader(vs);
     nc_gl.DeleteShader(fs);
+#ifdef __EMSCRIPTEN__
+    free(es_vs);
+    free(es_fs);
+#endif
     return program;
+
+fail:
+    nc_gl.DeleteShader(vs);
+    nc_gl.DeleteShader(fs);
+#ifdef __EMSCRIPTEN__
+    free(es_vs);
+    free(es_fs);
+#endif
+    return 0;
 }
 
 // Read a rectangle of the framebuffer into RGBA bytes, top row first

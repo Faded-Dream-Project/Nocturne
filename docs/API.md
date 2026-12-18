@@ -207,6 +207,32 @@ look_at, `nc_vec3_transform`; helpers `nc_clamp`, `nc_lerp`,
 `nc_fade(color, alpha)`. Angles in the public API are degrees.
 
 
+## Platforms
+
+Nocturne builds for Linux/X11, Windows (Win32/WGL, cross-compiled from
+Linux with MinGW via `make windows`) and the browser
+(Emscripten/WebGL2 via `make web`). Platform-conditional game code:
+
+| Macro | Defined when |
+|---|---|
+| `NC_PLATFORM_WEB` | building with Emscripten (`make web`) |
+
+Notes for the web build:
+
+- `make web` writes the library, every example and a playground index
+  into `build-web/`; serve it with any static file server.
+- The blocking main loop (`while (!nc_window_should_close())`) works
+  unchanged in the browser; the frame limiter yields to the browser's
+  event loop instead of sleeping.
+- Shaders are written once in the desktop GLSL dialect; the web build
+  translates them to GLSL ES 300 (version directive, precision
+  statements, `attribute`/`varying` -> `in`/`out`, `texture2D` ->
+  `texture`, `gl_FragColor` -> a declared output).
+- Audio uses WebAudio; browsers only start audio after the first user
+  gesture (a click or key press), as their autoplay policies require.
+- Files written to `/tmp` (scratch assets, screenshots) live in the
+  in-memory filesystem; screenshots are not saved to the user's disk.
+
 ## Shaders, render textures, render stats (0.2.0)
 
 ```c

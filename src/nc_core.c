@@ -12,6 +12,10 @@
 #include <windows.h> // Sleep() for the frame limiter
 #endif
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h> // emscripten_sleep() for the frame limiter
+#endif
+
 NcState nc = {0}; // single global state, zero-initialized
 
 static NcLogLevel nc_log_level = NC_LOG_INFO;
@@ -97,6 +101,7 @@ bool nc_open_window(int width, int height, const char *title)
     glfwSetFramebufferSizeCallback(window, nc__framebuffer_size_callback);
     glfwSetWindowSizeCallback(window, nc__window_size_callback);
     glfwSetJoystickCallback(nc__glfw_joystick_callback);
+    glfwSetScrollCallback(window, nc__glfw_scroll_callback); // wheel deltas
 
     glfwMakeContextCurrent(window);
     glfwGetWindowSize(window, &nc.window_width, &nc.window_height);
@@ -200,6 +205,16 @@ static void nc__wait_frame(double seconds)
     // Keep ~0.5 ms of headroom out of the sleep for the spin phase.
     double bulk = seconds - 0.0005;
 
+#ifdef __EMSCRIPTEN__
+    // The browser owns the main thread: yield through the event loop
+    // instead of sleeping and spinning (which would freeze the page).
+    // This is what makes the plain blocking game-loop API work under
+    // -sASYNCIFY; see the `web` target in the Makefile.
+    if (bulk > 0.0)
+        emscripten_sleep((unsigned int)(bulk * 1000.0));
+    return;
+#endif
+
 #ifdef _WIN32
     if (bulk > 0.0)
         Sleep((DWORD)(bulk * 1000.0));
@@ -259,13 +274,9 @@ void nc_end_drawing(void)
         nc.fps_time_start = now;
     }
 
-    // This frame is over: its state becomes the "previous" one used to
-    // compute pressed/released edges during the next frame.
-    for (int i = 0; i < NC_KEY_COUNT; i++)
-        nc.keys_previous[i] = nc.keys_current[i];
-    for (int i = 0; i < NC_MOUSE_BUTTON_COUNT; i++)
-        nc.mouse_previous[i] = nc.mouse_current[i];
-    nc__gamepad_end_frame();
+    // Note: pressed/released edges are NOT committed here anymore. The
+    // next frame's nc_begin_drawing() poll does it (see nc__poll_input),
+    // so the edges stay readable for the entire frame.
 }
 
 void nc_set_target_fps(int fps)

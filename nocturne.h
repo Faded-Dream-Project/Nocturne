@@ -56,6 +56,13 @@ extern "C" {
 #define NC_VERSION_PATCH 0
 #define NC_VERSION_STRING "0.2.0"
 
+// Compile-time target platform. Defined when building for the browser
+// with Emscripten (`make web`); games use it to gate web-only or
+// desktop-only code paths, e.g. #ifdef NC_PLATFORM_WEB.
+#if defined(__EMSCRIPTEN__)
+#define NC_PLATFORM_WEB
+#endif
+
 //----------------------------------------------------------------------------------
 // Basic types: colors, vectors, matrices
 //----------------------------------------------------------------------------------

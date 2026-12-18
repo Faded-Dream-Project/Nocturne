@@ -83,6 +83,13 @@ void nc__glfw_joystick_callback(int jid, int event)
 // Poll every pad; called from nc__poll_input.
 void nc__poll_gamepads(void)
 {
+    // Same edge rule as keyboard/mouse in nc__poll_input(): commit the
+    // previous state at the start of the frame so button edges remain
+    // readable for the whole frame, after nc_end_drawing included.
+    for (int i = 0; i < NC_MAX_GAMEPADS; i++)
+        for (int b = 0; b < NC_PAD_BUTTON_COUNT; b++)
+            nc__pads[i].buttons_previous[b] = nc__pads[i].buttons_current[b];
+
     for (int i = 0; i < NC_MAX_GAMEPADS; i++)
     {
         NcGamepadState *pad = &nc__pads[i];
@@ -152,14 +159,6 @@ void nc__poll_gamepads(void)
             pad->axes[a] = value;
         }
     }
-}
-
-// End-of-frame edge bookkeeping, like keyboard/mouse.
-void nc__gamepad_end_frame(void)
-{
-    for (int i = 0; i < NC_MAX_GAMEPADS; i++)
-        for (int b = 0; b < NC_PAD_BUTTON_COUNT; b++)
-            nc__pads[i].buttons_previous[b] = nc__pads[i].buttons_current[b];
 }
 
 //----------------------------------------------------------------------------------

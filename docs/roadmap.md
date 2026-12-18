@@ -55,7 +55,7 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 - [ ] **Windows** (MinGW and MSVC): GLFW Win32 config, WGL loader path, CI build. (MinGW cross-compile via `make windows` and its CI job are done; MSVC pending.)
 - [ ] **macOS** (Intel + Apple Silicon): Cocoa/NSGL, core-profile GL. Plan the Metal path (see Phase 4) because Apple's GL is deprecated.
 - [ ] **Linux Wayland** (GLFW Wayland backend alongside X11) and a runtime choice between them.
-- [ ] **Web** via Emscripten (WebGL2 + WebAudio): the single biggest reach feature. Includes an in-browser example playground.
+- [x] **Web** via Emscripten (WebGL2 + WebAudio): the single biggest reach feature. Includes an in-browser example playground. (Done: `make web` builds every example plus the playground; input, audio, custom shaders and render textures all work in the browser; CI builds it on every push.)
 - [ ] **Raspberry Pi / ARM Linux** via GLES 3 (and DRM/KMS without a window system for kiosks and handhelds).
 - [ ] **Android** (NativeActivity, GLES 3, touch, lifecycle pause/resume).
 - [ ] **iOS** (Metal backend, touch, lifecycle).
@@ -208,7 +208,7 @@ Claims have to be measurable.
 ## Suggested order
 
 1. **Phase 2** (license, CI, releases). Cheap and blocks everything else. — Done.
-2. **Phase 3** (Windows, macOS, web first). Reach for FDGP games. — Started: the Windows MinGW cross-compile runs in CI.
+2. **Phase 3** (Windows, macOS, web first). Reach for FDGP games. — Windows (MinGW) and web (Emscripten/WebGL2) are done and in CI; macOS next.
 3. **Phase 4** (shaders and render textures). Largest technical gap vs raylib. — Started: custom shaders, render textures and render stats are in.
 4. **Phase 5 + 6** (glTF/animation, tilemaps/particles/atlases) as FDGP games demand them.
 5. **Phases 7–9** (audio, input, collision).

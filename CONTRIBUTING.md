@@ -12,7 +12,7 @@ those, it will not be merged no matter how good it looks.
 git clone https://github.com/Faded-Dream-Project/Nocturne
 cd Nocturne
 make            # builds the library and all 14 examples
-make check      # builds and runs the test suite (uses Xvfb when headless)
+make check (and `make web` for the Emscripten build; needs the [Emscripten SDK](https://emscripten.org/) in PATH)      # builds and runs the test suite (uses Xvfb when headless)
 ```
 
 On Debian/Ubuntu the build needs the X11 development headers:

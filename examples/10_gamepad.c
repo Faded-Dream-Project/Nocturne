@@ -8,13 +8,17 @@
 
 #include "nocturne.h"
 
+#include <stdio.h>
 #include <string.h>
 
-static int connected_pad = -1;
+static double event_time = -10.0; // when the last connect/disconnect fired
+static char event_text[48];       // "gamepad N connected/disconnected"
 
 static void on_gamepad(int pad, bool connected)
 {
-    connected_pad = connected ? pad : -1;
+    snprintf(event_text, sizeof(event_text),
+             connected ? "gamepad %d connected" : "gamepad %d disconnected", pad);
+    event_time = nc_get_time();
 }
 
 // Draw a small filled/outline circle pair used for buttons and thumbs.
@@ -112,6 +116,10 @@ int main(void)
                 pressed += nc_gamepad_button_down(pad, (NcGamepadButton)b);
             nc_draw_text(430, 250, NC_GRAY, "%d buttons held", pressed);
         }
+
+        // A short flash when a pad arrives or leaves (from the callback).
+        if (nc_get_time() - event_time < 2.0)
+            nc_draw_text(20, 36, NC_LIME, "%s", event_text);
 
         nc_draw_text(10, 5, NC_WHITE, "gamepad - %d fps - ESC quits", nc_get_fps());
         nc_end_drawing();

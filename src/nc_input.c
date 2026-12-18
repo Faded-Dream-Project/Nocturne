@@ -134,6 +134,16 @@ void nc__poll_input(void)
 
     glfwPollEvents();
 
+    // "Previous" is the state the game last saw - the previous frame's
+    // poll - and it is committed HERE, at the start of the frame. This
+    // keeps pressed/released edges visible for the whole frame,
+    // including code that runs after nc_end_drawing() (where the commit
+    // used to happen, erasing the edge before it could be read).
+    for (int i = 0; i < NC_KEY_COUNT; i++)
+        nc.keys_previous[i] = nc.keys_current[i];
+    for (int i = 0; i < NC_MOUSE_BUTTON_COUNT; i++)
+        nc.mouse_previous[i] = nc.mouse_current[i];
+
     nc__poll_gamepads();
 
     // Keyboard: ask the platform for the logical state of every key.

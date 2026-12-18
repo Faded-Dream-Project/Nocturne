@@ -3,6 +3,9 @@
 # Jobs:
 #   linux      - gcc and clang: strict warnings, all examples, full test
 #                suite under Xvfb, plus the amalgamation build + its tests
+#   windows    - MinGW-w64 cross-compile of library, examples, tests
+#   web        - Emscripten/WebGL2 build of the library, every example
+#                and the playground page
 #   sanitizers - AddressSanitizer + UBSan on the test suite
 #   valgrind   - memcheck on the test suite
 #   cmake      - the CMake build, ctest, and a find_package(Nocturne)
@@ -78,8 +81,50 @@ jobs:
           N=$(ls build-windows/examples/*.exe | wc -l)
           T=$(ls build-windows/tests/*.exe | wc -l)
           echo "examples: $N, tests: $T"
-          [ "$N" -eq 14 ] && [ "$T" -eq 5 ]
+          # Standalone `test` lines: a `[ a ] && [ b ]` chain cannot fail
+          # the step under `set -e` (the first failure is exempt inside
+          # an && list), which silently hid stale counts before.
+          test "$N" -eq 16
+          test "$T" -eq 6
           file build-windows/examples/01_hello_window.exe
+
+  web:
+    name: Web build (Emscripten)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      # Phase 3 of the roadmap: the Emscripten/WebGL2 build (`make web`).
+      # The SDK is large; cache it keyed by the version. `activate` also
+      # writes ~/.emscripten, so it runs on cache hits too.
+      - name: Cache emsdk
+        uses: actions/cache@v4
+        with:
+          path: ~/emsdk
+          key: emsdk-7.0.5
+
+      - name: Install Emscripten 7.0.5
+        run: |
+          if [ ! -x "$HOME/emsdk/upstream/emscripten/emcc" ]; then
+            git clone -q --depth 1 https://github.com/emscripten-core/emsdk.git "$HOME/emsdk"
+            "$HOME/emsdk/emsdk" install 7.0.5
+          fi
+          "$HOME/emsdk/emsdk" activate 7.0.5
+          echo "$HOME/emsdk/upstream/emscripten" >> "$GITHUB_PATH"
+
+      - name: Build all examples and the playground
+        run: make web STRICT=1
+
+      - name: Smoke-check the produced pages
+        run: |
+          test -f build-web/libnocturne.a
+          test -f build-web/index.html
+          test -f build-web/manifest.json
+          N=$(ls build-web/*.html | grep -v index.html | wc -l)
+          echo "example pages: $N"
+          test "$N" -eq 16
+          test "$(ls build-web/*.wasm | wc -l)" -eq 16
 
   sanitizers:
     name: AddressSanitizer + UBSan
