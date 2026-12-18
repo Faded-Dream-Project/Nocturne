@@ -120,13 +120,15 @@ void nc__draw2d_set_default_size(int width, int height, bool offscreen)
 void nc__bind_2d_attributes(void)
 {
     nc_gl.BindBuffer(GL_ARRAY_BUFFER, vbo);
+    // Attribute slots are the engine-wide contract bound in
+    // nc__gl_compile_shaders(): aPos=0, aNormal=1, aUV=2, aColor=3.
     nc_gl.EnableVertexAttribArray(0); // aPos
     nc_gl.VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(NcVertex2D), (void *)0);
-    nc_gl.EnableVertexAttribArray(1); // aColor
-    nc_gl.VertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(NcVertex2D), (void *)(2 * sizeof(float)));
     nc_gl.EnableVertexAttribArray(2); // aUV
     nc_gl.VertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(NcVertex2D), (void *)(6 * sizeof(float)));
-    nc_gl.DisableVertexAttribArray(3); // aNormal, used by the 3D layout only
+    nc_gl.EnableVertexAttribArray(3); // aColor
+    nc_gl.VertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(NcVertex2D), (void *)(2 * sizeof(float)));
+    nc_gl.DisableVertexAttribArray(1); // aNormal, used by the 3D layout only
 }
 
 //----------------------------------------------------------------------------------

@@ -83,6 +83,7 @@ bool nc__gl_load(void)
     NC_GL_LOAD(DeleteProgram, DELETEPROGRAM, "glDeleteProgram");
     NC_GL_LOAD(AttachShader, ATTACHSHADER, "glAttachShader");
     NC_GL_LOAD(LinkProgram, LINKPROGRAM, "glLinkProgram");
+    NC_GL_LOAD(BindAttribLocation, BINDATTRIBLOCATION, "glBindAttribLocation");
     NC_GL_LOAD(GetProgramiv, GETPROGRAMIV, "glGetProgramiv");
     NC_GL_LOAD(GetProgramInfoLog, GETPROGRAMINFOLOG, "glGetProgramInfoLog");
     NC_GL_LOAD(UseProgram, USEPROGRAM, "glUseProgram");
@@ -302,6 +303,17 @@ unsigned int nc__gl_compile_shaders(const char *vertex_src, const char *fragment
     program = nc_gl.CreateProgram();
     nc_gl.AttachShader(program, vs);
     nc_gl.AttachShader(program, fs);
+    // The vertex layout is a fixed contract, matching the NcVertex3D
+    // struct order: aPos/aNormal/aUV/aColor at attribute slots 0..3
+    // (see nc_draw2d.c / nc_draw3d.c). Bind the names to those slots
+    // before linking: GLSL linkers are free to assign their own order
+    // otherwise - Apple's does - which silently feeds vertices into
+    // the wrong attributes and draws nothing.
+    // (Binding names a shader does not use is allowed and ignored.)
+    nc_gl.BindAttribLocation(program, 0, "aPos");
+    nc_gl.BindAttribLocation(program, 1, "aNormal");
+    nc_gl.BindAttribLocation(program, 2, "aUV");
+    nc_gl.BindAttribLocation(program, 3, "aColor");
     nc_gl.LinkProgram(program);
     nc_gl.GetProgramiv(program, GL_LINK_STATUS, &ok);
     if (!ok)

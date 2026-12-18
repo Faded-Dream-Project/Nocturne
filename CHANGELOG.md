@@ -74,6 +74,15 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Fixed
 
+- **Nothing rendered on drivers whose GLSL linker assigns attribute
+  locations in a different order** (Apple's does; Mesa's happens not
+  to): the engine fed vertices to fixed attribute slots but never told
+  the linker to use them, so shaders linked fine and then drew nothing
+  - every batched 2D/3D draw vanished while clears worked. Attribute
+  locations are now bound explicitly before linking (aPos/aNormal/aUV/
+  aColor at slots 0..3, matching the vertex struct order), and the 2D
+  and 3D pipelines share that one contract. Found via the new macOS CI
+  job.
 - **Input edges were erased before game code could read them** (all
   platforms): the previous-frame keyboard/mouse/gamepad state was
   committed at the end of `nc_end_drawing()`, so `nc_key_pressed()` and

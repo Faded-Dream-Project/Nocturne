@@ -159,6 +159,7 @@ typedef GLuint (*nc_PFNGLCREATEPROGRAMPROC)(void);
 typedef void (*nc_PFNGLDELETEPROGRAMPROC)(GLuint program);
 typedef void (*nc_PFNGLATTACHSHADERPROC)(GLuint program, GLuint shader);
 typedef void (*nc_PFNGLLINKPROGRAMPROC)(GLuint program);
+typedef void (*nc_PFNGLBINDATTRIBLOCATIONPROC)(GLuint program, GLuint index, const GLchar *name);
 typedef void (*nc_PFNGLGETPROGRAMIVPROC)(GLuint program, GLenum pname, GLint *params);
 typedef void (*nc_PFNGLGETPROGRAMINFOLOGPROC)(GLuint program, GLsizei bufSize, GLsizei *length, GLchar *infoLog);
 typedef void (*nc_PFNGLUSEPROGRAMPROC)(GLuint program);
@@ -225,6 +226,7 @@ typedef struct NcGl {
     nc_PFNGLCREATEPROGRAMPROC CreateProgram;
     nc_PFNGLDELETEPROGRAMPROC DeleteProgram;
     nc_PFNGLATTACHSHADERPROC AttachShader;
+    nc_PFNGLBINDATTRIBLOCATIONPROC BindAttribLocation;
     nc_PFNGLLINKPROGRAMPROC LinkProgram;
     nc_PFNGLGETPROGRAMIVPROC GetProgramiv;
     nc_PFNGLGETPROGRAMINFOLOGPROC GetProgramInfoLog;
