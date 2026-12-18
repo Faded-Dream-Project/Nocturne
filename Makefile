@@ -252,7 +252,9 @@ $(BUILD)/tests/%$(EXE): tests/%.c $(BUILD)/libnocturne.a
 	$(CC) $(NC_FLAGS) $(CFLAGS) $< $(BUILD)/libnocturne.a $(LDFLAGS) $(LIBS) -o $@
 
 # Version read from nocturne.h, so the installed .pc can never drift.
-NC_VERSION := $(shell sed -n 's/^#define NC_VERSION_STRING "\(.*\)"/\1/p' nocturne.h)
+# (grep + cut, no parens: Apple still ships GNU make 3.81, whose $(shell)
+# parser trips over the \( \) in a sed expression.)
+NC_VERSION := $(shell grep '^#define NC_VERSION_STRING' nocturne.h | cut -d '"' -f 2)
 
 install: lib
 	install -d $(DESTDIR)$(PREFIX)/lib $(DESTDIR)$(PREFIX)/include \
