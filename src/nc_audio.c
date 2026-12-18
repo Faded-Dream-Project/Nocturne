@@ -22,6 +22,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h> // emscripten_sleep for the device probe below
+#elif !defined(_WIN32)
+#include <time.h> // nanosleep for the device probe below
+#endif
+
 #define NC_SOUND_MAX_VOICES 8 // simultaneous overlapping copies per sound
 
 //----------------------------------------------------------------------------------
@@ -58,6 +64,43 @@ typedef struct NcMusicData {
 static NcSoundData *nc__sounds = NULL;
 static NcMusicData *nc__musics = NULL;
 
+// Coarse millisecond sleep for the device probe below (the frame
+// limiter's nc__wait_frame in nc_core.c is static and finer grained
+// than this needs).
+static void nc__audio_sleep_ms(int ms)
+{
+#ifdef __EMSCRIPTEN__
+    emscripten_sleep((unsigned int)ms);
+#elif defined(_WIN32)
+    Sleep((DWORD)ms);
+#else
+    struct timespec req;
+    req.tv_sec = ms / 1000;
+    req.tv_nsec = (long)(ms % 1000) * 1000000L;
+    nanosleep(&req, NULL);
+#endif
+}
+
+// Some virtualized machines (GitHub's macOS CI runners, VDI hosts)
+// expose an audio HAL that opens a device which then never runs:
+// ma_engine_init() succeeds, but no frames are ever consumed, so every
+// sound and music cursor would sit at position 0 forever. The engine's
+// global time only advances when the device really runs, which makes
+// it a cheap liveness probe. Cost: one ~100 ms pause at audio init.
+// The web build skips it: WebAudio stays suspended until the first
+// user gesture and would fail the probe on a healthy page.
+static bool nc__audio_device_is_running(void)
+{
+#ifndef __EMSCRIPTEN__
+    ma_uint64 before = ma_engine_get_time_in_pcm_frames(&nc_audio_engine);
+    nc__audio_sleep_ms(100);
+    ma_uint64 after = ma_engine_get_time_in_pcm_frames(&nc_audio_engine);
+    return after > before;
+#else
+    return true;
+#endif
+}
+
 void nc_init_audio(void)
 {
     if (nc_audio_ready)
@@ -66,9 +109,17 @@ void nc_init_audio(void)
     ma_result result = ma_engine_init(NULL, &nc_audio_engine);
     if (result == MA_SUCCESS)
     {
-        nc_audio_ready = true;
-        nc_log(NC_LOG_INFO, "audio device ready");
-        return;
+        if (nc__audio_device_is_running())
+        {
+            nc_audio_ready = true;
+            nc_log(NC_LOG_INFO, "audio device ready");
+            return;
+        }
+        // Zombie device: tear it down and continue with the null
+        // backend, so playback state and cursors still work.
+        nc_log(NC_LOG_WARNING,
+               "audio device opened but is not running; retrying silently");
+        ma_engine_uninit(&nc_audio_engine);
     }
 
     // No usable audio device (common in CI/containers): retry with the null

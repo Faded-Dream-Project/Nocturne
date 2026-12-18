@@ -83,6 +83,13 @@ explicitly so FDGP games can migrate in small steps.
   aColor at slots 0..3, matching the vertex struct order), and the 2D
   and 3D pipelines share that one contract. Found via the new macOS CI
   job.
+- **Audio devices that open but never run are now detected** and
+  replaced by the silent null backend automatically. Virtualized
+  macOS (the CI runners, some VDI hosts) exposes a CoreAudio HAL
+  whose devices consume no frames: initialization "succeeded", but
+  every sound and music cursor stayed at 0 forever. The engine now
+  probes the audio clock once after init (~100 ms) and falls back -
+  the only failing macOS CI check was exactly this.
 - **Input edges were erased before game code could read them** (all
   platforms): the previous-frame keyboard/mouse/gamepad state was
   committed at the end of `nc_end_drawing()`, so `nc_key_pressed()` and
