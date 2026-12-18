@@ -29,6 +29,17 @@ NcGl nc_gl = {0};
             missing++;                                                           \
     } while (0)
 
+// Same, with a fallback name (core GL first, extension second).
+#define NC_GL_LOAD2(field, type, glname1, glname2)                                 \
+    do                                                                            \
+    {                                                                             \
+        nc_gl.field = (nc_PFNGL##type##PROC)(size_t)glfwGetProcAddress(glname1);   \
+        if (nc_gl.field == NULL)                                                  \
+            nc_gl.field = (nc_PFNGL##type##PROC)(size_t)glfwGetProcAddress(glname2); \
+        if (nc_gl.field == NULL)                                                 \
+            missing++;                                                            \
+    } while (0)
+
 bool nc__gl_load(void)
 {
     int missing = 0;
@@ -77,6 +88,9 @@ bool nc__gl_load(void)
     NC_GL_LOAD(UseProgram, USEPROGRAM, "glUseProgram");
     NC_GL_LOAD(GetUniformLocation, GETUNIFORMLOCATION, "glGetUniformLocation");
     NC_GL_LOAD(Uniform1i, UNIFORM1I, "glUniform1i");
+    NC_GL_LOAD(Uniform2i, UNIFORM2I, "glUniform2i");
+    NC_GL_LOAD(Uniform3i, UNIFORM3I, "glUniform3i");
+    NC_GL_LOAD(Uniform4i, UNIFORM4I, "glUniform4i");
     NC_GL_LOAD(Uniform1f, UNIFORM1F, "glUniform1f");
     NC_GL_LOAD(Uniform2f, UNIFORM2F, "glUniform2f");
     NC_GL_LOAD(Uniform3f, UNIFORM3F, "glUniform3f");
@@ -87,6 +101,14 @@ bool nc__gl_load(void)
     NC_GL_LOAD(UniformMatrix4fv, UNIFORMMATRIX4FV, "glUniformMatrix4fv");
     NC_GL_LOAD(ReadPixels, READPIXELS, "glReadPixels");
     NC_GL_LOAD(Finish, FINISH, "glFinish");
+    // Framebuffer objects: core since GL 3.0, exported as *EXT before that.
+    // Try the core name first, then the EXT one; either resolves on every
+    // driver we know of (Mesa, NVIDIA, AMD, Intel).
+    NC_GL_LOAD2(GenFramebuffers, GENFRAMEBUFFERS, "glGenFramebuffers", "glGenFramebuffersEXT");
+    NC_GL_LOAD2(DeleteFramebuffers, DELETEFRAMEBUFFERS, "glDeleteFramebuffers", "glDeleteFramebuffersEXT");
+    NC_GL_LOAD2(BindFramebuffer, BINDFRAMEBUFFER, "glBindFramebuffer", "glBindFramebufferEXT");
+    NC_GL_LOAD2(FramebufferTexture2D, FRAMEBUFFERTEXTURE2D, "glFramebufferTexture2D", "glFramebufferTexture2DEXT");
+    NC_GL_LOAD2(CheckFramebufferStatus, CHECKFRAMEBUFFERSTATUS, "glCheckFramebufferStatus", "glCheckFramebufferStatusEXT");
 
     if (missing > 0)
     {
@@ -169,13 +191,25 @@ unsigned int nc__gl_compile_shaders(const char *vertex_src, const char *fragment
 
 // Read a rectangle of the framebuffer into RGBA bytes, top row first
 // (Nocturne's screen-space convention; GL reads bottom-up, so rows flip).
+// Works against whatever render target is currently bound: the window or
+// an nc_begin_texture_mode() offscreen target.
 void nc__read_pixels_rgba(int x, int y, int width, int height, void *out)
 {
     unsigned char *pixels = (unsigned char *)malloc((size_t)width * height * 4);
     if (pixels == NULL)
         return;
 
-    nc_gl.ReadPixels(x, nc.fb_height - y - height, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    int target_height = nc.fb_height;
+    bool offscreen = nc__target_size(NULL, &target_height);
+
+    // Offscreen targets draw with a flipped projection, so their user
+    // coordinates already line up with GL storage: no height offset. The
+    // row flip below still applies (GL reads bottom-up, users want
+    // top-first).
+    if (offscreen)
+        nc_gl.ReadPixels(x, y, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    else
+        nc_gl.ReadPixels(x, target_height - y - height, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
 
     unsigned char *dst = (unsigned char *)out;
     for (int row = 0; row < height; row++)

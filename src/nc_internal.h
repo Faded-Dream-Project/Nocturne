@@ -150,6 +150,15 @@ void nc__batch_triangle(unsigned int texture, const NcVertex2D v[3]);
 // Switch the batch transform (camera modes); flushes if it actually changed.
 void nc__set_batch_matrix(const NcMat4 *matrix);
 
+//----------------------------------------------------------------------------------
+// Render statistics (counters live in nc_draw2d.c, where flushes happen)
+//----------------------------------------------------------------------------------
+
+// Filled by the 2D batch and the 3D mesh draws; reset by nc_begin_drawing.
+extern NcRenderStats nc__stats;
+
+void nc__stats_reset(void);
+
 // Internal constant: pi, for degree/radian conversions inside the library.
 #define NC_PI_INTERNAL 3.14159265358979323846
 
@@ -202,5 +211,34 @@ bool nc__mode3d_active(void);
 // Primitives use shared unit meshes; created with the 2D renderer.
 void nc__draw3d_init(void);
 void nc__draw3d_shutdown(void);
+
+//----------------------------------------------------------------------------------
+// nc_shader.c: custom shaders, render textures
+//----------------------------------------------------------------------------------
+
+// Lifecycle (called from nc_open_window / nc_close_window): a new GL
+// context invalidates every shader program name and render target.
+void nc__shader_init(void);
+void nc__shader_shutdown(void);
+
+// True while drawing goes to an nc_begin_texture_mode() target.
+bool nc__texture_mode_active(void);
+
+// Pixel size of the current render target: the offscreen target when one
+// is bound (returns true), else the window framebuffer (returns false).
+bool nc__target_size(int *width, int *height);
+
+// 2D batch integration (nc_draw2d.c): swap the batch's shader program.
+// program 0 restores the built-in 2D shader; the locations are the
+// program's uMvp / uTexture uniforms (-1 when absent; the GL driver then
+// silently drops those uniform calls).
+void nc__draw2d_set_shader_override(unsigned int program, int loc_mvp, int loc_texture);
+
+// Recompute the default (no camera) projection for a target size and
+// point the batch at it; used when entering/leaving texture mode. The
+// offscreen flag flips the projection: offscreen storage is bottom-up in
+// GL, so drawing with a flipped base keeps v=0 the "top" of every
+// Nocturne texture (images and render targets alike).
+void nc__draw2d_set_default_size(int width, int height, bool offscreen);
 
 #endif // NC_INTERNAL_H

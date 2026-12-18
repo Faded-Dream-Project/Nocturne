@@ -102,6 +102,13 @@ typedef ptrdiff_t GLintptr;
 #define GL_LINK_STATUS 0x8B82
 #define GL_INFO_LOG_LENGTH 0x8B84
 
+// Framebuffer objects (render textures)
+#define GL_FRAMEBUFFER 0x8D40
+#define GL_COLOR_ATTACHMENT0 0x8CE0
+#define GL_DEPTH_ATTACHMENT 0x8D00
+#define GL_FRAMEBUFFER_COMPLETE 0x8CD5
+#define GL_DEPTH_COMPONENT 0x1902
+
 //----------------------------------------------------------------------------------
 // GL function pointers (subset Nocturne uses)
 //----------------------------------------------------------------------------------
@@ -156,6 +163,9 @@ typedef void (*nc_PFNGLGETPROGRAMINFOLOGPROC)(GLuint program, GLsizei bufSize, G
 typedef void (*nc_PFNGLUSEPROGRAMPROC)(GLuint program);
 typedef GLint (*nc_PFNGLGETUNIFORMLOCATIONPROC)(GLuint program, const GLchar *name);
 typedef void (*nc_PFNGLUNIFORM1IPROC)(GLint location, GLint v0);
+typedef void (*nc_PFNGLUNIFORM2IPROC)(GLint location, GLint v0, GLint v1);
+typedef void (*nc_PFNGLUNIFORM3IPROC)(GLint location, GLint v0, GLint v1, GLint v2);
+typedef void (*nc_PFNGLUNIFORM4IPROC)(GLint location, GLint v0, GLint v1, GLint v2, GLint v3);
 typedef void (*nc_PFNGLUNIFORM1FPROC)(GLint location, GLfloat v0);
 typedef void (*nc_PFNGLUNIFORM2FPROC)(GLint location, GLfloat v0, GLfloat v1);
 typedef void (*nc_PFNGLUNIFORM3FPROC)(GLint location, GLfloat v0, GLfloat v1, GLfloat v2);
@@ -168,6 +178,12 @@ typedef void (*nc_PFNGLUNIFORMMATRIX4FVPROC)(GLint location, GLsizei count, GLbo
 typedef void (*nc_PFNGLREADPIXELSPROC)(GLint x, GLint y, GLsizei width, GLsizei height,
                                        GLenum format, GLenum type, void *pixels);
 typedef void (*nc_PFNGLFINISHPROC)(void);
+typedef void (*nc_PFNGLGENFRAMEBUFFERSPROC)(GLsizei n, GLuint *framebuffers);
+typedef void (*nc_PFNGLDELETEFRAMEBUFFERSPROC)(GLsizei n, const GLuint *framebuffers);
+typedef void (*nc_PFNGLBINDFRAMEBUFFERPROC)(GLenum target, GLuint framebuffer);
+typedef void (*nc_PFNGLFRAMEBUFFERTEXTURE2DPROC)(GLenum target, GLenum attachment,
+                                                 GLenum textarget, GLuint texture, GLint level);
+typedef GLenum (*nc_PFNGLCHECKFRAMEBUFFERSTATUSPROC)(GLenum target);
 
 typedef struct NcGl {
     nc_PFNGLGETSTRINGPROC GetString;
@@ -214,6 +230,9 @@ typedef struct NcGl {
     nc_PFNGLUSEPROGRAMPROC UseProgram;
     nc_PFNGLGETUNIFORMLOCATIONPROC GetUniformLocation;
     nc_PFNGLUNIFORM1IPROC Uniform1i;
+    nc_PFNGLUNIFORM2IPROC Uniform2i;
+    nc_PFNGLUNIFORM3IPROC Uniform3i;
+    nc_PFNGLUNIFORM4IPROC Uniform4i;
     nc_PFNGLUNIFORM1FPROC Uniform1f;
     nc_PFNGLUNIFORM2FPROC Uniform2f;
     nc_PFNGLUNIFORM3FPROC Uniform3f;
@@ -224,6 +243,11 @@ typedef struct NcGl {
     nc_PFNGLUNIFORMMATRIX4FVPROC UniformMatrix4fv;
     nc_PFNGLREADPIXELSPROC ReadPixels;
     nc_PFNGLFINISHPROC Finish;
+    nc_PFNGLGENFRAMEBUFFERSPROC GenFramebuffers;
+    nc_PFNGLDELETEFRAMEBUFFERSPROC DeleteFramebuffers;
+    nc_PFNGLBINDFRAMEBUFFERPROC BindFramebuffer;
+    nc_PFNGLFRAMEBUFFERTEXTURE2DPROC FramebufferTexture2D;
+    nc_PFNGLCHECKFRAMEBUFFERSTATUSPROC CheckFramebufferStatus;
 } NcGl;
 
 extern NcGl nc_gl; // all functions, filled by nc__gl_load()

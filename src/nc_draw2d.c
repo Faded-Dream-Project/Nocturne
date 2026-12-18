@@ -71,9 +71,49 @@ static unsigned int vbo = 0;
 static unsigned int ibo = 0;
 static NcTexture white_tex = {0};
 
+// Custom shader mode (nc_begin_shader_mode): when set, the batch flushes
+// with this program instead of the built-in one, using its own uMvp /
+// uTexture locations.
+static unsigned int batch_shader_override = 0;
+static int override_loc_mvp = -1;
+static int override_loc_texture = -1;
+
 static NcMat4 default_matrix;     // window-space projection, no camera
 static bool scissor_on = false;
 static bool warned_2d_in_3d = false;
+
+// Render statistics; filled by the flush below and the 3D mesh draws,
+// reset by nc__draw2d_begin_frame.
+NcRenderStats nc__stats = {0};
+
+void nc__stats_reset(void)
+{
+    memset(&nc__stats, 0, sizeof(nc__stats));
+}
+
+void nc__draw2d_set_shader_override(unsigned int program, int mvp, int texture)
+{
+    if (program != batch_shader_override)
+        nc__stats.state_changes++;
+    batch_shader_override = program;
+    override_loc_mvp = mvp;
+    override_loc_texture = texture;
+}
+
+void nc__draw2d_set_default_size(int width, int height, bool offscreen)
+{
+    // Same job nc__draw2d_begin_frame does for the window, but for an
+    // offscreen target size. Offscreen storage is bottom-up in GL, so the
+    // projection flips: what the user draws at the top of the target ends
+    // up at v=0, and the target texture draws like any other texture.
+    // nc__set_batch_matrix flushes: the queued batch still belongs to the
+    // previous projection.
+    if (offscreen)
+        default_matrix = nc_mat4_ortho(0.0f, (float)width, 0.0f, (float)height, -1.0f, 1.0f);
+    else
+        default_matrix = nc_mat4_ortho(0.0f, (float)width, (float)height, 0.0f, -1.0f, 1.0f);
+    nc__set_batch_matrix(&default_matrix);
+}
 
 // Re-bind the 2D vertex attributes to the shared 2D VBO. The 3D pipeline
 // uses different attribute layouts, so it must rebind them on mode switch.
@@ -141,6 +181,7 @@ static void nc__batch_set_texture(unsigned int texture)
         texture = white_tex.id;
     if (texture != batch.texture)
     {
+        nc__stats.state_changes++;
         nc__flush_batch();
         batch.texture = texture;
     }
@@ -150,6 +191,7 @@ void nc__set_batch_matrix(const NcMat4 *matrix)
 {
     if (memcmp(&batch.matrix, matrix, sizeof(NcMat4)) != 0)
     {
+        nc__stats.state_changes++;
         nc__flush_batch();
         batch.matrix = *matrix;
     }
@@ -171,13 +213,20 @@ void nc__flush_batch(void)
     nc_gl.BufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0,
                         (GLsizeiptr)(batch.index_count * sizeof(uint16_t)), batch.indices);
 
-    nc_gl.UseProgram(shader2d);
-    nc_gl.UniformMatrix4fv(loc_mvp, 1, GL_FALSE, batch.matrix.m);
-    nc_gl.Uniform1i(loc_texture, 0);
+    unsigned int program = (batch_shader_override != 0) ? batch_shader_override : shader2d;
+    int mvp = (batch_shader_override != 0) ? override_loc_mvp : loc_mvp;
+    int texture = (batch_shader_override != 0) ? override_loc_texture : loc_texture;
+    nc_gl.UseProgram(program);
+    nc_gl.UniformMatrix4fv(mvp, 1, GL_FALSE, batch.matrix.m);
+    nc_gl.Uniform1i(texture, 0);
 
     nc_gl.BindTexture(GL_TEXTURE_2D, batch.texture); // active unit is 0
 
     nc_gl.DrawElements(GL_TRIANGLES, batch.index_count, GL_UNSIGNED_SHORT, NULL);
+
+    nc__stats.draw_calls++;
+    nc__stats.triangles += batch.index_count / 3;
+    nc__stats.vertices += batch.vert_count;
 
     batch.vert_count = 0;
     batch.index_count = 0;
@@ -316,6 +365,18 @@ void nc__draw2d_shutdown(void)
 
 void nc__draw2d_begin_frame(void)
 {
+    // A texture mode left open by the previous frame would send every
+    // later draw to a hidden target; close it like scissor below.
+    if (nc__texture_mode_active())
+    {
+        nc_log(NC_LOG_WARNING, "texture mode was left open; drawing returned to the window");
+        nc_end_texture_mode();
+    }
+
+    // New frame, fresh statistics (read the previous frame's numbers after
+    // nc_end_drawing via nc_get_render_stats()).
+    nc__stats_reset();
+
     // The projection covers the window in screen coordinates; the GL
     // viewport covers the framebuffer, so HiDPI scaling works out.
     default_matrix = nc_mat4_ortho(0.0f, (float)nc.window_width,
@@ -346,9 +407,17 @@ void nc_set_blend_mode(NcBlendMode mode)
 
 static void nc__scissor(int x, int y, int width, int height)
 {
-    // Convert window coordinates to framebuffer pixels (HiDPI).
-    float scale_x = (nc.window_width > 0) ? (float)nc.fb_width / nc.window_width : 1.0f;
-    float scale_y = (nc.window_height > 0) ? (float)nc.fb_height / nc.window_height : 1.0f;
+    // Offscreen targets are addressed 1:1 in target pixels; the window
+    // path converts window coordinates to framebuffer pixels (HiDPI).
+    int target_height = nc.fb_height;
+    bool offscreen = nc__target_size(NULL, &target_height);
+    float scale_x = 1.0f;
+    float scale_y = 1.0f;
+    if (!offscreen)
+    {
+        scale_x = (nc.window_width > 0) ? (float)nc.fb_width / nc.window_width : 1.0f;
+        scale_y = (nc.window_height > 0) ? (float)nc.fb_height / nc.window_height : 1.0f;
+    }
     int gx = (int)(x * scale_x);
     int gy = (int)(y * scale_y);
     int gw = (int)(width * scale_x);
@@ -364,8 +433,12 @@ static void nc__scissor(int x, int y, int width, int height)
         gh = -gh;
     }
     nc_gl.Enable(GL_SCISSOR_TEST);
-    // GL scissor origin is bottom-left.
-    nc_gl.Scissor(gx, nc.fb_height - gy - gh, gw, gh);
+    // GL scissor origin is bottom-left. The window path flips y; offscreen
+    // targets already draw with a flipped projection, so no flip here.
+    if (offscreen)
+        nc_gl.Scissor(gx, gy, gw, gh);
+    else
+        nc_gl.Scissor(gx, target_height - gy - gh, gw, gh);
 }
 
 void nc_begin_scissor(int x, int y, int width, int height)
@@ -543,9 +616,10 @@ void nc_begin_mode2d(NcCamera2D camera)
     if (!nc.ready)
         return;
 
-    // screen = offset + rotate(-camera.rotation) * zoom * (world - target)
-    NcMat4 m = nc_mat4_ortho(0.0f, (float)nc.window_width,
-                             (float)nc.window_height, 0.0f, -1.0f, 1.0f);
+    // screen = offset + rotate(-camera.rotation) * zoom * (world - target).
+    // The base is the current default projection, so the camera works the
+    // same on the window and inside a render-texture target.
+    NcMat4 m = default_matrix;
     m = nc_mat4_multiply(m, nc_mat4_translate(camera.offset.x, camera.offset.y, 0.0f));
     m = nc_mat4_multiply(m, nc_mat4_rotate_z(-camera.rotation));
     m = nc_mat4_multiply(m, nc_mat4_scale(camera.zoom, camera.zoom, 1.0f));

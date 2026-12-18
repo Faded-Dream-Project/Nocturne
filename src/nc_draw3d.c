@@ -188,7 +188,13 @@ void nc_begin_mode3d(NcCamera3D camera)
     renderer3d.active = true;
     renderer3d.camera = camera;
 
-    float aspect = (nc.window_height > 0) ? (float)nc.window_width / (float)nc.window_height : 1.0f;
+    // Aspect of whatever is being drawn to: the offscreen target when a
+    // texture mode is active, else the window.
+    int target_w = nc.window_width;
+    int target_h = nc.window_height;
+    if (nc__texture_mode_active())
+        nc__target_size(&target_w, &target_h);
+    float aspect = (target_h > 0) ? (float)target_w / (float)target_h : 1.0f;
 
     NcMat4 proj;
     if (camera.projection == NC_CAMERA_ORTHOGRAPHIC)
@@ -207,6 +213,11 @@ void nc_begin_mode3d(NcCamera3D camera)
 
     NcMat4 view = nc_mat4_look_at(camera.position, camera.target, camera.up);
     renderer3d.viewproj = nc_mat4_multiply(proj, view);
+    if (nc__texture_mode_active())
+        renderer3d.viewproj.m[5] = -renderer3d.viewproj.m[5];
+    // Offscreen targets store bottom-up; negating NDC y keeps 3D content
+    // upright when the target texture is drawn later (same flip the 2D
+    // batch applies through its default projection).
 
     nc_gl.Enable(GL_DEPTH_TEST);
     nc_gl.UseProgram(renderer3d.shader);
@@ -264,11 +275,18 @@ NcVec2 nc_world_to_screen3d(NcCamera3D camera, NcVec3 world)
     if (!nc.ready)
         return out;
 
-    float aspect = (nc.window_height > 0) ? (float)nc.window_width / (float)nc.window_height : 1.0f;
+    int target_w = nc.window_width;
+    int target_h = nc.window_height;
+    if (nc__texture_mode_active())
+        nc__target_size(&target_w, &target_h);
+    float aspect = (target_h > 0) ? (float)target_w / (float)target_h : 1.0f;
     NcMat4 proj = nc_mat4_perspective(camera.fov_y > 0.0f ? camera.fov_y : 60.0f,
                                       aspect, 0.1f, 1000.0f);
     NcMat4 view = nc_mat4_look_at(camera.position, camera.target, camera.up);
     NcMat4 viewproj = nc_mat4_multiply(proj, view);
+    bool offscreen = nc__texture_mode_active();
+    if (offscreen)
+        viewproj.m[5] = -viewproj.m[5]; // see nc_world_to_screen3d
 
     // Project with an explicit w division.
     float x = viewproj.m[0] * world.x + viewproj.m[4] * world.y + viewproj.m[8] * world.z + viewproj.m[12];
@@ -277,8 +295,13 @@ NcVec2 nc_world_to_screen3d(NcCamera3D camera, NcVec3 world)
     if (w <= 0.0f)
         return out;
 
-    out.x = (x / w * 0.5f + 0.5f) * (float)nc.window_width;
-    out.y = (0.5f - y / w * 0.5f) * (float)nc.window_height;
+    out.x = (x / w * 0.5f + 0.5f) * (float)target_w;
+    // Offscreen targets render with NDC y negated (so their textures keep
+    // the v=0-at-top convention); undo that for the screen-space answer.
+    if (offscreen)
+        out.y = (y / w * 0.5f + 0.5f) * (float)target_h;
+    else
+        out.y = (0.5f - y / w * 0.5f) * (float)target_h;
     return out;
 }
 
@@ -317,6 +340,11 @@ void nc__draw_mesh(const NcMesh *mesh, NcMat4 model, unsigned int texture,
 
     nc_gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh->ibo);
     nc_gl.DrawElements(GL_TRIANGLES, mesh->index_count, GL_UNSIGNED_INT, NULL);
+
+    // 3D draws bypass the 2D batch; count them in the render statistics.
+    nc__stats.draw_calls++;
+    nc__stats.triangles += mesh->index_count / 3;
+    nc__stats.vertices += mesh->index_count;
 }
 
 //----------------------------------------------------------------------------------

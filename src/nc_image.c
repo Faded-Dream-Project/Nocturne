@@ -117,8 +117,11 @@ NcImage nc_load_image_from_screen(void)
     // Pending draws have to reach the framebuffer before we read it.
     nc__flush_batch();
 
+    // The current target: an offscreen render texture when one is bound,
+    // else the window framebuffer.
     img.width = nc.fb_width;
     img.height = nc.fb_height;
+    nc__target_size(&img.width, &img.height);
     img.channels = 4;
     img.pixels = (NcColor *)malloc((size_t)img.width * (size_t)img.height * sizeof(NcColor));
     if (img.pixels == NULL)

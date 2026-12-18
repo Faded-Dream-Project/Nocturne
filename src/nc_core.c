@@ -111,6 +111,7 @@ bool nc_open_window(int width, int height, const char *title)
 
     nc__draw2d_init(); // 2D renderer: shaders, batch buffers, white texture
     nc__draw3d_init(); // 3D renderer: shader, lights, primitive meshes
+    nc__shader_init(); // custom shader registry + render-target state
 
     // Timing defaults: 60 FPS manual frame pacing, vsync off.
     glfwSwapInterval(0);
@@ -147,8 +148,10 @@ void nc_close_window(void)
         return;
 
     nc__flush_batch(); // submit anything still pending before tearing down GL
+    nc__shader_shutdown(); // custom shaders + render-target state
     nc__draw3d_shutdown();
     nc__draw2d_shutdown();
+    nc__stats_reset(); // no frame is pending anymore
 
     nc.ready = false;
     nc.window = NULL;
@@ -221,6 +224,14 @@ void nc_end_drawing(void)
 {
     if (!nc.ready)
         return;
+
+    // A texture mode left open would hide everything after it; close it
+    // with a warning so the frame still reaches the screen.
+    if (nc__texture_mode_active())
+    {
+        nc_log(NC_LOG_WARNING, "texture mode was left open at nc_end_drawing; closed");
+        nc_end_texture_mode();
+    }
 
     nc__flush_batch(); // pending draws must reach the screen before swap
     glfwSwapBuffers(nc.window);

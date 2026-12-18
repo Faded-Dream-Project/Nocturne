@@ -52,9 +52,9 @@ extern "C" {
 //----------------------------------------------------------------------------------
 
 #define NC_VERSION_MAJOR 0
-#define NC_VERSION_MINOR 1
+#define NC_VERSION_MINOR 2
 #define NC_VERSION_PATCH 0
-#define NC_VERSION_STRING "0.1.0"
+#define NC_VERSION_STRING "0.2.0"
 
 //----------------------------------------------------------------------------------
 // Basic types: colors, vectors, matrices
@@ -530,6 +530,107 @@ void nc_end_mode2d(void);
 // Convert a screen point (e.g. the mouse position) into world coordinates
 // for a camera, outside of a mode2d block.
 NcVec2 nc_screen_to_world2d(NcCamera2D camera, NcVec2 screen);
+
+//----------------------------------------------------------------------------------
+// Shaders
+//----------------------------------------------------------------------------------
+
+// A custom shader handle; 0 (zeroed struct) = invalid. Copyable by value.
+typedef struct NcShader { unsigned int id; } NcShader;
+
+// Shader mode contract: a custom shader replaces the built-in 2D program
+// and sees the same vertex data. Vertex layout: attributes aPos (vec2),
+// aColor (vec4), aUV (vec2); uniforms uMvp (mat4), uTexture (sampler2D).
+// GLSL 120 style (attribute/varying), like the built-in shaders. A
+// minimal fragment shader:
+//
+//     varying vec4 vColor; varying vec2 vUV;
+//     uniform sampler2D uTexture;
+//     uniform vec4 uTint;              // your own uniforms work too
+//     void main() { gl_FragColor = texture2D(uTexture, vUV) * vColor * uTint; }
+
+// Load a vertex+fragment shader pair from GLSL source files.
+// Compilation errors are logged and give { id == 0 }.
+NcShader nc_load_shader(const char *vs_path, const char *fs_path);
+
+// Same, from NUL-terminated source strings.
+NcShader nc_load_shader_from_string(const char *vs_src, const char *fs_src);
+
+// Release the shader (safe to call twice; a shader mode still using it is
+// closed first).
+void nc_unload_shader(NcShader shader);
+
+// Uniform location by name; -1 when the uniform is absent. Look locations
+// up once after loading, not per frame.
+int nc_get_shader_location(NcShader shader, const char *uniform_name);
+
+// Upload to a uniform. count is the number of components (1..4); a mat4
+// goes through the matrix variant. Uniforms keep their value on the
+// program; no shader mode needs to be active.
+void nc_set_shader_value(NcShader shader, int location, const float *values, int count);
+void nc_set_shader_value_int(NcShader shader, int location, const int *values, int count);
+void nc_set_shader_value_matrix(NcShader shader, int location, NcMat4 matrix);
+
+// Everything drawn between these two calls is rendered with `shader`
+// instead of the built-in program (all 2D drawing: shapes, textures,
+// sprites, text). Scissor, cameras and texture modes still apply.
+// Uniform values are applied per batch flush: shapes drawn inside one
+// shader mode share the uniform values at flush time; end the mode and
+// begin it again to change uniforms mid-frame.
+// In debug builds (NDEBUG undefined) shaders loaded from files are
+// automatically recompiled when the sources change on disk; a broken
+// edit keeps the last working program running and logs the error.
+void nc_begin_shader_mode(NcShader shader);
+void nc_end_shader_mode(void);
+
+// Re-read the files nc_load_shader() was given and rebuild the program.
+// The handle stays valid on success. Returns false when the shader was
+// loaded from strings or the new sources do not compile.
+bool nc_reload_shader(NcShader shader);
+
+//----------------------------------------------------------------------------------
+// Render textures (offscreen targets)
+//----------------------------------------------------------------------------------
+
+// An offscreen drawing target with a color texture and a sampleable depth
+// texture. Draw into it between nc_begin_texture_mode / nc_end_texture_mode,
+// then draw `texture` like any other texture.
+typedef struct NcRenderTexture {
+    unsigned int id;      // framebuffer object; 0 = invalid
+    NcTexture texture;    // color target
+    NcTexture depth;      // depth target (sampleable by shaders)
+    int width;            // size in pixels
+    int height;
+} NcRenderTexture;
+
+// New render target. Drawing inside it uses 0..width/height coordinates;
+// everything 2D and 3D works. Filtering defaults to NC_FILTER_POINT.
+NcRenderTexture nc_load_render_texture(int width, int height);
+
+// Release target and its textures (safe to call twice).
+void nc_unload_render_texture(NcRenderTexture target);
+
+// Redirect all drawing into `target` until nc_end_texture_mode().
+// Restores the window viewport and projection afterwards. Nesting is not
+// allowed; a mode accidentally left open at nc_end_drawing() is closed
+// with a warning.
+void nc_begin_texture_mode(NcRenderTexture target);
+void nc_end_texture_mode(void);
+
+//----------------------------------------------------------------------------------
+// Render statistics
+//----------------------------------------------------------------------------------
+
+// What the GPU actually saw since the last nc_begin_drawing(): useful for
+// performance work. Read it after nc_end_drawing() for a whole frame.
+typedef struct NcRenderStats {
+    int draw_calls;    // GL draw calls (batch flushes + 3D mesh draws)
+    int triangles;     // triangles submitted
+    int vertices;      // vertices submitted
+    int state_changes; // batch state changes that forced a flush
+} NcRenderStats;
+
+NcRenderStats nc_get_render_stats(void);
 
 //----------------------------------------------------------------------------------
 // Audio

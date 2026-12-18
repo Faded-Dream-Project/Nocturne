@@ -150,6 +150,8 @@ Xvfb automatically (install `xvfb` to run them headless).
 | `examples/12_primitives.c` | cubes, spheres, cylinders, planes, 3D lines |
 | `examples/13_lighting.c` | Blinn-Phong lighting: 3 orbiting point lights, ambient |
 | `examples/14_model.c` | .obj model loading and textured/untextured drawing |
+| `examples/15_shaders.c` | custom shaders: uniforms, shader mode, live render stats |
+| `examples/16_render_texture.c` | offscreen targets, minimaps, mirrors, 2D+3D in one target |
 
 Each is built by `make` and prints its own instructions. `docs/API.md` is the
 full API tour.

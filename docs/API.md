@@ -205,3 +205,49 @@ NC_FILTER_POINT / _LINEAR)`, `nc_unload_texture(tex)`.
 `NcMat4` identity/multiply/translate/scale/rotate_x/y/z/ortho/perspective/
 look_at, `nc_vec3_transform`; helpers `nc_clamp`, `nc_lerp`,
 `nc_fade(color, alpha)`. Angles in the public API are degrees.
+
+
+## Shaders, render textures, render stats (0.2.0)
+
+```c
+// A custom shader over the whole 2D pipeline (shapes, textures, text).
+NcShader shader = nc_load_shader("vs.glsl", "fs.glsl");
+int tint = nc_get_shader_location(shader, "uTint");
+float red[4] = { 1, 0, 0, 1 };
+nc_set_shader_value(shader, tint, red, 4);
+nc_begin_shader_mode(shader);
+nc_draw_rectangle(0, 0, 100, 100, NC_WHITE);
+nc_end_shader_mode();
+nc_unload_shader(shader);
+```
+
+Custom shaders see the 2D pipeline vertex contract: attributes `aPos`
+(vec2), `aColor` (vec4), `aUV` (vec2) and uniforms `uMvp` (mat4),
+`uTexture` (sampler2D) — GLSL 120 style. Uniform values apply per batch
+flush; restart the mode to change them mid-frame. In debug builds
+shaders loaded from files hot-reload on save, and `nc_reload_shader()`
+is always available.
+
+```c
+// Draw offscreen, then use it like any texture.
+NcRenderTexture rt = nc_load_render_texture(512, 512);
+nc_begin_texture_mode(rt);       // coordinates run 0..512
+nc_clear(NC_NOCTURNE);
+nc_draw_circle(256, 256, 100, NC_ORANGE);   // 2D ...
+nc_begin_mode3d(camera);                     // ... and 3D both work
+nc_draw_cube(nc_vec3(0, 1, 0), nc_vec3(2, 2, 2), NC_RED);
+nc_end_mode3d();
+nc_end_texture_mode();
+nc_draw_texture(rt.texture, 0, 0, NC_WHITE); // orientation is correct
+nc_unload_render_texture(rt);
+```
+
+Targets have a color texture and a sampleable depth texture. Everything
+scissor/camera related works in target coordinates, and
+`nc_load_image_from_screen()` inside texture mode reads the target.
+
+```c
+// What did the GPU actually do last frame?
+NcRenderStats s = nc_get_render_stats();
+printf("%d draw calls, %d triangles\n", s.draw_calls, s.triangles);
+```

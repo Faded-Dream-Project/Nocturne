@@ -10,6 +10,27 @@ explicitly so FDGP games can migrate in small steps.
 
 ## [Unreleased]
 
+### Added (Phase 9 — renderer core and shaders)
+
+- **Custom shaders:** `nc_load_shader` (files) / `nc_load_shader_from_string`,
+  `nc_unload_shader`, `nc_get_shader_location`, uniform setters
+  (`nc_set_shader_value`, `_int`, `_matrix`), `nc_begin_shader_mode` /
+  `nc_end_shader_mode`. Custom shaders replace the built-in 2D program and
+  follow the documented aPos/aColor/aUV + uMvp/uTexture contract.
+- **Shader hot reload** in debug builds (NDEBUG undefined): shaders loaded
+  from files recompile automatically when the sources change; a broken
+  edit keeps the last working program running. `nc_reload_shader` is the
+  explicit form.
+- **Render textures:** `nc_load_render_texture`, `nc_begin_texture_mode` /
+  `nc_end_texture_mode`, `nc_unload_render_texture` — offscreen color +
+  sampleable depth targets. Everything 2D and 3D works inside a target;
+  target textures keep Nocturne's v=0-at-top convention, so they draw
+  like any other texture (no manual flipping).
+- **Render statistics:** `nc_get_render_stats` — draw calls, triangles,
+  vertices and batch state changes per frame.
+- New test suite `tests/test_shader.c` (38 pixel-verified checks), new
+  examples `15_shaders.c` and `16_render_texture.c`.
+
 ### Added (Phase 8 — platforms)
 
 - **Windows cross-compile from Linux (MinGW-w64):** `make windows` builds
