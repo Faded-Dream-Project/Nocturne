@@ -116,24 +116,9 @@ endif
 TEST_SRC := $(wildcard tests/test_*.c)
 TEST_BIN := $(TEST_SRC:tests/%.c=$(BUILD)/tests/%$(EXE))
 
-# Web pages for every example + the playground index (`make web`).
-WEB_DIR := build-web
-
-# Link one example as a browser page: library + ASYNCIFY/WebGL2 flags
-# (the LDFLAGS in the web branch above) + the Nocturne canvas shell.
-ifeq ($(PLATFORM),web)
-$(WEB_DIR)/%.html: examples/%.c $(BUILD)/libnocturne.a web/shell.html src/nc_webg.js
-	@mkdir -p $(WEB_DIR)
-	$(CC) $(NC_FLAGS) $< $(BUILD)/libnocturne.a $(LDFLAGS) $(LIBS) \
-	      --shell-file web/shell.html -o $@
-endif
-
-# The playground lists every built example (manifest generated from the
-# pages above) and runs the selected one in an iframe.
-$(WEB_DIR)/index.html: $(EXAMPLE_BIN) web/playground.html web/make_manifest.py
-	cp web/playground.html $@
-	python3 web/make_manifest.py $(WEB_DIR) > $(WEB_DIR)/manifest.json
-	@echo "web playground + $(words $(EXAMPLE_BIN)) example pages in $(WEB_DIR)/"
+# `make` builds the library and the examples, nothing else (the web
+# rules below must never become the default goal).
+.DEFAULT_GOAL := all
 
 .PHONY: all lib examples tests check amalgamation check-amalg windows web install clean
 
@@ -160,6 +145,27 @@ windows:
 # e.g.  python3 -m http.server -d build-web
 web:
 	$(MAKE) PLATFORM=web STRICT=$(STRICT) $(WEB_DIR)/index.html
+
+# The web build needs the output directory and flags from the web
+# branch of the platform section at the top of this file.
+WEB_DIR := build-web
+
+# Link one example as a browser page: library + ASYNCIFY/WebGL2 flags
+# (the LDFLAGS in the web branch above) + the Nocturne canvas shell.
+ifeq ($(PLATFORM),web)
+$(WEB_DIR)/%.html: examples/%.c $(BUILD)/libnocturne.a web/shell.html src/nc_webg.js
+	@mkdir -p $(WEB_DIR)
+	$(CC) $(NC_FLAGS) $< $(BUILD)/libnocturne.a $(LDFLAGS) $(LIBS) \
+	      --shell-file web/shell.html -o $@
+endif
+
+# The playground lists every built example (manifest generated from the
+# pages above) and runs the selected one in an iframe.
+$(WEB_DIR)/index.html: $(EXAMPLE_BIN) web/playground.html web/make_manifest.py
+	@mkdir -p $(WEB_DIR)
+	cp web/playground.html $@
+	python3 web/make_manifest.py $(WEB_DIR) > $(WEB_DIR)/manifest.json
+	@echo "web playground + $(words $(EXAMPLE_BIN)) example pages in $(WEB_DIR)/" 
 
 # Build the single-translation-unit archive (nocturne_all.c + vendored
 # GLFW + miniaudio). A game links against it exactly like libnocturne.a.
