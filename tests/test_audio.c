@@ -45,6 +45,18 @@ static void wait_s(double seconds)
 #endif
 }
 
+// Monotonic seconds, to measure how long a wait actually took.
+static double test_clock(void)
+{
+#ifdef _WIN32
+    return (double)GetTickCount64() / 1000.0;
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+#endif
+}
+
 static double sine_at(long i, double freq, int rate)
 {
     return sin(2.0 * 3.14159265358979 * freq * (double)i / (double)rate);
@@ -146,12 +158,18 @@ int main(void)
     check(nc_music_is_playing(music), "music plays");
 
     // Let it actually advance (real time on the null backend too).
+    // The bound is measured, not fixed: slow, throttled CI runners
+    // overshoot the sleeps, and on the null backend the position is a
+    // wall clock, so "real time" means "matches the time we waited".
+    double wait_start = test_clock();
     for (int i = 0; i < 30; i++)
     {
         wait_s(0.05);
     }
+    double waited = test_clock() - wait_start;
     float played = nc_get_music_time_played(music);
-    check(played > 0.4f && played < 1.6f, "playback advances in real time");
+    check(played > 0.4f && played < (float)waited + 0.35f,
+          "playback advances in real time");
 
     // Pause holds position.
     nc_pause_music(music);

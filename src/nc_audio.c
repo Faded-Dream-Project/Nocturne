@@ -66,9 +66,11 @@ typedef struct NcMusicData {
     ma_sound sound;
     bool loaded;
     // The null backend is silent, and on some systems (GitHub's macOS
-    // runners) its mixing thread never delivers frames at all - so
-    // music position there is tracked from a wall clock instead,
-    // anchored by the play/pause/seek calls below.
+    // runners) its mixing thread misbehaves - frames are never
+    // delivered, or the pacing runs unbounded - so music position and
+    // the playing state there are tracked by the engine from a wall
+    // clock instead, anchored by the play/pause/seek calls below.
+    bool null_playing;     // engine-tracked playing state (null backend)
     double clock_at_start; // monotonic seconds when playback last (re)started
     double pos_at_start;   // music position at that moment
     struct NcMusicData *next;
@@ -98,7 +100,7 @@ static double nc__audio_clock(void)
 static double nc__music_clock_pos(const NcMusicData *data)
 {
     double pos = data->pos_at_start;
-    if (ma_sound_is_playing(&data->sound))
+    if (data->null_playing)
         pos += nc__audio_clock() - data->clock_at_start;
     return pos;
 }
@@ -538,6 +540,7 @@ void nc_play_music(NcMusic music)
         return;
     ma_sound_seek_to_second(&data->sound, 0);
     ma_sound_start(&data->sound);
+    data->null_playing = true;
     data->pos_at_start = 0.0;
     data->clock_at_start = nc__audio_clock();
 }
@@ -547,6 +550,7 @@ void nc_stop_music(NcMusic music)
     NcMusicData *data = nc__music_data(music);
     if (data == NULL)
         return;
+    data->null_playing = false;
     data->pos_at_start = 0.0;
     data->clock_at_start = 0.0;
     ma_sound_stop(&data->sound);
@@ -560,6 +564,7 @@ void nc_pause_music(NcMusic music)
         return;
     data->pos_at_start = nc__music_clock_pos(data);
     data->clock_at_start = 0.0;
+    data->null_playing = false;
     ma_sound_stop(&data->sound);
 }
 
@@ -569,6 +574,7 @@ void nc_resume_music(NcMusic music)
     if (data == NULL)
         return;
     data->clock_at_start = nc__audio_clock();
+    data->null_playing = true;
     ma_sound_start(&data->sound);
 }
 
@@ -613,6 +619,8 @@ bool nc_music_is_playing(NcMusic music)
     NcMusicData *data = nc__music_data(music);
     if (data == NULL)
         return false;
+    if (nc_audio_null)
+        return data->null_playing;
     return ma_sound_is_playing(&data->sound) == MA_TRUE;
 }
 
