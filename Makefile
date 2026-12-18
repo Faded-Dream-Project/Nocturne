@@ -252,9 +252,10 @@ $(BUILD)/tests/%$(EXE): tests/%.c $(BUILD)/libnocturne.a
 	$(CC) $(NC_FLAGS) $(CFLAGS) $< $(BUILD)/libnocturne.a $(LDFLAGS) $(LIBS) -o $@
 
 # Version read from nocturne.h, so the installed .pc can never drift.
-# (grep + cut, no parens: Apple still ships GNU make 3.81, whose $(shell)
-# parser trips over the \( \) in a sed expression.)
-NC_VERSION := $(shell grep '^#define NC_VERSION_STRING' nocturne.h | cut -d '"' -f 2)
+# (No "#" and no parens in the $(shell ...) command: Apple still ships
+# GNU make 3.81, which takes the # as a line comment - swallowing the
+# closing paren of the function call - and trips over \( \) escapes.)
+NC_VERSION := $(shell grep 'define NC_VERSION_STRING' nocturne.h | cut -d '"' -f 2)
 
 install: lib
 	install -d $(DESTDIR)$(PREFIX)/lib $(DESTDIR)$(PREFIX)/include \
