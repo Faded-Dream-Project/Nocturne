@@ -8,6 +8,10 @@
 #include <stdlib.h>
 #include <time.h>
 
+#ifdef _WIN32
+#include <windows.h> // Sleep() for the frame limiter
+#endif
+
 NcState nc = {0}; // single global state, zero-initialized
 
 static NcLogLevel nc_log_level = NC_LOG_INFO;
@@ -182,21 +186,29 @@ void nc_begin_drawing(void)
 }
 
 // Sleep for the given amount of seconds with sub-millisecond accuracy:
-// nanosleep for the bulk of the wait, then spin the last fraction so we do
-// not systematically overshoot the frame budget.
+// sleep the bulk of the wait (nanosleep, or Sleep on Windows where the
+// clock granularity is ~1 ms), then spin the last fraction so we do not
+// systematically overshoot the frame budget.
 static void nc__wait_frame(double seconds)
 {
     if (seconds <= 0.0)
         return;
 
-    struct timespec req;
-    req.tv_sec = (time_t)seconds;
-    req.tv_nsec = (long)((seconds - (double)req.tv_sec) * 1e9);
-
     // Keep ~0.5 ms of headroom out of the sleep for the spin phase.
-    if (req.tv_nsec > 500000)
-        req.tv_nsec -= 500000;
-    nanosleep(&req, NULL);
+    double bulk = seconds - 0.0005;
+
+#ifdef _WIN32
+    if (bulk > 0.0)
+        Sleep((DWORD)(bulk * 1000.0));
+#else
+    if (bulk > 0.0)
+    {
+        struct timespec req;
+        req.tv_sec = (time_t)bulk;
+        req.tv_nsec = (long)((bulk - (double)req.tv_sec) * 1e9);
+        nanosleep(&req, NULL);
+    }
+#endif
 
     double deadline = glfwGetTime() + 0.0006;
     while (glfwGetTime() < deadline)

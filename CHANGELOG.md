@@ -10,7 +10,21 @@ explicitly so FDGP games can migrate in small steps.
 
 ## [Unreleased]
 
-Nothing yet.
+### Added (Phase 8 — platforms)
+
+- **Windows cross-compile from Linux (MinGW-w64):** `make windows` builds
+  `libnocturne.a`, all 14 examples and all 5 test programs as static
+  Win32/WGL executables in `build-windows/` (strict warnings, no MinGW
+  runtime DLLs needed). CI cross-builds on every push, and releases attach
+  a `nocturne-<tag>-windows-x64` tarball with the static library and
+  example executables. Running the tests on a real Windows machine is the
+  remaining step (tracked in the roadmap).
+
+### Changed
+
+- The frame limiter's sleep is now portable: `Sleep()` on Windows,
+  `nanosleep` elsewhere (`nanosleep` does not exist in MinGW). Test
+  helpers in `test_audio.c` use the same split.
 
 ## [0.1.0] - 2026-12-18
 

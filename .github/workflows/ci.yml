@@ -53,6 +53,34 @@ jobs:
           make amalgamation STRICT=1
           make check-amalg STRICT=1
 
+  windows:
+    name: Windows cross-build (MinGW-w64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+
+      # Phase 8 of the roadmap: Linux -> Windows cross-compile. Builds the
+      # library, all examples and the test programs as static Win32/WGL
+      # executables. The binaries cannot run on the Linux runner; running
+      # the tests on Windows is future work (see docs/roadmap.md, Phase 8).
+      - name: Cross-compile for Windows
+        run: make windows STRICT=1
+
+      - name: Smoke-check the produced binaries
+        run: |
+          test -f build-windows/libnocturne.a
+          N=$(ls build-windows/examples/*.exe | wc -l)
+          T=$(ls build-windows/tests/*.exe | wc -l)
+          echo "examples: $N, tests: $T"
+          [ "$N" -eq 14 ] && [ "$T" -eq 5 ]
+          file build-windows/examples/01_hello_window.exe
+
   sanitizers:
     name: AddressSanitizer + UBSan
     runs-on: ubuntu-latest

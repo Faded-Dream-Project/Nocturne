@@ -68,3 +68,40 @@ jobs:
             --generate-notes \
             dist/nocturne-*.tar.gz \
           || gh release upload "$TAG" dist/nocturne-*.tar.gz --clobber
+
+  # Windows artifact: cross-compiled MinGW-w64 static library and example
+  # executables (roadmap Phase 8). Runs after the Linux job so the release
+  # it uploads to already exists.
+  windows:
+    name: Windows cross-build artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+
+      - name: Cross-compile for Windows
+        run: make windows STRICT=1
+
+      - name: Package
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          DIST="dist/nocturne-$TAG-windows-x64"
+          mkdir -p "$DIST/include"
+          cp build-windows/libnocturne.a "$DIST/"
+          cp nocturne.h "$DIST/"
+          cp -r build-windows/examples "$DIST/examples"
+          cp LICENSE README.md CHANGELOG.md "$DIST/"
+          tar -C dist -czf "dist/nocturne-$TAG-windows-x64.tar.gz" "nocturne-$TAG-windows-x64"
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          gh release upload "$TAG" dist/nocturne-*.tar.gz --clobber

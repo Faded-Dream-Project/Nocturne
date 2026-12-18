@@ -8,7 +8,9 @@
     still mixes and advances playback in real time.
 */
 
+#ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L // nanosleep
+#endif
 
 #include "nocturne.h"
 
@@ -17,6 +19,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+#ifdef _WIN32
+#include <windows.h> // Sleep()
+#endif
 
 static int failures = 0;
 
@@ -29,10 +35,14 @@ static void check(bool ok, const char *what)
 
 static void wait_s(double seconds)
 {
+#ifdef _WIN32
+    Sleep((DWORD)(seconds * 1000.0));
+#else
     struct timespec req;
     req.tv_sec = (time_t)seconds;
     req.tv_nsec = (long)((seconds - (double)req.tv_sec) * 1e9);
     nanosleep(&req, NULL);
+#endif
 }
 
 static double sine_at(long i, double freq, int rate)

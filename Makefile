@@ -7,21 +7,47 @@
 #   make check      run the tests (uses $DISPLAY, falls back to xvfb)
 #   make amalgamation   build build/libnocturne_all.a (single-TU Nocturne)
 #   make check-amalg   run the test suite against the amalgamation build
+#   make windows    cross-compile everything for Windows (MinGW-w64)
 #   make install    install to PREFIX (default /usr/local) + pkg-config file
 #   make clean      remove build/
 #
 # Everything is built with one command: `make`. Override CC or CFLAGS if
 # needed; NC flags always include -Wall -Wextra for Nocturne's own code.
 # STRICT=1 adds -Wpedantic -Werror (what CI enforces). AMALG=1 swaps the
-# per-module objects for the single-TU nocturne_all.c build.
+# per-module objects for the single-TU nocturne_all.c build. PLATFORM
+# selects the target: linux (default) or windows.
 #
-# Porting note: GLFW is compiled with -D_GLFW_X11 here. A Windows port would
-# use -D_GLFW_WIN32 instead and link the Windows system libraries.
+# On Debian/Ubuntu the cross compiler comes from:
+#   sudo apt install gcc-mingw-w64-x86-64
 
 CC      ?= cc
 AR      ?= ar
 PREFIX  ?= /usr/local
 BUILD   ?= build
+
+# Platform selection. GLFW compiles the sources for every platform and
+# keeps only the one named by the define, so the same file list builds
+# the X11 or the Win32 backend.
+PLATFORM ?= linux
+
+ifeq ($(PLATFORM),windows)
+CROSS   ?= x86_64-w64-mingw32
+CC       = $(CROSS)-gcc
+AR       = $(CROSS)-ar
+BUILD    = build-windows
+GLFW_PLATFORM_DEF = -D_GLFW_WIN32
+# Windows system libraries: OpenGL (WGL), GDI/user32 (windows), shell32,
+# IMM/OLE (GLFW clipboard), winmm (joystick/time), WASAPI (miniaudio).
+LIBS = -lopengl32 -lgdi32 -luser32 -lshell32 -limm32 -lole32 -loleaut32 -luuid -lwinmm
+# Fully static binaries: no MinGW runtime DLLs to ship next to the game.
+LDFLAGS += -static
+EXE = .exe
+else
+GLFW_PLATFORM_DEF = -D_GLFW_X11
+# Libraries the vendored windowing code links against on Linux/X11.
+LIBS = -lX11 -lXrandr -lXcursor -lXinerama -lXi -lxkbcommon -lpthread -ldl -lm
+EXE =
+endif
 
 # Nocturne's own code: strict C99, all warnings.
 NC_FLAGS   = -std=c99 -Wall -Wextra -Wshadow -O2 -I. -Ithird_party/glfw/include -Ithird_party/stb -Ithird_party/miniaudio
@@ -34,10 +60,7 @@ NC_FLAGS += -Wpedantic -Werror
 endif
 
 # Vendored GLFW: platform selection define; warnings muted (not our code).
-GLFW_FLAGS = -D_GLFW_X11 -w -O2 -Ithird_party/glfw/include -Ithird_party/glfw/src
-
-# Libraries the vendored windowing code links against on Linux/X11.
-LIBS = -lX11 -lXrandr -lXcursor -lXinerama -lXi -lxkbcommon -lpthread -ldl -lm
+GLFW_FLAGS = $(GLFW_PLATFORM_DEF) -w -O2 -Ithird_party/glfw/include -Ithird_party/glfw/src
 
 NC_SRC   := $(wildcard src/*.c)
 GLFW_SRC := $(wildcard third_party/glfw/src/*.c)
@@ -58,12 +81,12 @@ MA_OBJ := $(BUILD)/miniaudio/miniaudio.o
 MA_FLAGS = -w -O2 -Ithird_party/stb -Ithird_party/miniaudio
 
 EXAMPLE_SRC := $(wildcard examples/*.c)
-EXAMPLE_BIN := $(EXAMPLE_SRC:examples/%.c=$(BUILD)/examples/%)
+EXAMPLE_BIN := $(EXAMPLE_SRC:examples/%.c=$(BUILD)/examples/%$(EXE))
 
 TEST_SRC := $(wildcard tests/test_*.c)
-TEST_BIN := $(TEST_SRC:tests/%.c=$(BUILD)/tests/%)
+TEST_BIN := $(TEST_SRC:tests/%.c=$(BUILD)/tests/%$(EXE))
 
-.PHONY: all lib examples tests check amalgamation check-amalg install clean
+.PHONY: all lib examples tests check amalgamation check-amalg windows install clean
 
 all: lib examples
 
@@ -75,6 +98,13 @@ tests: $(TEST_BIN)
 
 check: tests
 	bash tests/run_tests.sh $(BUILD)
+
+# Cross-compile the library, every example and the test programs for
+# Windows with MinGW-w64. This proves everything compiles and links for
+# the Win32/WGL platform; the test binaries themselves can only run on
+# a Windows machine.
+windows:
+	$(MAKE) PLATFORM=windows STRICT=$(STRICT) all tests
 
 # Build the single-translation-unit archive (nocturne_all.c + vendored
 # GLFW + miniaudio). A game links against it exactly like libnocturne.a.
@@ -111,11 +141,11 @@ $(BUILD)/miniaudio/miniaudio.o: third_party/miniaudio/miniaudio.c
 	@mkdir -p $(BUILD)/miniaudio
 	$(CC) $(MA_FLAGS) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/examples/%: examples/%.c $(BUILD)/libnocturne.a
+$(BUILD)/examples/%$(EXE): examples/%.c $(BUILD)/libnocturne.a
 	@mkdir -p $(BUILD)/examples
 	$(CC) $(NC_FLAGS) $(CFLAGS) $< $(BUILD)/libnocturne.a $(LDFLAGS) $(LIBS) -o $@
 
-$(BUILD)/tests/%: tests/%.c $(BUILD)/libnocturne.a
+$(BUILD)/tests/%$(EXE): tests/%.c $(BUILD)/libnocturne.a
 	@mkdir -p $(BUILD)/tests
 	$(CC) $(NC_FLAGS) $(CFLAGS) $< $(BUILD)/libnocturne.a $(LDFLAGS) $(LIBS) -o $@
 

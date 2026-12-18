@@ -80,6 +80,21 @@ A CMake build is also provided for other setups:
 cmake -B build && cmake --build build
 ```
 
+### Cross-compiling for Windows (from Linux)
+
+With MinGW-w64 installed, one target produces the library, every example
+and the test programs as static Windows (Win32/WGL) executables:
+
+```sh
+sudo apt install gcc-mingw-w64-x86-64   # Debian/Ubuntu
+make windows
+```
+
+Outputs land in `build-windows/` (`*.exe`, linked fully static: no MinGW
+runtime DLLs need to ship with the game). The same build runs in CI on
+every push. Running the test binaries themselves on Windows still needs a
+Windows machine — see `docs/roadmap.md` (Phase 8) for what is left there.
+
 Outputs land in `build/` (`build-cmake/` for CMake):
 
 - `build/libnocturne.a` — the library, bundling the vendored dependencies
