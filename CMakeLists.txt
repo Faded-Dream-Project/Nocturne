@@ -189,10 +189,21 @@ install(EXPORT NocturneTargets NAMESPACE Nocturne::
 install(FILES nocturne.h
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 
-# The Makefile's pkg-config template lists Linux system libraries.
+# Export the static link dependencies of the selected renderer.
 if(NOT WIN32)
     set(prefix "${CMAKE_INSTALL_PREFIX}")
     set(version "${NOCTURNE_VERSION}")
+    if(APPLE)
+        set(system_libs "-framework Cocoa -framework IOKit -framework CoreVideo -framework CoreAudio -framework AudioToolbox -framework AudioUnit -framework CoreFoundation")
+        if(NOCTURNE_BACKEND STREQUAL "metal")
+            string(APPEND system_libs " -framework Metal -framework QuartzCore")
+        endif()
+    else()
+        set(system_libs "-lX11 -lXrandr -lXcursor -lXinerama -lXi -lxkbcommon -lpthread -ldl -lm")
+        if(NOCTURNE_BACKEND STREQUAL "vulkan")
+            string(APPEND system_libs " -lvulkan")
+        endif()
+    endif()
     configure_file(nocturne.pc.in nocturne.pc @ONLY)
     install(FILES ${CMAKE_BINARY_DIR}/nocturne.pc
             DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)

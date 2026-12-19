@@ -12,8 +12,5 @@ URL: https://github.com/Faded-Dream-Project/Nocturne
 Version: @version@
 Cflags: -I${includedir}
 
-# Nocturne ships a static archive only, so the system libraries it needs
-# (X11 windowing via the vendored GLFW) are listed here, not in
-# Libs.private: `cc game.c $(pkg-config --cflags --libs nocturne)` must
-# link out of the box.
-Libs: -L${libdir} -lnocturne -lX11 -lXrandr -lXcursor -lXinerama -lXi -lxkbcommon -lpthread -ldl -lm
+# Static consumers need the window and graphics libraries on their link line.
+Libs: -L${libdir} -lnocturne @system_libs@

@@ -287,7 +287,7 @@ install: lib
 	install -m 644 $(BUILD)/libnocturne.a $(DESTDIR)$(PREFIX)/lib/
 	install -m 644 nocturne.h $(DESTDIR)$(PREFIX)/include/
 	sed -e 's,@prefix@,$(PREFIX),g' -e 's,@version@,$(NC_VERSION),g' \
-	    nocturne.pc.in > $(DESTDIR)$(PREFIX)/lib/pkgconfig/nocturne.pc
+	    -e 's,@system_libs@,$(LIBS),g' nocturne.pc.in > $(DESTDIR)$(PREFIX)/lib/pkgconfig/nocturne.pc
 	@echo "installed to $(DESTDIR)$(PREFIX) (version $(NC_VERSION))"
 
 # Clean the project tree only. A custom BUILD may point outside the checkout.
