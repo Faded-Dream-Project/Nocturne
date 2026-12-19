@@ -22,6 +22,7 @@ typedef struct NcGltfPart {
     NcTexture texture;
     unsigned int weights;
     bool unlit;
+    float metallic, roughness; // PBR factors from the glTF material
 } NcGltfPart;
 
 typedef struct NcGltfScene {
@@ -214,6 +215,8 @@ static NcMesh nc__gltf_primitive(NcGltfScene *scene, const char *path, NcGltfPar
             memcpy(tint, mat->base_color_factor, sizeof(tint));
             uv_set = mat->base_color_texture.texcoord;
             part->texture = nc__gltf_texture(scene, path, mat->base_color_texture.texture);
+            part->metallic = nc_clamp(mat->metallic_factor, 0.0f, 1.0f);
+            part->roughness = nc_clamp(mat->roughness_factor, 0.0f, 1.0f);
         }
     }
     const cgltf_accessor *uv = cgltf_find_accessor(p, cgltf_attribute_type_texcoord, uv_set);
@@ -471,7 +474,9 @@ void nc__draw_gltf(NcModel model, NcMat4 transform, NcColor tint)
             world = nc_mat4_multiply(transform, node);
         }
         unsigned int texture = part->texture.id ? part->texture.id : model.material.id;
+        nc_set_material(part->metallic, part->roughness, 1.0f);
         nc__draw_mesh(&model.meshes[i], world, texture, tint, part->unlit);
+        nc_set_material(0.0f, 0.5f, 1.0f); // restore the classic defaults
         if (skin)
             nc__set_skin(0, NULL, 0);
     }

@@ -122,7 +122,24 @@ typedef struct NcRect { float x, y, width, height; } NcRect;
 typedef struct NcRectF { float u0, v0, u1, v1; } NcRectF; // normalized UV rect
 
 //----------------------------------------------------------------------------------
-// Logging
+// Worker jobs (thread pool)
+//----------------------------------------------------------------------------------
+
+// Submit fn(user) to run on a worker thread. When done is not NULL it runs
+// on the MAIN thread at the next nc_poll_jobs() - GPU work belongs there.
+// Returns false when the queue is full or the system is shut down.
+typedef void (*NcJobFn)(void *user);
+bool nc_run_job(NcJobFn fn, void *user, NcJobFn done);
+// Drain completed jobs now (call once per frame); returns callbacks run.
+int nc_poll_jobs(void);
+// Block until every submitted job has run and been polled.
+void nc_wait_jobs(void);
+// Pool size, default cores-1 (clamped to [1,16]); set before first job.
+void nc_set_job_threads(int threads);
+int nc_get_job_threads(void);
+// Web build: jobs run inline on the main thread (no worker pool).
+
+
 //----------------------------------------------------------------------------------
 
 typedef enum NcLogLevel {
@@ -1156,6 +1173,51 @@ bool nc_generate_tangents(const NcVertex3D *vertices, int count, const unsigned 
                           int index_count, NcVec4 *out);
 NcBounds3 nc_transform_bounds(NcBounds3 bounds, NcMat4 transform);
 bool nc_bounds_in_frustum(NcBounds3 bounds, NcMat4 view_projection);
+
+//----------------------------------------------------------------------------------
+// Voxel helpers (pure math, no engine state)
+//----------------------------------------------------------------------------------
+
+// Integer voxel coordinate.
+typedef struct NcIVec3 {
+    int x, y, z;
+} NcIVec3;
+
+// Result of a ray cast. hit is false when nothing was hit; distance is
+// from the ray origin along the direction (always >= 0); cell is the
+// integer voxel that was hit (or contains the hit point); normal is the
+// face normal of the hit (pointing back toward the ray origin).
+typedef struct NcRayHit {
+    bool hit;
+    float distance;
+    NcVec3 point;
+    NcIVec3 cell;
+    NcVec3 normal;
+} NcRayHit;
+
+// Ray (origin + normalized direction + max distance) vs an AABB. Works
+// outside a window; returns hit=false for degenerate rays.
+NcRayHit nc_ray_vs_aabb(NcVec3 origin, NcVec3 direction, NcBounds3 bounds,
+                         float max_distance);
+
+// Ray vs a voxel grid using DDA (Amanatides & Woo): steps cell by cell, so
+// the cost is proportional to cells crossed, not grid size. `solid` is
+// queried per cell (return true to stop); user is passed back. Returns the
+// first solid cell, the hit point, the entry face normal and the distance.
+typedef bool (*NcVoxelSolid)(int x, int y, int z, void *user);
+NcRayHit nc_ray_voxel(NcVec3 origin, NcVec3 direction, float max_distance,
+                      NcVoxelSolid solid, void *user);
+
+// AABB (a moving body) swept by delta through a voxel world: resolves the
+// motion against solid cells axis by axis (move X, resolve, move Y, resolve,
+// move Z, resolve) and returns the corrected box plus which faces hit.
+// Penetrations up to a whole cell are pushed out. `solid` as above.
+typedef struct NcSweepResult {
+    NcBounds3 box;        // the box after the resolved motion
+    bool hit_x, hit_y, hit_z;
+} NcSweepResult;
+NcSweepResult nc_sweep_aabb(NcBounds3 box, NcVec3 delta,
+                            NcVoxelSolid solid, void *user);
 // Adjacent compatible filled meshes are instanced automatically when supported.
 void nc_draw_mesh(NcMesh mesh, NcMat4 transform, NcTexture texture, NcColor tint);
 NcMesh nc_gen_mesh_heightmap(NcImage heights, NcVec3 size);
@@ -1328,6 +1390,27 @@ typedef struct NcLight {
 
 // Environment light that is everywhere; default dark blue-gray.
 void nc_set_ambient_light(NcColor color);
+
+// PBR material parameters for subsequent 3D draws (glTF
+// metallic-roughness): metallic 0..1 (0 = dielectric, 1 = metal),
+// roughness 0..1, specular scale on the Cook-Torrance specular term.
+// Defaults (0, 0.5, 1) keep the classic Blinn-Phong-like response.
+void nc_set_material(float metallic, float roughness, float specular);
+
+// Image-based lighting: an environment cubemap whose mipmap-blended
+// samples act as the specular environment and whose average color adds
+// diffuse ambient. strength 0 disables (default). The cubemap is sampled
+// on texture unit 1 and must stay valid while in use.
+void nc_set_ibl(NcCubemap environment, float strength);
+
+// Directional shadow mapping. Call nc_begin_shadow_pass(light_direction,
+// center, extents) inside a 3D block to re-record the next draws from the
+// sun's viewpoint into a depth map; nc_end_shadow_pass() returns to the
+// camera, and subsequent draws shade against the recorded depth
+// (strength 0..1, 0 disables). One cascade covering `extents` world units
+// around `center`; enough for a scene the size of the field of view.
+bool nc_begin_shadow_pass(NcVec3 light_direction, NcVec3 center, float extents);
+void nc_end_shadow_pass(float strength);
 
 // Set a light slot (0..NC_MAX_LIGHTS-1). Unused slots are off.
 void nc_set_light(int index, NcLight light);

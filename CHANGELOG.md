@@ -10,6 +10,42 @@ explicitly so FDGP games can migrate in small steps.
 
 ## [Unreleased]
 
+### Engine (0.3.0 track)
+
+- **Generation-counter resource handles.** `NcMesh`, `NcTexture` and
+  `NcModel` carry an index+generation token validated against a shared,
+  mutex-guarded slot table (`src/nc_resource.c`, grows dynamically - the
+  fixed 64-slot model registry is gone). A stale or double-unloaded handle
+  logs a warning and no-ops instead of touching freed memory. Tables are
+  thread-safe; the threading choice is documented in the module header.
+- **Resizable mesh updates.** `nc_resize_mesh` replaces vertex/index data
+  of a different size on one mesh handle; GPU buffers grow geometrically
+  (new `buffer_storage` driver op) and are reused when data fits, bounds
+  recomputed. Made for voxel chunks rebuilt each frame.
+- **Many-mesh scene path.** `nc_draw_scene` (NcMeshDraw array) culls
+  against the camera frustum plus an optional distance cutoff and buckets
+  survivors by mesh/texture/tint for instanced submission;
+  `nc_draw_scene_atlas` remaps CPU-side vertex UVs into atlas tiles.
+- **Worker job system.** `nc_run_job`/`nc_poll_jobs`/`nc_wait_jobs` with
+  a cores-1 thread pool (src/nc_jobs.c); completions run on the main
+  thread so GPU uploads stay on the render thread; clean join at close.
+  Web build runs jobs inline.
+- **Voxel helpers.** `nc_ray_vs_aabb` (slab method), `nc_ray_voxel`
+  (Amanatides & Woo DDA over a `solid` callback), `nc_sweep_aabb`
+  (axis-separated first-person movement resolution). Pure math, no
+  window needed.
+- **PBR lighting, IBL and directional shadows.** The 3D shader gains
+  Cook-Torrance GGX specular, glTF metallic/roughness factors
+  (`nc_set_material`, per-part from the loader), an optional IBL cubemap
+  (`nc_set_ibl`) and a directional shadow cascade
+  (`nc_begin_shadow_pass`/`nc_end_shadow_pass`, depth-only framebuffer).
+  Defaults keep the previous lighting response (existing pixel tests
+  unchanged).
+- Smoke examples 21-26: stale handles, per-frame mesh resize, 5000-mesh
+  culled scene + atlas quads, 1000 jobs, voxel raycast/sweep, animated
+  glTF with PBR + shadow.
+
+
 ### Model coverage (Phase 5)
 
 - New test suite `tests/test_model.c` (152 checks): glTF and GLB loading

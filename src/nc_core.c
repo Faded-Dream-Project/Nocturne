@@ -169,6 +169,7 @@ bool nc_open_window_ex(int width, int height, const char *title, unsigned int fl
         nc_close_window();
         return false;
     }
+    nc__jobs_init(); // worker pool, sized on first job submission
 
     // Timing defaults: 60 FPS manual frame pacing, vsync off.
     nc.vsync = (flags & NC_FLAG_VSYNC) != 0;
@@ -210,6 +211,7 @@ void nc_close_window(void)
     if (!nc.initialized)
         return;
 
+    nc__jobs_shutdown(); // join workers before anything they might touch
     nc__gfx_shutdown();
 
     nc.ready = false;

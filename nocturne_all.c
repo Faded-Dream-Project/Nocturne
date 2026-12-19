@@ -35,6 +35,7 @@
 #include "src/nc_gl.c"
 #include "src/nc_gl_device.c"
 #include "src/nc_gltf.c"
+#include "src/nc_jobs.c"
 #include "src/nc_image.c"
 #include "src/nc_input.c"
 #include "src/nc_math.c"
@@ -49,4 +50,5 @@
 #include "src/nc_texture.c"
 #include "src/nc_tween.c"
 #include "src/nc_webg.c" // web only: no-op on desktop platforms
+#include "src/nc_voxel.c"
 #include "src/nc_window.c"

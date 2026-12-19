@@ -56,7 +56,7 @@ static const char *NC_SHADER_3D_VS =
     "    gl_Position = uViewProj * world;     \n"
     "}                        \n";
 
-static const char *NC_SHADER_3D_FS =
+static const char *NC_SHADER_3D_FS_P1 =
     "#version 120            \n"
     "varying vec3 vWorldPos;  \n"
     "varying vec3 vNormal;    \n"
@@ -74,6 +74,35 @@ static const char *NC_SHADER_3D_FS =
     "uniform float uLightRange[8];\n"
     "uniform float uLightType[8];\n"
     "uniform float uLightEnabled[8];\n"
+    "// PBR material (glTF metallic-roughness; defaults keep the classic look)\n"
+    "uniform float uMetallic; \n"
+    "uniform float uRoughness; \n"
+    "uniform float uSpecularStrength; \n"
+    "// Image-based lighting: an optional cubemap on unit 1 (0 disables).\n"
+    "uniform samplerCube uIbl; \n"
+    "uniform float uIblStrength; \n"
+    "// Shadow cascade: view-projection of the light, depth map on unit 2.\n"
+    "uniform mat4 uShadowMvp; \n"
+    "uniform sampler2D uShadowMap; \n"
+    "uniform float uShadowStrength; \n"
+    "float distribution_ggx(vec3 n, vec3 h, float r) { \n"
+    "    float a = r * r; \n"
+    "    float a2 = a * a; \n"
+    "    float ndoth = max(dot(n, h), 0.0); \n"
+    "    float d = ndoth * ndoth * (a2 - 1.0) + 1.0; \n"
+    "    return a2 / (3.14159265 * d * d + 0.0001); \n"
+    "} \n"
+    "float geometry_smith(float ndotv, float ndotl, float r) { \n"
+    "    float k = (r + 1.0) * (r + 1.0) / 8.0; \n"
+    "    float g1 = ndotv / (ndotv * (1.0 - k) + k + 0.0001); \n"
+    "    float g2 = ndotl / (ndotl * (1.0 - k) + k + 0.0001); \n"
+    "    return g1 * g2; \n"
+    "} \n"
+    "vec3 fresnel_schlick(float c, vec3 f0, float vdoth) { \n"
+    "    return f0 + (vec3(1.0) - f0) * pow(1.0 - vdoth, 5.0); \n"
+    "} \n"
+    ;
+static const char *NC_SHADER_3D_FS_P2 =
     "void main()              \n"
     "{                        \n"
     "    vec4 texel = texture2D(uTexture, vUV) * vColor * uTint; \n"
@@ -87,7 +116,20 @@ static const char *NC_SHADER_3D_FS =
     "    } \n"
     "    vec3 normal = normalize(vNormal); \n"
     "    vec3 view_dir = normalize(uCameraPos - vWorldPos); \n"
+    "    // Material split: metals use the tint as F0, dielectrics ~0.04.\n"
+    "    vec3 f0 = mix(vec3(0.04), texel.rgb, uMetallic); \n"
+    "    vec3 diffuse_albedo = texel.rgb * (1.0 - uMetallic); \n"
+    "    float ndotv = max(dot(normal, view_dir), 0.0); \n"
     "    vec3 total = uAmbient.rgb * uAmbient.a; \n"
+    "    // IBL: roughness-filtered cubemap sample as a cheap specular term.\n"
+    "    if (uIblStrength > 0.0) { \n"
+    "        vec3 refl = reflect(-view_dir, normal); \n"
+    "        vec3 ibl = textureCube(uIbl, refl).rgb; \n"
+    "        float fres = pow(1.0 - ndotv, 5.0); \n"
+    "        vec3 ks = mix(f0 * uIblStrength, vec3(1.0), fres * uSpecularStrength); \n"
+    "        total += ibl * ks; \n"
+    "        total += textureCube(uIbl, normal).rgb * uIblStrength * 0.35 * diffuse_albedo; \n"
+    "    } \n"
     "    for (int i = 0; i < 8; i++) { \n"
     "        if (uLightEnabled[i] < 0.5) continue; \n"
     "        vec3 light_dir;         \n"
@@ -103,10 +145,31 @@ static const char *NC_SHADER_3D_FS =
     "                atten = (1.0 - d) * (1.0 - d);       \n"
     "            }                 \n"
     "        }                     \n"
+    "        // Shadow factor from the cascade (0 = lit, 1 = in shadow).\n"
+    "        float shadow = 0.0; \n"
+    "        if (uShadowStrength > 0.0) { \n"
+    "            vec4 sc = uShadowMvp * vec4(vWorldPos, 1.0); \n"
+    "            vec3 scoord = sc.xyz / max(sc.w, 0.0001); \n"
+    "            if (scoord.x >= 0.0 && scoord.x <= 1.0 && \n"
+    "                scoord.y >= 0.0 && scoord.y <= 1.0 && \n"
+    "                scoord.z >= 0.0 && scoord.z <= 1.0) { \n"
+    "                float refz = scoord.z - 0.0015; \n"
+    "                float depth = texture2D(uShadowMap, scoord.xy).r; \n"
+    "                if (depth < refz) shadow = 1.0; \n"
+    "            } \n"
+    "        } \n"
     "        float ndotl = max(dot(normal, light_dir), 0.0); \n"
     "        vec3 halfway = normalize(light_dir + view_dir); \n"
-    "        float spec = pow(max(dot(normal, halfway), 0.0), 32.0) * 0.25; \n"
-    "        total += uLightColor[i].rgb * uLightColor[i].a * atten * (ndotl + spec); \n"
+    "        float ndoth = max(dot(normal, halfway), 0.0); \n"
+    "        float vdoth = max(dot(view_dir, halfway), 0.0); \n"
+    "        float d_term = distribution_ggx(normal, halfway, uRoughness); \n"
+    "        float g_term = geometry_smith(ndotv, ndotl, uRoughness); \n"
+    "        vec3 f_term = fresnel_schlick(0.04, f0, vdoth); \n"
+    "        vec3 specular = d_term * g_term * f_term / \n"
+    "                        (4.0 * ndotv * ndotl + 0.001); \n"
+    "        // Classic diffuse response; GGX specular scaled by uSpecularStrength\n"
+    "        vec3 brdf = diffuse_albedo * ndotl + specular * uSpecularStrength * 0.25; \n"
+    "        total += uLightColor[i].rgb * uLightColor[i].a * atten * (1.0 - shadow) * brdf; \n"
     "    }                         \n"
     "    gl_FragColor = vec4(mix(texel.rgb * total, uFogColor, fog), texel.a); \n"
     "}                             \n";
@@ -139,6 +202,20 @@ typedef struct NcDraw3D {
     unsigned int instance_vbo;
     int loc_instanced, loc_skinned, loc_joint;
     int loc_fog_color, loc_fog_range;
+    int loc_metallic, loc_roughness, loc_specular;
+    int loc_ibl, loc_ibl_strength;
+    int loc_shadow_mvp, loc_shadow_map, loc_shadow_strength;
+    // Per-frame PBR/IBL/shadow state.
+    float material_metallic, material_roughness, material_specular;
+    NcCubemap ibl;
+    float ibl_strength;
+    NcMat4 shadow_mvp;
+    unsigned int shadow_fbo;      // depth-only framebuffer of the cascade
+    unsigned int shadow_texture;  // GL depth texture of the shadow pass
+    int shadow_size;              // cascade map size
+    float shadow_strength;
+    NcMat4 shadow_viewproj, saved_viewproj;
+    bool in_shadow_pass;
     NcColor fog_color;
     float fog_start, fog_end;
     NcVec3 billboard_right, billboard_up;
@@ -183,7 +260,11 @@ bool nc__glop_mode3d_active(void)
 
 bool nc__draw3d_init(void)
 {
-    renderer3d.shader = nc__gl_compile_shaders(NC_SHADER_3D_VS, NC_SHADER_3D_FS, "shader3d");
+    // The fragment shader exceeds the ISO C99 string limit as one literal,
+    // so it is stored in two halves joined here once.
+    static char fs_joined[6144];
+    snprintf(fs_joined, sizeof(fs_joined), "%s%s", NC_SHADER_3D_FS_P1, NC_SHADER_3D_FS_P2);
+    renderer3d.shader = nc__gl_compile_shaders(NC_SHADER_3D_VS, fs_joined, "shader3d");
     if (renderer3d.shader == 0)
     {
         nc_log(NC_LOG_ERROR, "3D renderer init failed; 3D drawing will not work");
@@ -201,6 +282,18 @@ bool nc__draw3d_init(void)
     if (instancing)
         nc_gl.GenBuffers(1, &renderer3d.instance_vbo);
     renderer3d.loc_fog_color = nc_gl.GetUniformLocation(renderer3d.shader, "uFogColor");
+    renderer3d.loc_metallic = nc_gl.GetUniformLocation(renderer3d.shader, "uMetallic");
+    renderer3d.loc_roughness = nc_gl.GetUniformLocation(renderer3d.shader, "uRoughness");
+    renderer3d.loc_specular = nc_gl.GetUniformLocation(renderer3d.shader, "uSpecularStrength");
+    renderer3d.loc_ibl = nc_gl.GetUniformLocation(renderer3d.shader, "uIbl");
+    renderer3d.loc_ibl_strength = nc_gl.GetUniformLocation(renderer3d.shader, "uIblStrength");
+    renderer3d.loc_shadow_mvp = nc_gl.GetUniformLocation(renderer3d.shader, "uShadowMvp");
+    renderer3d.loc_shadow_map = nc_gl.GetUniformLocation(renderer3d.shader, "uShadowMap");
+    renderer3d.loc_shadow_strength = nc_gl.GetUniformLocation(renderer3d.shader, "uShadowStrength");
+    // Classic look by default: full diffuse response, fixed specular.
+    renderer3d.material_metallic = 0.0f;
+    renderer3d.material_roughness = 0.5f;
+    renderer3d.material_specular = 1.0f;
     renderer3d.loc_fog_range = nc_gl.GetUniformLocation(renderer3d.shader, "uFogRange");
     renderer3d.loc_skinned = nc_gl.GetUniformLocation(renderer3d.shader, "uSkinned");
     renderer3d.loc_joint = nc_gl.GetUniformLocation(renderer3d.shader, "uJoint[0]");
@@ -340,6 +433,27 @@ void nc__glop_begin_mode3d(NcCamera3D camera)
     nc_gl.Uniform1fv(renderer3d.loc_light_range, NC_MAX_LIGHTS, range);
     nc_gl.Uniform1fv(renderer3d.loc_light_type, NC_MAX_LIGHTS, type);
     nc_gl.Uniform1fv(renderer3d.loc_light_enabled, NC_MAX_LIGHTS, enabled);
+
+    // PBR material + IBL + shadow cascade uniforms.
+    nc_gl.Uniform1f(renderer3d.loc_metallic, renderer3d.material_metallic);
+    nc_gl.Uniform1f(renderer3d.loc_roughness, renderer3d.material_roughness);
+    nc_gl.Uniform1f(renderer3d.loc_specular, renderer3d.material_specular);
+    nc_gl.Uniform1f(renderer3d.loc_ibl_strength, renderer3d.ibl_strength);
+    nc_gl.UniformMatrix4fv(renderer3d.loc_shadow_mvp, 1, GL_FALSE, renderer3d.shadow_mvp.m);
+    nc_gl.Uniform1f(renderer3d.loc_shadow_strength, renderer3d.shadow_strength);
+    // IBL cubemap binds to unit 1, the shadow map to unit 2; the 2D
+    // texture on unit 0 stays as the mesh material.
+    nc_gl.ActiveTexture(GL_TEXTURE1);
+    if (renderer3d.ibl.id)
+        nc_gl.BindTexture(GL_TEXTURE_CUBE_MAP, renderer3d.ibl.id);
+    else
+        nc_gl.BindTexture(GL_TEXTURE_CUBE_MAP, 0);
+    nc_gl.Uniform1i(renderer3d.loc_ibl, 1);
+    nc_gl.ActiveTexture(GL_TEXTURE2);
+    if (renderer3d.shadow_texture)
+        nc_gl.BindTexture(GL_TEXTURE_2D, renderer3d.shadow_texture);
+    nc_gl.Uniform1i(renderer3d.loc_shadow_map, 2);
+    nc_gl.ActiveTexture(GL_TEXTURE0);
 }
 
 void nc__glop_end_mode3d(void)
@@ -675,6 +789,114 @@ void nc__glop_draw_grid(int slices, float spacing)
 void nc__glop_set_ambient_light(NcColor color)
 {
     renderer3d.ambient = color;
+}
+
+void nc__glop_set_material(float metallic, float roughness, float specular)
+{
+    if (!isfinite(metallic) || !isfinite(roughness) || !isfinite(specular))
+        return;
+    renderer3d.material_metallic = nc_clamp(metallic, 0.0f, 1.0f);
+    renderer3d.material_roughness = nc_clamp(roughness, 0.0f, 1.0f);
+    renderer3d.material_specular = nc_clamp(specular, 0.0f, 1.0f);
+}
+
+void nc__glop_set_ibl(NcCubemap environment, float strength)
+{
+    if (strength < 0.0f || !isfinite(strength))
+        strength = 0.0f;
+    renderer3d.ibl = environment;
+    renderer3d.ibl_strength = strength;
+}
+
+// Shadow pass: an orthographic depth-only render from the sun. The map is
+// one cascade (2048x2048 if the context allows, else 1024), stored in the
+// renderer state; nc_end_shadow_pass restores the camera view.
+bool nc__glop_begin_shadow_pass(NcVec3 light_direction, NcVec3 center, float extents)
+{
+    if (!renderer3d.active || extents <= 0.0f || !isfinite(extents) ||
+        !(isfinite(light_direction.x) && isfinite(light_direction.y) && isfinite(light_direction.z)))
+        return false;
+    if (!renderer3d.shadow_fbo)
+    {
+        int size = 2048;
+        GLint max = 0;
+        nc_gl.GetIntegerv(GL_MAX_TEXTURE_SIZE, &max);
+        if (max > 0 && size > max)
+            size = max > 1024 ? 1024 : 256;
+        nc_gl.GenTextures(1, &renderer3d.shadow_texture);
+        renderer3d.shadow_size = size;
+        nc_gl.BindTexture(GL_TEXTURE_2D, renderer3d.shadow_texture);
+        nc_gl.TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, size, size, 0,
+                         GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
+        nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        nc_gl.GenFramebuffers(1, &renderer3d.shadow_fbo);
+        nc_gl.BindFramebuffer(GL_FRAMEBUFFER, renderer3d.shadow_fbo);
+        nc_gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                                   GL_TEXTURE_2D, renderer3d.shadow_texture, 0);
+        GLenum status = nc_gl.CheckFramebufferStatus(GL_FRAMEBUFFER);
+        nc_gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (status != 0x8CD5) // GL_FRAMEBUFFER_COMPLETE
+        {
+            nc_log(NC_LOG_ERROR, "nc_begin_shadow_pass: incomplete shadow framebuffer");
+            nc_gl.DeleteFramebuffers(1, &renderer3d.shadow_fbo);
+            nc_gl.DeleteTextures(1, &renderer3d.shadow_texture);
+            renderer3d.shadow_fbo = 0;
+            renderer3d.shadow_texture = 0;
+            return false;
+        }
+    }
+
+    // Orthographic light matrix: look at the center from the light direction.
+    NcVec3 dir = nc_vec3_normalize(light_direction);
+    NcVec3 eye = nc_vec3_sub(center, nc_vec3_scale(dir, extents * 2.0f));
+    NcMat4 view = nc_mat4_look_at(eye, center, nc_vec3(0, 1, 0));
+    NcMat4 proj = nc_mat4_ortho(-extents, extents, -extents, extents,
+                                 0.1f, extents * 4.0f);
+    renderer3d.shadow_viewproj = nc_mat4_multiply(proj, view);
+    // The shader compares in the 0..1 depth range; GL's depth is -1..1 after
+    // projection, so bias the matrix half a depth unit (the classic scale-
+    // and-bias on the z column).
+    NcMat4 bias = nc_mat4_identity();
+    bias.m[10] = 0.5f; bias.m[14] = 0.5f;
+    renderer3d.shadow_mvp = nc_mat4_multiply(bias, renderer3d.shadow_viewproj);
+
+    // Flush pending draws, then re-target the shadow framebuffer.
+    nc__flush_mesh_batch();
+    nc_gl.BindFramebuffer(GL_FRAMEBUFFER, renderer3d.shadow_fbo);
+    {
+        int size = 2048;
+        GLint max = 0;
+        nc_gl.GetIntegerv(GL_MAX_TEXTURE_SIZE, &max);
+        if (max > 0 && size > max)
+            size = max > 1024 ? 1024 : 256;
+        renderer3d.shadow_size = size;
+        nc_gl.Viewport(0, 0, size, size);
+    }
+    nc_gl.Clear(GL_DEPTH_BUFFER_BIT);
+    // Draw with the light's view-projection for subsequent submissions.
+    renderer3d.saved_viewproj = renderer3d.viewproj;
+    renderer3d.viewproj = renderer3d.shadow_viewproj;
+    renderer3d.in_shadow_pass = true;
+    return true;
+}
+
+void nc__glop_end_shadow_pass(float strength)
+{
+    if (!renderer3d.in_shadow_pass)
+        return;
+    renderer3d.in_shadow_pass = false;
+    nc__flush_mesh_batch();
+    // Restore the camera view-projection and re-upload it.
+    renderer3d.viewproj = renderer3d.saved_viewproj;
+    nc_gl.UniformMatrix4fv(renderer3d.loc_viewproj, 1, GL_FALSE, renderer3d.viewproj.m);
+    // Back to the drawing target (the active render texture or the window):
+    // the resolver re-binds the right framebuffer and viewport.
+    nc__resolve_target();
+    renderer3d.shadow_strength = nc_clamp(strength, 0.0f, 1.0f);
+    nc_gl.Uniform1f(renderer3d.loc_shadow_strength, renderer3d.shadow_strength);
 }
 
 void nc__glop_set_light(int index, NcLight light)

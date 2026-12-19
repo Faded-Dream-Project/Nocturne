@@ -533,6 +533,45 @@ shared source, `minimum_time` for a delay in seconds across loops, and
 current state is skipped. Use root node `-1` for motion in the pose or a
 node index to consume `machine.player.root_delta` each update.
 
+### Resizable meshes and the scene path
+
+`nc_resize_mesh(mesh, vertices, vertex_count, indices, index_count)`
+replaces vertex/index data of a *different* size on the same mesh handle:
+GPU buffers grow geometrically and are reused whenever the new data fits,
+and bounds are recomputed. Works on a zeroed mesh to grow it into
+existence; stale or invalid arguments log and return false (see example
+22).
+
+For thousands of meshes, `nc_draw_scene(entries, count, max_distance)`
+takes an array of `NcMeshDraw` (mesh, transform, texture, tint; optional
+`bounds_center`/`bounds_radius` override), culls against the current 3D
+camera frustum plus the optional distance cutoff, buckets survivors by
+mesh/texture/tint and submits them in order (example 23 draws 5000 cubes).
+`nc_draw_scene_atlas` takes `NcAtlasDraw` with CPU-side vertices whose UVs
+are remapped into a `NcRectF` atlas tile before upload.
+
+### Jobs, voxel helpers, PBR and shadows
+
+`nc_run_job(fn, user, done)` queues work on the worker pool (cores-1 by
+default, `nc_set_job_threads` before first job); `done` callbacks run on
+the main thread inside `nc_poll_jobs()` — call it once per frame; GPU work
+belongs there. `nc_wait_jobs()` blocks until everything finished. The
+pool joins at `nc_close_window()`; on the web jobs run inline (example 24).
+
+`nc_ray_vs_aabb` (slab method), `nc_ray_voxel` (DDA grid walk with a
+`solid(x,y,z,user)` callback; returns hit cell, point, face normal,
+distance) and `nc_sweep_aabb` (axis-separated box resolution with hit
+flags) are pure math and work before a window exists (example 25).
+
+`nc_set_material(metallic, roughness, specular)` sets glTF-style
+metallic-roughness parameters for subsequent 3D draws (glTF models load
+their factors per part). `nc_set_ibl(cubemap, strength)` enables
+image-based lighting from an environment cubemap.
+`nc_begin_shadow_pass(direction, center, extents)` re-records subsequent
+draws from the sun into a depth-only framebuffer; `nc_end_shadow_pass`
+returns to the camera and shades later draws against it. Example 26 shows
+an animated glTF with PBR, IBL and a shadow.
+
 ### Lighting
 
 ```c

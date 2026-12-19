@@ -242,6 +242,11 @@ typedef struct NcResModelOwner {
     int mesh_count;
 } NcResModelOwner;
 
+// nc_jobs.c - worker thread pool (see src/nc_jobs.c). Init on window open,
+// shutdown joins the workers at close.
+void nc__jobs_init(void);
+void nc__jobs_shutdown(void);
+
 void nc__res_init(void);
 void nc__res_shutdown(void);
 unsigned int nc__res_register(NcResKindTag kind, void *owner);
