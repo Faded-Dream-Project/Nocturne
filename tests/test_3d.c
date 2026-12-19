@@ -7,6 +7,7 @@
 */
 
 #include "nocturne.h"
+#include "test_paths.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,8 +47,42 @@ int main(void)
 {
     printf("== 3d ==\n");
     nc_set_log_level(NC_LOG_ERROR);
+    nc_set_wireframe(true);
+    nc_set_depth_write(false);
+    nc_set_depth_test(false);
+    nc_set_cull_mode(NC_CULL_FRONT);
+    check(!nc_gen_mesh_cube().vbo, "mesh upload before context is safe");
     check(nc_open_window(256, 256, "nocturne 3d tests"), "window opens");
     nc_set_target_fps(0);
+
+    {
+        NcColor colors[6] = { NC_RED, NC_GREEN, NC_BLUE, NC_ORANGE, NC_WHITE, NC_VIOLET };
+        NcImage faces[6];
+        for (int i = 0; i < 6; i++)
+            faces[i] = nc_gen_image_color(4, 4, colors[i]);
+        faces[1].height = 3;
+        check(!nc_load_cubemap(faces).id, "mismatched sky faces rejected");
+        faces[1].height = 4;
+        NcCubemap sky = nc_load_cubemap(faces);
+        for (int i = 0; i < 6; i++)
+            nc_unload_image(faces[i]);
+        NcCamera3D cam = front_camera();
+        cam.position = nc_vec3(0, 0, 0);
+        cam.target = nc_vec3(0, 0, -1);
+        nc_begin_drawing();
+        nc_clear(NC_BLACK);
+        check(nc_draw_skybox(sky, cam), "skybox drawn");
+        NcImage shot = nc_load_image_from_screen();
+        check(pixel_is(shot, 128, 128, NC_VIOLET, 4), "skybox negative Z face");
+        nc_unload_image(shot);
+        cam.target = nc_vec3(1, 0, 0);
+        nc_draw_skybox(sky, cam);
+        shot = nc_load_image_from_screen();
+        check(pixel_is(shot, 128, 128, NC_RED, 4), "skybox follows camera rotation");
+        nc_unload_image(shot);
+        nc_end_drawing();
+        nc_unload_cubemap(sky);
+    }
 
     // All lights off; dim ambient.
     nc_set_ambient_light(NC_COLOR(255, 255, 255, 40));
@@ -80,6 +115,73 @@ int main(void)
         check(pixel_is(s, 20, 20, NC_BLACK, 8), "corner stays background");
         ambient_center = got;
         nc_unload_image(s);
+    }
+
+    // A second, farther cube wins only when the first one did not
+    // write depth or the second skips the depth test.
+    for (int pass = 0; pass < 3; pass++)
+    {
+        nc_begin_drawing();
+        nc_clear(NC_BLACK);
+        NcCamera3D cam = front_camera();
+        cam.position.y = 0;
+        nc_begin_mode3d(cam);
+        nc_set_cull_mode(NC_CULL_BACK);
+        nc_set_depth_write(pass != 1);
+        nc_draw_cube(nc_vec3(0, 0, 0), nc_vec3(2, 2, 2), NC_RED);
+        nc_set_depth_test(pass != 2);
+        nc_draw_cube(nc_vec3(0, 0, -3), nc_vec3(2, 2, 2), NC_BLUE);
+        nc_end_mode3d();
+        nc_end_drawing();
+        NcImage s = nc_load_image_from_screen();
+        NcColor c = s.pixels[128 * s.width + 128];
+        check(pass == 0 ? c.r > c.b : c.b > c.r,
+              pass == 0 ? "depth and culling" : pass == 1 ? "depth write off" : "depth test off");
+        nc_unload_image(s);
+    }
+
+    nc_begin_drawing();
+    nc_clear(NC_BLACK);
+    nc_begin_mode3d(front_camera());
+    nc_set_wireframe(true);
+    nc_draw_cube(nc_vec3(0, 0, 0), nc_vec3(2, 2, 2), NC_RED);
+    nc_end_mode3d();
+    nc_end_drawing();
+    {
+        NcRenderStats stats = nc_get_render_stats();
+        check(stats.triangles == 0 && stats.vertices == 36, "wireframe submits triangle edges");
+        NcImage s = nc_load_image_from_screen();
+        int red = 0;
+        for (int i = 0; i < s.width * s.height; i++)
+            if (s.pixels[i].r > 10)
+                red++;
+        check(red > 50 && red < 3500, "wireframe leaves interiors clear");
+        nc_unload_image(s);
+    }
+
+    {
+        NcMesh cube = nc_gen_mesh_cube();
+        NcMat4 placements[2] = { nc_mat4_translate(-1.5f, 0, 0), nc_mat4_translate(1.5f, 0, 0) };
+        NcCamera3D cam = front_camera();
+        cam.position.y = 0;
+        nc_begin_drawing();
+        nc_clear(NC_BLACK);
+        nc_begin_mode3d(cam);
+        nc_draw_mesh_instanced(cube, (NcTexture){0}, NULL, 2, NC_RED);
+        nc_draw_mesh_instanced(cube, (NcTexture){0}, placements, 0, NC_RED);
+        nc_draw_mesh_instanced(cube, (NcTexture){0}, placements, 2, NC_RED);
+        NcRenderStats stats = nc_get_render_stats();
+        check(stats.draw_calls == (nc_is_instancing_supported() ? 1 : 2), "instance draw count");
+        check(stats.triangles == 24 && stats.vertices == 72, "instance geometry counts");
+        nc_draw_cube(nc_vec3(0, 0, 0), nc_vec3(1, 1, 1), NC_BLUE);
+        nc_end_mode3d();
+        nc_end_drawing();
+        NcImage s = nc_load_image_from_screen();
+        check(pixel_is(s, 73, 128, NC_COLOR(40, 0, 0, 255), 4) &&
+              pixel_is(s, 183, 128, NC_COLOR(40, 0, 0, 255), 4), "two translated mesh instances");
+        check(pixel_is(s, 128, 128, NC_COLOR(0, 0, 40, 255), 4), "normal draw after instancing");
+        nc_unload_image(s);
+        nc_unload_mesh(cube);
     }
 
     // --- directional light brightens the same scene ---
@@ -173,7 +275,7 @@ int main(void)
     // --- OBJ loading and model drawing ---
     {
         // A pyramid in a file, written by hand.
-        FILE *f = fopen("/tmp/nocturne_test.obj", "w");
+        FILE *f = fopen(NC_TEST_DIR "nocturne_test.obj", "w");
         if (f == NULL)
         {
             check(false, "obj fixture could be written");
@@ -197,7 +299,7 @@ int main(void)
                     "f 1//1 5//5 2//2\n");
             fclose(f);
 
-            NcModel model = nc_load_model("/tmp/nocturne_test.obj");
+            NcModel model = nc_load_model(NC_TEST_DIR "nocturne_test.obj");
             check(model.mesh_count == 1 && model.meshes[0].vbo != 0, "obj model loads");
 
             nc_set_ambient_light(NC_COLOR(255, 255, 255, 255));
@@ -216,7 +318,7 @@ int main(void)
                 nc_unload_image(s);
             }
             nc_unload_model(model);
-            remove("/tmp/nocturne_test.obj");
+            remove(NC_TEST_DIR "nocturne_test.obj");
         }
     }
 

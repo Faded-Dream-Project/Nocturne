@@ -30,11 +30,38 @@ int main(void)
     check(nc_get_mouse_x() == 0.0f, "mouse x is 0 before open");
     check(nc_get_frame_time() == 0.0f, "frame time is 0 before open");
 
+    check(!nc_set_window_fullscreen(true, 0) && !nc_is_window_fullscreen(), "no fullscreen before open");
+    check(nc_get_monitor_count() == 0 && !nc_set_adaptive_vsync(), "no monitor before open");
+    check(nc_get_letterbox_rect(320, 180, false).width == 0, "letterbox before open");
+
     // Window opens with the requested size.
     check(nc_open_window(320, 240, "nocturne tests"), "nc_open_window");
     check(nc_get_window_width() == 320, "width is 320");
     check(nc_get_window_height() == 240, "height is 240");
     check(!nc_window_should_close(), "should_close is false after open");
+
+    check(nc_get_framebuffer_width() > 0 && nc_get_framebuffer_height() > 0, "framebuffer dimensions");
+    NcVec2 scale = nc_get_window_scale();
+    check(scale.x > 0 && scale.y > 0, "positive content scale");
+    check(!nc_set_window_fullscreen(true, -1) && !nc_is_window_fullscreen(), "bad monitor ignored");
+    check(nc_get_monitor_info(nc_get_monitor_count()).width == 0, "monitor upper bound");
+    if (nc_get_monitor_count() > 0)
+    {
+        NcMonitorInfo primary = nc_get_monitor_info(0);
+        check(primary.width > 0 && primary.height > 0, "primary monitor size");
+    }
+    NcRect box = nc_get_letterbox_rect(160, 90, false);
+    check(box.x == 0 && box.y == 30 && box.width == 320 && box.height == 180, "letterbox 16:9");
+    box = nc_get_letterbox_rect(120, 90, true);
+    check(box.x == 40 && box.y == 30 && box.width == 240, "integer scale centers canvas");
+    box = nc_get_letterbox_rect(640, 360, true);
+    check(box.width == 320 && box.height == 180, "oversized canvas shrinks");
+    NcVec2 center = nc_window_to_virtual(nc_vec2(160, 120), 120, 90, true);
+    check(center.x == 60 && center.y == 45, "window center maps to virtual center");
+    check(nc_window_to_virtual(nc_vec2(0, 0), 120, 90, true).x < 0, "bar maps outside canvas");
+    check(nc_get_letterbox_rect(0, 90, false).width == 0, "invalid virtual size ignored");
+    nc_set_window_size(-1, 0);
+    check(nc_get_window_width() == 320, "invalid resize ignored");
 
     // Title and programmatic close flag.
     nc_set_window_title("renamed");
@@ -91,8 +118,8 @@ int main(void)
 
     // Clean teardown, then a second window in the same process.
     nc_close_window();
-    check(!nc_window_should_close() ? true : true, "closed without crash");
-    check(nc_open_window(320, 240, "nocturne tests 2"), "reopen after close");
+    check(nc_window_should_close() && nc_get_framebuffer_width() == 0, "closed state reset");
+    check(nc_open_window_ex(320, 240, "nocturne tests 2", NC_FLAG_FIXED_SIZE), "reopen after close");
     nc_begin_drawing();
     nc_clear(NC_RED);
     nc_end_drawing();

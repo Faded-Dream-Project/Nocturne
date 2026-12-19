@@ -74,9 +74,10 @@ void nc__mesh_builder_index(NcMeshBuilder *b, unsigned int index)
 NcMesh nc__mesh_upload(const NcMeshBuilder *b)
 {
     NcMesh mesh = {0};
-    if (b->vertex_count == 0 || b->index_count == 0)
+    if (!nc.window || b->vertex_count == 0 || b->index_count == 0)
         return mesh;
 
+    mesh.bounds = nc__mesh_bounds(b->vertices, b->vertex_count);
     mesh.vertex_count = b->vertex_count;
     mesh.index_count = b->index_count;
 
@@ -325,7 +326,7 @@ NcMesh nc_gen_mesh_cylinder(int segments)
 
 void nc_unload_mesh(NcMesh mesh)
 {
-    if (mesh.vbo != 0 || mesh.ibo != 0)
+    if (nc.window && (mesh.vbo != 0 || mesh.ibo != 0))
     {
         nc__flush_batch();
         if (mesh.vbo != 0)
@@ -382,7 +383,8 @@ static void nc__obj_add_face(NcObjVectors *o, const char *line, NcMeshBuilder *b
             p++;
             if (*p != '/' && *p != ' ' && *p != '\0')
             {
-                sscanf(p, "%d%n", &vt, &n);
+                if (sscanf(p, "%d%n", &vt, &n) != 1)
+                    return;
                 p += n;
                 have_vt = 1;
             }
@@ -391,7 +393,8 @@ static void nc__obj_add_face(NcObjVectors *o, const char *line, NcMeshBuilder *b
                 p++;
                 if (*p != ' ' && *p != '\0')
                 {
-                    sscanf(p, "%d%n", &vn, &n);
+                    if (sscanf(p, "%d%n", &vn, &n) != 1)
+                        return;
                     p += n;
                     have_vn = 1;
                 }
@@ -414,7 +417,7 @@ static void nc__obj_add_face(NcObjVectors *o, const char *line, NcMeshBuilder *b
         corners++;
     }
 
-    if (corners < 3)
+    if (corners < 3 || !o->v_count)
         return;
 
     // Triangulate with a fan around the first corner.
@@ -457,31 +460,108 @@ static void nc__obj_add_face(NcObjVectors *o, const char *line, NcMeshBuilder *b
     }
 }
 
-NcMesh nc_load_mesh_from_obj(const char *path)
+
+// A group collects faces using one named material even if the file switches
+// back to that material later. Positions and UV indices remain global.
+typedef struct NcObjGroup {
+    char name[256];
+    char map[1024];
+    float diffuse[4];
+    NcMeshBuilder builder;
+    struct NcObjGroup *next;
+} NcObjGroup;
+
+static NcObjGroup *nc__obj_group(NcObjGroup **head, const char *name)
 {
-    NcMesh mesh = {0};
-    int size = 0;
-    unsigned char *data = nc__read_file(path, &size);
-    if (data == NULL)
-        return mesh;
-
-    NcObjVectors o = {0};
-    NcMeshBuilder b;
-    nc__mesh_builder_init(&b);
-
-    char *line = (char *)malloc(1024);
-    int pos = 0;
-    while (pos < size)
+    while (*head && strcmp((*head)->name, name) != 0)
+        head = &(*head)->next;
+    if (!*head)
     {
-        // Read one line.
-        int len = 0;
-        while (pos < size && data[pos] != '\n' && len < 1023)
-            line[len++] = (char)data[pos++];
-        line[len] = '\0';
-        if (pos < size)
-            pos++; // skip newline
+        if (strlen(name) >= sizeof((*head)->name))
+            return NULL;
+        *head = calloc(1, sizeof(**head));
+        if (!*head)
+            return NULL;
+        strcpy((*head)->name, name);
+        for (int i = 0; i < 4; i++)
+            (*head)->diffuse[i] = 1;
+    }
+    return *head;
+}
 
-        if (line[0] == 'v' && line[1] == ' ')
+static bool nc__relative_asset(char *out, size_t capacity, const char *base, const char *name)
+{
+    size_t dir = strlen(base), len = strlen(name);
+    while (dir && base[dir-1] != '/' && base[dir-1] != '\\')
+        dir--;
+    if (!len || dir >= capacity || len >= capacity - dir)
+        return false;
+    memcpy(out, base, dir);
+    memcpy(out + dir, name, len + 1);
+    return true;
+}
+
+static char *nc__obj_line(char *line)
+{
+    line[strcspn(line, "#\r\n")] = '\0';
+    for (char *p = line; *p; p++)
+        if (*p == '\t')
+            *p = ' ';
+    while (*line == ' ')
+        line++;
+    size_t len = strlen(line);
+    while (len && line[len-1] == ' ')
+        line[--len] = '\0';
+    return line;
+}
+
+static void nc__obj_library(NcObjGroup **groups, const char *obj, const char *name)
+{
+    char path[1024], raw[2048];
+    if (!nc__relative_asset(path, sizeof(path), obj, name))
+        return;
+    FILE *file = fopen(path, "r");
+    if (!file)
+        return;
+    NcObjGroup *current = NULL;
+    while (fgets(raw, sizeof(raw), file))
+    {
+        char *line = nc__obj_line(raw);
+        if (!strncmp(line, "newmtl ", 7))
+            current = nc__obj_group(groups, nc__obj_line(line + 7));
+        else if (current)
+        {
+            float *kd = current->diffuse, alpha;
+            if (!strncmp(line, "Kd ", 3))
+                sscanf(line + 3, "%f %f %f", &kd[0], &kd[1], &kd[2]);
+            else if (sscanf(line, "d %f", &alpha) == 1)
+                kd[3] = alpha;
+            else if (sscanf(line, "Tr %f", &alpha) == 1)
+                kd[3] = 1 - alpha;
+            else if (!strncmp(line, "map_Kd ", 7))
+                nc__relative_asset(current->map, sizeof(current->map), path, nc__obj_line(line + 7));
+        }
+    }
+    fclose(file);
+}
+
+static NcModel nc__parse_obj(const char *path, bool materials)
+{
+    NcModel model = {0};
+    if (!nc.ready || !path)
+        return model;
+    FILE *file = fopen(path, "r");
+    if (!file)
+        return model;
+    NcObjVectors o = {0};
+    NcObjGroup *groups = NULL;
+    NcObjGroup *current = nc__obj_group(&groups, "");
+    bool named = false;
+    char raw[4096];
+    while (current && fgets(raw, sizeof(raw), file))
+    {
+        char *line = nc__obj_line(raw);
+        if (!strncmp(line, "v ", 2))
         {
             float x, y, z;
             if (sscanf(line + 2, "%f %f %f", &x, &y, &z) == 3)
@@ -491,9 +571,9 @@ NcMesh nc_load_mesh_from_obj(const char *path)
                 o.v[i] = x; o.v[i + 1] = y; o.v[i + 2] = z;
             }
         }
-        else if (line[0] == 'v' && line[1] == 't' && line[2] == ' ')
+        else if (!strncmp(line, "vt ", 3))
         {
-            float u, w;
+            float u, w = 0;
             if (sscanf(line + 3, "%f %f", &u, &w) >= 1)
             {
                 nc__obj_push(&o.vt, &o.vt_count, &o.vt_cap, 2);
@@ -501,7 +581,7 @@ NcMesh nc_load_mesh_from_obj(const char *path)
                 o.vt[i] = u; o.vt[i + 1] = w;
             }
         }
-        else if (line[0] == 'v' && line[1] == 'n' && line[2] == ' ')
+        else if (!strncmp(line, "vn ", 3))
         {
             float x, y, z;
             if (sscanf(line + 3, "%f %f %f", &x, &y, &z) == 3)
@@ -511,28 +591,73 @@ NcMesh nc_load_mesh_from_obj(const char *path)
                 o.vn[i] = x; o.vn[i + 1] = y; o.vn[i + 2] = z;
             }
         }
-        else if (line[0] == 'f' && (line[1] == ' ' || line[1] == '\t'))
+        else if (!strncmp(line, "f ", 2))
+            nc__obj_add_face(&o, line, &current->builder);
+        else if (materials && !strncmp(line, "mtllib ", 7))
+            nc__obj_library(&groups, path, nc__obj_line(line + 7));
+        else if (materials && !strncmp(line, "usemtl ", 7))
         {
-            nc__obj_add_face(&o, line, &b);
+            current = nc__obj_group(&groups, nc__obj_line(line + 7));
+            named = true;
         }
-        // o/g/usemtl/s and anything else: ignored (single material per mesh)
     }
-
-    free(line);
+    fclose(file);
     free(o.v);
     free(o.vt);
     free(o.vn);
 
-    if (b.vertex_count == 0)
+    int count = 0;
+    for (NcObjGroup *g = groups; g; g = g->next)
+        if (g->builder.index_count)
+            count++;
+    if (current && count)
     {
-        nc_log(NC_LOG_ERROR, "nc_load_mesh_from_obj: no geometry in %s", path);
-        nc__mesh_builder_free(&b);
-        free(data);
-        return mesh;
+        model.meshes = calloc((size_t)count, sizeof(*model.meshes));
+        if (named)
+            model.mesh_textures = calloc((size_t)count, sizeof(*model.mesh_textures));
     }
+    while (groups)
+    {
+        NcObjGroup *g = groups;
+        groups = g->next;
+        NcMeshBuilder *b = &g->builder;
+        if (b->index_count && model.meshes && (!named || model.mesh_textures))
+        {
+            int index = model.mesh_count++;
+            if (g->map[0] && model.mesh_textures)
+                model.mesh_textures[index] = nc_load_texture(g->map);
+            for (int i = 0; i < b->vertex_count; i++)
+            {
+                NcVertex3D *v = b->vertices + i;
+                v->r = g->diffuse[0]; v->g = g->diffuse[1]; v->b = g->diffuse[2];
+                v->a = nc_clamp(g->diffuse[3], 0, 1);
+                if (g->map[0])
+                    v->v = 1 - v->v;
+            }
+            model.meshes[index] = nc__mesh_upload(b);
+        }
+        nc__mesh_builder_free(b);
+        free(g);
+    }
+    if (!model.mesh_count)
+    {
+        nc_unload_model(model);
+        return (NcModel){0};
+    }
+    return model;
+}
 
-    mesh = nc__mesh_upload(&b);
-    nc__mesh_builder_free(&b);
-    free(data);
+NcModel nc__load_obj_model(const char *path)
+{
+    return nc__parse_obj(path, true);
+}
+
+NcMesh nc_load_mesh_from_obj(const char *path)
+{
+    NcModel model = nc__parse_obj(path, false);
+    if (!model.mesh_count)
+        return (NcMesh){0};
+    NcMesh mesh = model.meshes[0];
+    free(model.meshes);
     return mesh;
 }

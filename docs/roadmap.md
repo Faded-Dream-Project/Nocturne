@@ -2,7 +2,7 @@
 
 **Mission:** Nocturne becomes the engine behind every Faded Dream Games Project (FDGP) game, and the best small C game library available: smaller, faster, safer, better tested and better documented than raylib, on every platform FDGP ships to.
 
-This roadmap starts from where the code is today (the Foundation phase: ~6,900 lines of C99, 14 examples, 127 tests) and lists what has to exist for that to be true.
+The repository contains 18 examples and six test programs. Checked items describe code or tooling present in the repository. Hardware validation, CI results and release milestones are tracked separately. The counts under Phase 1 describe the original foundation milestone.
 
 ---
 
@@ -44,7 +44,7 @@ Nothing else matters if the library can't be legally used or reliably built.
 - [x] Install support: `pkg-config` file, CMake `find_package(Nocturne)` config, `make install` verified.
 - [x] Single-file "amalgamation" build option (`nocturne_all.c`) so a game can compile Nocturne as one translation unit.
 
-**Exit criteria:** a stranger can clone, build and run all examples on Linux, with a license, in under 2 minutes. — Met; the CI install job performs exactly this round-trip on every push.
+**Exit criteria** — A new user can clone, build and run all examples on Linux in under two minutes. The install job builds the examples and runs a separate consumer via pkg-config. The full timed example run remains unverified.
 
 ---
 
@@ -52,11 +52,15 @@ Nothing else matters if the library can't be legally used or reliably built.
 
 raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same reach.
 
-- [ ] **Windows** (MinGW and MSVC): GLFW Win32 config, WGL loader path, CI build. (MinGW cross-compile via `make windows` and its CI job are done; MSVC pending.)
+- [x] **Windows builds** via GLFW Win32 and WGL. MinGW cross-compiles with `make windows`. CMake and the Windows CI job target MSVC x64, including examples, tests, installation and an audio test run.
+- [ ] Confirm native MSVC results and run the Windows graphics suites.
+
 - [x] **macOS** (Intel + Apple Silicon): Cocoa/NSGL, core-profile GL. Plan the Metal path (see Phase 4) because Apple's GL is deprecated. (Done: Cocoa/NSGL via GLFW's Objective-C sources, auto-detected by `make`; CI runs the full test suite on Apple Silicon plus a universal arm64 + x86_64 build check; releases ship a universal artifact. The legacy 2.1-class context covers everything the engine uses, so no core-profile work was needed; Metal stays a Phase 4+ item.)
 - [x] **Linux Wayland** (GLFW Wayland backend alongside X11) and a runtime choice between them. (Done: one library carries both backends, GLFW selects at init from the session, and the engine logs the active one; the Wayland protocol bindings are pre-generated in the vendored tree. CI runs the whole test suite against headless weston with `DISPLAY` unset, so the Wayland path itself — not XWayland — is what gets tested. Compositors without input support were fixed in the vendored GLFW: weston's headless backend advertises no seat.)
 - [x] **Web** via Emscripten (WebGL2 + WebAudio): the single biggest reach feature. Includes an in-browser example playground. (Done: `make web` builds every example plus the playground; input, audio, custom shaders and render textures all work in the browser; CI builds it on every push.)
-- [ ] **Raspberry Pi / ARM Linux** via GLES 3 (and DRM/KMS without a window system for kiosks and handhelds).
+- [x] **ARM Linux** windowed EGL and GLES 3 via `make GRAPHICS=gles3`, with an ARM64 CI job.
+- [ ] Raspberry Pi hardware validation and direct DRM/KMS output.
+
 - [ ] **Android** (NativeActivity, GLES 3, touch, lifecycle pause/resume).
 - [ ] **iOS** (Metal backend, touch, lifecycle).
 - [x] Cross-compile recipes for Linux→Windows (MinGW) and CI-built release artifacts for all targets. (Done: the release workflow attaches Linux, Windows (MinGW), macOS universal and web-playground artifacts to every tagged release, all mirroring steps CI already runs on every push.)
@@ -68,16 +72,21 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 
 ## Phase 4 — Renderer core and shaders
 
-The first items are done — custom shaders, render textures and render statistics. The rest of this phase is what raylib still exposes that Nocturne does not.
+- [x] Graphics context selection and renderer lifetime in `src/nc_gfx.c`. Desktop GL 3.3 core, GLES 3 and WebGL2 share shader translation.
+- [ ] Finish the **renderer backend abstraction** by moving resource operations and draw submission behind `nc_gfx_*`. These still call GL directly.
 
-- [ ] **Renderer backend abstraction** (`nc_gfx_*` internal layer). GL 3.3 core, GLES 3 and WebGL2 first. Leave room for Vulkan, Metal and D3D11 later.
 - [x] **Custom shaders:** `nc_load_shader(vs, fs)` (files and strings), uniform setters, `nc_begin_shader_mode` / `nc_end_shader_mode`, shader hot reload in debug builds.
 - [x] **Render textures** (offscreen targets) with sampleable depth.
-- [ ] MSAA (including render-texture resolve), anisotropic filtering, mipmaps, texture wrapping modes, compressed textures (BC/ETC/ASTC), cubemaps.
-- [ ] More blend modes (premultiplied alpha, subtract, custom blend functions), depth/stencil/cull controls, wireframe mode.
-- [ ] **Instanced drawing** and mesh batching for 3D and particles.
-- [ ] Post-processing helpers (full-screen pass API) and a few shipped effects (bloom, FXAA, vignette, CRT).
-- [ ] Window features: resizable/fullscreen/borderless toggle, multiple monitors, DPI scaling, window icon, `NC_FLAG_*` configuration, high-refresh and adaptive vsync, letterboxed virtual resolution.
+- [x] Window MSAA request and multisampled render textures with automatic color and depth resolve.
+- [x] Anisotropic filtering, mipmaps, trilinear filtering and texture wrapping modes.
+- [x] Raw compressed texture uploads (BC1/BC3, ETC2, ASTC 4×4) and cubemaps.
+- [x] Premultiplied alpha, subtract and custom blend functions.
+- [x] Depth test/write, window stencil masks, face culling and diagnostic wireframe mode.
+- [x] Instanced mesh drawing with a fallback for older contexts.
+- [x] Automatic mesh batching for 3D and particles. Compatible consecutive draws share an instanced submission on supported contexts.
+- [x] Post-processing helpers (full-screen pass API) and a few shipped effects (bloom, FXAA, vignette, CRT).
+- [x] Desktop window flags, resize and border controls, fullscreen monitor selection at native refresh, DPI queries, icons on X11/Windows, adaptive vsync and letterboxed virtual resolution.
+- [ ] Validate fullscreen switching and high-DPI behavior on multiple physical displays.
 - [ ] **Vulkan, Metal and D3D11 backends** (beyond raylib's scope): better performance and first-class support on Apple and Windows.
 - [x] Draw call, triangle and state-change counters (`nc_get_render_stats()`).
 
@@ -87,15 +96,24 @@ The first items are done — custom shaders, render textures and render statisti
 
 ## Phase 5 — 3D assets, materials, animation
 
-- [ ] **glTF 2.0 / GLB loader** (meshes, materials, textures, node hierarchy, cameras). This is the modern interchange format and the main 3D gap today.
-- [ ] **Skeletal animation:** skinning (GPU), animation clips, blending, state machines, root motion.
-- [ ] OBJ `.mtl` material support, IQM and optionally M3D.
+- [x] **glTF 2.0 and GLB** through `nc_load_model`. The loader handles triangle lists, strips and fans, node hierarchy and transforms, perspective and orthographic cameras, base-color factors and textures, and unlit materials. Images can be external, embedded in a buffer or encoded as base64 data URIs.
+- [x] **Skeletal animation** with GPU skinning for up to 48 joints per skin and four influences per vertex. Translation, rotation and scale clips support step, linear and cubic spline sampling.
+- [x] Clip queries, pose reset, blending, looping, crossfades and translation root motion through `NcModelPlayer`.
+- [ ] Animation state machines with configurable transition rules. Games currently choose clip transitions explicitly.
+- [x] OBJ material groups and `.mtl` diffuse colors, opacity and diffuse texture maps (`Kd`, `d`, `Tr`, `map_Kd`).
+- [ ] IQM import and optional M3D support.
+
 - [ ] **PBR materials** (metallic-roughness): albedo, normal, ORM, emissive maps; image-based lighting with environment maps.
 - [ ] **Shadows:** directional cascaded shadow maps, spot/point shadows.
 - [ ] More lights than the current fixed slots, light culling, SSAO.
-- [ ] Skybox/cubemap, fog, heightmaps/terrain, billboards, decals.
-- [ ] Mesh tools: tangent generation, normals, LODs, bounding boxes, mesh upload/update at runtime.
-- [ ] Frustum culling and a simple scene graph helper (optional layer, not required to draw).
+- [x] Perspective skybox using a cubemap.
+- [x] Linear distance fog, heightmap mesh generation, camera-facing billboards and planar decals.
+- [x] Runtime indexed mesh upload, same-size vertex updates, normal and tangent generation, local bounds and transformed bounding boxes.
+- [ ] Mesh level-of-detail generation and selection.
+- [x] Frustum intersection queries for bounding boxes via `nc_bounds_in_frustum`.
+- [ ] Optional scene graph helper with automatic visibility culling.
+- [ ] Add usage documentation, example assets and dedicated coverage for the model loader, animation and geometry APIs.
+
 - [ ] Dynamic lights in 2D (normal-mapped sprites) for 2.5D games.
 
 **Exit criteria:** load an animated, textured glTF character with PBR lighting and a shadow, in a single short example.
@@ -104,14 +122,16 @@ The first items are done — custom shaders, render textures and render statisti
 
 ## Phase 6 — 2D toolkit
 
-- [ ] **Sprite atlases** and sprite-sheet animation (`NcAnimation`, frame events, flip/loop/ping-pong).
+- [x] **Sprite atlases** and sprite-sheet animation (`NcAnimation`, frame events, flip/loop/ping-pong).
 - [ ] **Tilemaps:** Tiled (`.tmj`/`.tmx`) import, layers, animated tiles, auto culling, collisions from tile data.
-- [ ] **Particle system** (CPU and GPU instanced) with an editor-friendly data format.
-- [ ] Nine-patch / slice sprites, repeating textures, rounded rectangles, gradients, bezier/spline lines, textured polygons.
-- [ ] **Text:** full Unicode, UTF-8 helpers, SDF and MSDF fonts, font fallback chains, text wrapping/alignment, rich text (color/size spans), optional HarfBuzz-style shaping for complex scripts (RTL/Arabic/Indic), emoji.
-- [ ] Pixel-perfect modes (integer scaling, nearest-neighbor virtual resolution).
-- [ ] Easing and tweening library, timers, simple coroutine-style sequences.
-- [ ] Camera helpers: shake, smooth follow, bounds, split-screen.
+- [x] CPU particle emitters with 2D sprite batching and GPU-instanced 3D billboards on supported hardware.
+- [x] Editor-friendly particle preset import and export.
+- [x] Nine-patch / slice sprites, repeating textures, rounded rectangles, gradients, bezier/spline lines, textured polygons.
+- [x] UTF-8 decoding for drawing and measuring text, with custom codepoint sets baked by `nc_load_font_ex`.
+- [ ] **Text:** full Unicode, public UTF-8 helpers, SDF and MSDF fonts, font fallback chains, text wrapping/alignment, rich text (color/size spans), optional HarfBuzz-style shaping for complex scripts (RTL/Arabic/Indic), emoji.
+- [x] Pixel-perfect modes (integer scaling and nearest-neighbor virtual resolution in example 02).
+- [x] Easing and tweening library, timers, simple coroutine-style sequences.
+- [x] Camera helpers: shake, smooth follow, bounds, split-screen.
 
 ---
 
@@ -133,7 +153,8 @@ The first items are done — custom shaders, render textures and render statisti
 - [ ] Text input with UTF-8, IME support, clipboard, drag-and-drop files.
 - [ ] **Action mapping layer:** bind named actions to keys, buttons, axes and gestures, with runtime rebinding and save/load (`nc_action_pressed("jump")`).
 - [ ] **Gamepad mapping database** (SDL-style), rumble/haptics, gyro, battery, multi-controller local multiplayer helpers.
-- [ ] Cursor modes (hidden, captured/relative for FPS cameras, custom cursors), raw mouse motion.
+- [x] Cursor visibility and positioning through `nc_show_cursor` and `nc_set_mouse_position`.
+- [ ] Captured or relative cursor mode, custom cursors and raw mouse motion.
 - [ ] Input recording/replay (also used for automated tests).
 - [ ] Multiple windows (tools/editors) as an optional feature.
 
@@ -173,6 +194,7 @@ This is where Nocturne goes past a graphics/input/audio library and gives FDGP g
 raylib's biggest lead is not code, it is a decade of community. This phase is how to close that gap deliberately.
 
 - [ ] **Docs site** with a searchable API reference generated from the header comments, a cheatsheet (one page, every function), and a "learn Nocturne" tutorial series.
+- [x] Browser playground with a generated manifest for the numbered examples.
 - [ ] **100+ examples** organized by category, each runnable in the browser (web build), plus full small sample games (platformer, top-down shooter, 3D first-person).
 - [ ] Project templates and a `nocturne-new` command to scaffold a game (CMake, Makefile, web and mobile targets).
 - [ ] **Bindings**: C++ (thin header), Rust, Zig, Python, C#, Lua. Generate them from a machine-readable API description (`nocturne.json`) produced from the header.
@@ -196,7 +218,7 @@ Claims have to be measurable.
 | Shaders | yes | yes, with hot reload and a post-processing API |
 | Audio | multi-format, streams, effects hooks | the same, plus mixer buses, built-in DSP and 3D spatial audio |
 | UI | optional raygui | FDK integration, debug overlay, console |
-| Tests | few automated | 167 now, aim for 1,000+ including pixel-verified rendering on every platform |
+| Tests | few automated | Aim for 1,000+ including pixel-verified rendering on every platform |
 | Safety | C, manual care | no-crash-on-bad-input guarantee, sanitizers in CI, fuzzing for file loaders |
 | Tooling | examples, cheatsheet | profiler, asset packer, hot reload, deterministic replay |
 | Docs | cheatsheet, examples, wiki | generated reference, tutorials, 100+ examples, web playground |
@@ -208,9 +230,10 @@ Claims have to be measurable.
 ## Suggested order
 
 1. **Phase 2** (license, CI, releases). Cheap and blocks everything else. — Done.
-2. **Phase 3** (Windows, macOS, web first). Reach for FDGP games. — Windows (MinGW), web (Emscripten/WebGL2), macOS (Cocoa/NSGL), Linux X11+Wayland, software rendering and release artifacts for all targets are done and in CI; mobile remains.
-3. **Phase 4** (shaders and render textures). Largest technical gap vs raylib. — Started: custom shaders, render textures and render stats are in.
-4. **Phase 5 + 6** (glTF/animation, tilemaps/particles/atlases) as FDGP games demand them.
+2. **Phase 3** — Finish Windows and Raspberry Pi validation, direct display support and mobile ports.
+3. **Phase 4** — Complete the graphics abstraction and validate multi-display behavior before adding new backends.
+4. **Phases 5 and 6** — Build on model loading and animation with PBR, shadows and a character example. Tiled maps and advanced text remain the main 2D gaps.
+
 5. **Phases 7–9** (audio, input, collision).
 6. **Phase 10** (FDK bridge, debug tools, asset system) as the main differentiators.
 7. **Phase 11** continuously; docs and examples ship with each phase, not after.

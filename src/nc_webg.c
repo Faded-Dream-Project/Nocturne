@@ -108,6 +108,14 @@ void glfwTerminate(void)
     // engine re-runs glfwInit() if a second window is opened.
 }
 
+static bool nc_webg_antialias;
+
+void glfwWindowHint(int hint, int value)
+{
+    if (hint == GLFW_SAMPLES)
+        nc_webg_antialias = value > 1;
+}
+
 GLFWwindow *glfwCreateWindow(int width, int height, const char *title,
                              GLFWmonitor *monitor, GLFWwindow *share)
 {
@@ -122,8 +130,8 @@ GLFWwindow *glfwCreateWindow(int width, int height, const char *title,
     attrs.minorVersion = 0;
     attrs.alpha = EM_FALSE;          // opaque canvas; we clear it anyway
     attrs.depth = EM_TRUE;
-    attrs.stencil = EM_FALSE;
-    attrs.antialias = EM_FALSE;
+    attrs.stencil = EM_TRUE;
+    attrs.antialias = nc_webg_antialias;
     attrs.premultipliedAlpha = EM_FALSE;
 
     EMSCRIPTEN_WEBGL_CONTEXT_HANDLE ctx = emscripten_webgl_create_context("#canvas", &attrs);
@@ -141,6 +149,11 @@ GLFWwindow *glfwCreateWindow(int width, int height, const char *title,
             nc_webg_error_cb(GLFW_PLATFORM_ERROR, "could not make the WebGL2 context current");
         return NULL;
     }
+
+    // WebGL exposes compressed formats only after enabling the extensions.
+    emscripten_webgl_enable_extension(ctx, "WEBGL_compressed_texture_s3tc");
+    emscripten_webgl_enable_extension(ctx, "WEBGL_compressed_texture_etc");
+    emscripten_webgl_enable_extension(ctx, "WEBGL_compressed_texture_astc");
 
     // Remember the initial canvas size so the first poll does not report
     // a spurious resize (the engine already queried it at open).
@@ -346,6 +359,14 @@ GLFWjoystickfun glfwSetJoystickCallback(GLFWjoystickfun cb)   { GLFWjoystickfun 
 
 // Emscripten implements every GL function we need as a linked symbol, so
 // "loading" is just a name -> address table for the loader in nc_gl.c.
+int glfwExtensionSupported(const char *name)
+{
+    if (strcmp(name, "GL_EXT_texture_filter_anisotropic") != 0)
+        return GLFW_FALSE;
+    return emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(),
+                                              "EXT_texture_filter_anisotropic");
+}
+
 GLFWglproc glfwGetProcAddress(const char *name)
 {
     if (name == NULL)
@@ -374,6 +395,18 @@ GLFWglproc glfwGetProcAddress(const char *name)
     NC_WEBG_PROC(glVertexAttribPointer)
     NC_WEBG_PROC(glDrawArrays)
     NC_WEBG_PROC(glDrawElements)
+    NC_WEBG_PROC(glIsBuffer)
+    NC_WEBG_PROC(glIsTexture)
+    NC_WEBG_PROC(glGenerateMipmap)
+    NC_WEBG_PROC(glDepthMask)
+    NC_WEBG_PROC(glCullFace)
+    NC_WEBG_PROC(glStencilFunc)
+    NC_WEBG_PROC(glStencilOp)
+    NC_WEBG_PROC(glStencilMask)
+    NC_WEBG_PROC(glVertexAttribDivisor)
+    NC_WEBG_PROC(glDrawElementsInstanced)
+    NC_WEBG_PROC(glActiveTexture)
+    NC_WEBG_PROC(glCompressedTexImage2D)
     NC_WEBG_PROC(glGenTextures)
     NC_WEBG_PROC(glDeleteTextures)
     NC_WEBG_PROC(glBindTexture)
@@ -410,6 +443,12 @@ GLFWglproc glfwGetProcAddress(const char *name)
     NC_WEBG_PROC(glUniformMatrix4fv)
     NC_WEBG_PROC(glReadPixels)
     NC_WEBG_PROC(glFinish)
+    NC_WEBG_PROC(glGenRenderbuffers)
+    NC_WEBG_PROC(glDeleteRenderbuffers)
+    NC_WEBG_PROC(glBindRenderbuffer)
+    NC_WEBG_PROC(glRenderbufferStorageMultisample)
+    NC_WEBG_PROC(glFramebufferRenderbuffer)
+    NC_WEBG_PROC(glBlitFramebuffer)
     NC_WEBG_PROC(glGenFramebuffers)
     NC_WEBG_PROC(glDeleteFramebuffers)
     NC_WEBG_PROC(glBindFramebuffer)

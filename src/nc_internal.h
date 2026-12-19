@@ -19,6 +19,10 @@
 #define GLFW_INCLUDE_NONE // we load OpenGL ourselves, do not pull system GL headers
 #include <GLFW/glfw3.h>
 
+#ifdef __EMSCRIPTEN__
+#define NC_GLES3
+#endif
+
 #include "nc_gl.h" // GL declarations + the nc_gl function table
 
 #include "nocturne.h"
@@ -34,6 +38,8 @@ typedef struct NcState {
     int window_height;
     int fb_width;                 // framebuffer size (differs on HiDPI)
     int fb_height;
+    int saved_x, saved_y;        // windowed bounds while fullscreen
+    int saved_width, saved_height;
     bool should_close;
     bool initialized;             // glfwInit succeeded
     bool ready;                   // window + GL context ready
@@ -101,8 +107,12 @@ void nc__glfw_joystick_callback(int jid, int event);
 // nc_gl.c
 //----------------------------------------------------------------------------------
 
-// Load OpenGL functions through GLFW. Must be called with a current context.
-// Returns false if essential functions are missing.
+// Select a context before creating the window, then initialize the renderer.
+void nc__gfx_window_hints(void);
+bool nc__gfx_init(void);
+void nc__gfx_shutdown(void);
+
+// Load OpenGL functions through GLFW with a current context.
 bool nc__gl_load(void);
 
 // GL accessors for other modules (implemented in nc_gl.c).
@@ -116,10 +126,11 @@ unsigned int nc__gl_compile_shaders(const char *vertex_src, const char *fragment
 
 // Submit everything batched so far to the GPU. Called before swapping the
 // buffers, before readback, and whenever batch state changes.
+void nc__flush_mesh_batch(void);
 void nc__flush_batch(void);
 
 // 2D batch init (called from nc_open_window); needs a current GL context.
-void nc__draw2d_init(void);
+bool nc__draw2d_init(void);
 void nc__draw2d_shutdown(void);
 
 // Reset per-frame 2D state at nc_begin_drawing (blend, scissor, camera).
@@ -169,13 +180,13 @@ unsigned char *nc__read_file(const char *path, int *out_size);
 // nc_mesh.c / nc_draw3d.c
 //----------------------------------------------------------------------------------
 
-// Interleaved 3D vertex: position, normal, UV, tint color.
-typedef struct NcVertex3D {
-    float x, y, z;
-    float nx, ny, nz;
-    float u, v;
-    float r, g, b, a;
-} NcVertex3D; // 12 floats
+// glTF ownership and drawing are private to the importer.
+NcModel nc__load_obj_model(const char *path);
+NcModel nc__load_gltf(const char *path);
+void nc__free_gltf(NcModel model);
+void nc__draw_gltf(NcModel model, NcMat4 transform, NcColor tint);
+#define NC_SKIN_JOINTS 48
+void nc__set_skin(unsigned int buffer, const NcMat4 *palette, int count);
 
 // Temporary CPU-side mesh builder used by generators and the OBJ loader.
 typedef struct NcMeshBuilder {
@@ -192,6 +203,7 @@ void nc__mesh_builder_free(NcMeshBuilder *b);
 void nc__mesh_builder_vertex(NcMeshBuilder *b, NcVertex3D v);
 void nc__mesh_builder_index(NcMeshBuilder *b, unsigned int index);
 // Upload a builder to the GPU; the builder can be freed afterwards.
+NcBounds3 nc__mesh_bounds(const NcVertex3D *vertices, int count);
 NcMesh nc__mesh_upload(const NcMeshBuilder *b);
 
 // Internal mesh drawing (nc_draw3d.c): draws a mesh with a model transform,
@@ -208,7 +220,7 @@ void nc__bind_2d_attributes(void);
 bool nc__mode3d_active(void);
 
 // Primitives use shared unit meshes; created with the 2D renderer.
-void nc__draw3d_init(void);
+bool nc__draw3d_init(void);
 void nc__draw3d_shutdown(void);
 
 //----------------------------------------------------------------------------------
@@ -222,6 +234,8 @@ void nc__shader_shutdown(void);
 
 // True while drawing goes to an nc_begin_texture_mode() target.
 bool nc__texture_mode_active(void);
+void nc__resolve_target(void);
+void nc__restore_target(void);
 
 // Pixel size of the current render target: the offscreen target when one
 // is bound (returns true), else the window framebuffer (returns false).
@@ -238,6 +252,7 @@ void nc__draw2d_set_shader_override(unsigned int program, int loc_mvp, int loc_t
 // offscreen flag flips the projection: offscreen storage is bottom-up in
 // GL, so drawing with a flipped base keeps v=0 the "top" of every
 // Nocturne texture (images and render targets alike).
+void nc__draw_fullscreen_quad(NcTexture source, int width, int height);
 void nc__draw2d_set_default_size(int width, int height, bool offscreen);
 
 #endif // NC_INTERNAL_H

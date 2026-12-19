@@ -105,6 +105,20 @@ endif
 # Nocturne's own code: strict C99, all warnings.
 NC_FLAGS   = -std=c99 -Wall -Wextra -Wshadow -O2 -I. -Ithird_party/glfw/include -Ithird_party/stb -Ithird_party/miniaudio
 
+# Separate outputs prevent reusing objects from a different GL profile.
+GRAPHICS ?= default
+ifeq ($(GRAPHICS),gles3)
+NC_FLAGS += -DNC_GLES3
+BUILD := $(BUILD)-gles3
+endif
+ifeq ($(GRAPHICS),gl33)
+NC_FLAGS += -DNC_GL33
+BUILD := $(BUILD)-gl33
+endif
+ifeq ($(filter $(GRAPHICS),default gles3 gl33),)
+$(error expected GRAPHICS=default, gles3 or gl33)
+endif
+
 # Strict mode (used by CI): pedantic ISO C99 and warnings are errors.
 # Applies to Nocturne's own code, examples and tests only, never to the
 # vendored third-party sources.
@@ -232,11 +246,11 @@ $(BUILD)/libnocturne_all.a: $(AMALG_OBJ) $(GLFW_OBJ) $(GLFW_MOBJ) $(MA_OBJ)
 	@mkdir -p $(BUILD)
 	$(AR) rcs $@ $(AMALG_OBJ) $(GLFW_OBJ) $(GLFW_MOBJ) $(MA_OBJ)
 
-$(BUILD)/nc/%.o: src/%.c
+$(BUILD)/nc/%.o: src/%.c nocturne.h $(wildcard src/*.h)
 	@mkdir -p $(BUILD)/nc
 	$(CC) $(NC_FLAGS) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/nc/nocturne_all.o: nocturne_all.c $(NC_SRC) $(wildcard src/*.h)
+$(BUILD)/nc/nocturne_all.o: nocturne_all.c nocturne.h $(NC_SRC) $(wildcard src/*.h)
 	@mkdir -p $(BUILD)/nc
 	$(CC) $(NC_FLAGS) $(CFLAGS) -c $< -o $@
 

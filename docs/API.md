@@ -8,11 +8,43 @@ no-ops instead of crashing.
 
 **Contents:** [Core](#core) · [Input](#input) · [2D drawing](#2d-drawing) ·
 [Fonts & text](#fonts--text) · [Camera2D](#camera2d) · [Audio](#audio) ·
-[3D](#3d) · [Images](#images) · [Math](#math)
+[Timing](#timing) · [Particles](#particles) · [3D](#3d) · [Images](#images) · [Math](#math)
 
 ---
 
 ## Core
+
+`nc_open_window_ex(w, h, title, flags)` accepts a bitwise OR of
+`NC_FLAG_FIXED_SIZE`, `NC_FLAG_BORDERLESS`, `NC_FLAG_FULLSCREEN`,
+`NC_FLAG_VSYNC` and `NC_FLAG_MSAA_4X`. Zero gives the usual resizable
+window. MSAA is a request and the context may provide fewer samples.
+
+On desktop, `nc_set_window_resizable(on)` and
+`nc_set_window_borderless(on)` adjust window attributes. Use
+`nc_set_window_fullscreen(!nc_is_window_fullscreen(), 0)` to toggle
+the primary monitor at its current refresh rate. Leaving fullscreen
+restores the windowed size and, where supported, position.
+`nc_get_monitor_count()` and `nc_get_monitor_info(index)` report the
+current displays, pixel dimensions, refresh rate and UI scale.
+The browser manages its own window and returns no desktop monitors.
+`nc_set_window_icon(image)` copies RGBA pixels on Windows and X11.
+`nc_set_adaptive_vsync()` falls back to regular vsync and returns false
+when the driver lacks swap control tear support.
+
+Window coordinates are logical units. Use `nc_get_framebuffer_width()`
+and `nc_get_framebuffer_height()` for physical pixels and
+`nc_get_window_scale()` for UI scale. Example 02 draws into a render
+texture and uses the same dimensions for presentation and input.
+
+```c
+NcRect dst = nc_get_letterbox_rect(320, 180, true);
+nc_draw_texture_pro(canvas.texture, (NcRect){0}, dst, (NcVec2){0}, 0, NC_WHITE);
+NcVec2 p = nc_window_to_virtual(nc_get_mouse_position(), 320, 180, true);
+```
+
+The last argument requests integer enlargement. Smaller windows still
+fit the whole canvas. Pointer positions over the bars stay outside
+the virtual bounds so callers can ignore them.
 
 | Function | Purpose |
 |---|---|
@@ -68,7 +100,19 @@ float move = nc_gamepad_axis(0, NC_PAD_AXIS_LEFT_X);
 
 ## 2D drawing
 
-Blending: `nc_set_blend_mode(NC_BLEND_ALPHA / _ADD / _MULTIPLY / _NONE)`.
+For a stencil mask, call `nc_clear_stencil()` on the window and check
+its return value. Use `nc_set_stencil_mode(NC_STENCIL_WRITE, 1)` to
+draw a shape and mark its pixels. Select `NC_STENCIL_EQUAL` or
+`NC_STENCIL_NOT_EQUAL` with the same reference for subsequent draws.
+`NC_STENCIL_OFF` disables the mask. Starting a frame or entering texture
+mode also disables it. Render textures have no stencil attachment.
+
+Use `nc_set_blend_mode` with `NC_BLEND_ALPHA` (the frame default),
+`NC_BLEND_ADD`, `NC_BLEND_MULTIPLY`, `NC_BLEND_NONE`,
+`NC_BLEND_PREMULTIPLIED` (supply RGB already scaled by alpha), or
+`NC_BLEND_SUBTRACT` (destination minus source times source alpha).
+For custom equations, `nc_set_blend_custom(NC_FACTOR_ONE, NC_FACTOR_ONE,
+NC_EQUATION_ADD)` adds both colors without alpha weighting. See example 03.
 
 Clipping: `nc_begin_scissor(x, y, w, h)` ... `nc_end_scissor()`
 (auto-ended at `nc_end_drawing`).
@@ -104,6 +148,44 @@ NcSprite s = nc_load_sprite("ship.png");      // pivot = center
 nc_draw_sprite(s, x, y, rotation_deg, scale, NC_WHITE);
 ```
 
+### Atlases and animation
+
+```c
+NcAtlas sheet = nc_make_sprite_sheet(texture, 32, 32);
+NcAnimation walk = nc_make_animation(sheet, 0, 6, 12, NC_PLAY_LOOP);
+// Each frame
+nc_update_animation(&walk, dt);
+nc_draw_sprite_ex(nc_get_animation_sprite(walk), position,
+                  nc_vec2(facing_left ? -1 : 1, 1), 0, NC_WHITE);
+```
+
+A grid uses complete cells in row-major order with centered pivots.
+For custom rectangles pass an array of `NcAtlasFrame` to
+`nc_make_atlas(texture, frames, count)`. Keep the texture, frames and
+names alive for all animations. `nc_find_atlas_frame` returns the first
+matching index or -1. Positive frame durations override the default FPS.
+The optional `on_frame(frame, event, user)` callback runs when playback
+enters a frame with a nonzero event. Construction and restart are silent.
+Use `NC_PLAY_ONCE` to hold the final frame, `NC_PLAY_LOOP` to wrap or
+`NC_PLAY_PING_PONG` to reverse at each end. Set `paused` to freeze and
+call `nc_restart_animation` to return to the first frame.
+
+### Panels and paths
+
+- `nc_draw_texture_tiled(texture, source, dest, tile_size, tint)` repeats a
+  subrectangle without changing texture wrapping. The last row and column
+  are cropped to fit. A zero source uses the whole image. The limit is
+  1,048,576 tiles per call.
+- `nc_draw_nine_patch(texture, patch, dest, tint)` stretches the center and
+  edges. Specify source and left, top, right and bottom borders in pixels.
+  Borders shrink proportionally if the destination is too small.
+- `nc_draw_rounded_rectangle` clamps the radius to half the shortest side.
+  `nc_draw_rectangle_gradient` takes four corner colors clockwise from top left.
+- `nc_draw_bezier` takes two endpoints with two control points between them.
+  `nc_draw_spline` follows a list of points. Both take thickness and color.
+- `nc_draw_textured_polygon` takes a convex perimeter and one normalized
+  UV pair per vertex, followed by the vertex count and tint.
+
 ## Fonts & text
 
 | Function | Purpose |
@@ -131,6 +213,55 @@ NcVec2 mouse_world = nc_screen_to_world2d(cam, nc_get_mouse_position());
 
 Zoom > 1 enlarges the world; rotation is degrees clockwise.
 
+Use `nc_world_to_screen2d` for the reverse conversion. Each clipped view
+uses local coordinates. For the right view below, subtract 400 from mouse X
+before calling `nc_screen_to_world2d`. Views use the scissor and camera
+state and cannot be nested.
+
+```c
+nc_camera2d_follow(&camera, player, 0.12f, dt);
+nc_camera2d_constrain(&camera, level_bounds, nc_vec2(400, 450));
+NcCamera2D view = camera;
+view.offset = nc_vec2_add(view.offset, nc_update_camera_shake(&shake, dt));
+nc_begin_view2d(view, 400, 0, 400, 450);
+// Draw the world here.
+nc_end_view2d();
+```
+
+Follow takes a half-life in seconds. Zero snaps to the target. Bounds account
+for zoom, rotation and offset, centering any axis where the level cannot
+fill the view. Start a shake with `shake = nc_make_camera_shake(12, 0.45f, 37)`
+for a 12-pixel amplitude, 0.45-second duration and seed 37. Apply the offset
+to a temporary camera to avoid drift.
+
+## Timing
+
+Advance each clock once per frame with elapsed seconds. No window is required.
+
+```c
+NcTimer pulse = nc_make_timer(0.5, true);
+NcTween slide = nc_make_tween(-120, 20, 0.35, NC_EASE_CUBIC_OUT);
+// Each frame
+int ticks = nc_update_timer(&pulse, dt);
+float x = nc_update_tween(&slide, dt);
+```
+
+Repeating timers keep fractional time and return elapsed ticks up to
+`INT_MAX`. A one-shot timer reports completion once. Set `paused` on a
+timer or on `slide.timer` to freeze it. `nc_restart_timer` clears elapsed
+time and resumes. Nonpositive tween durations immediately select the end
+value. `nc_ease(curve, progress)` clamps input to [0, 1]. Back-out easing
+can overshoot the end value.
+
+For a sequence, pass a persistent array of `NcSequenceStep` and a user
+pointer to `nc_make_sequence`. Each step animates a borrowed float from
+start to end, or waits if its value pointer is NULL. Zero-duration steps
+complete immediately on update. An optional completion callback receives
+the user pointer. `nc_update_sequence(&sequence, dt)` carries excess time
+into subsequent steps and returns true on completing the last step.
+Call `nc_restart_sequence` to replay. Example 18 combines a sequence,
+a repeating timer and an animation event that starts a tween.
+
 ## Audio
 
 ```c
@@ -153,7 +284,100 @@ The audio device is opened lazily; `nc_init_audio()` and
 `nc_close_audio()` control it explicitly. Without an audio device the
 engine runs silently (null backend).
 
+## Particles
+
+Use one `NcParticleEmitter` per effect. It borrows the storage array and
+copies the settings. Keep the array alive and give each emitter its own
+array. Creating, updating and emitting particles need no graphics context.
+
+```c
+NcParticle pool[256];
+NcParticleSettings settings = {0};
+settings.velocity = nc_vec3(0, -80, 0);
+settings.spread = nc_vec3(40, 20, 0);
+settings.acceleration = nc_vec3(0, 100, 0);
+settings.rate = 60;
+settings.lifetime = 1.5f;
+settings.start_size = 24;
+settings.tint = NC_WHITE;
+NcParticleEmitter smoke = nc_make_particle_emitter(pool, 256, settings, 42);
+smoke.position = nc_vec3(400, 300, 0);
+nc_emit_particles(&smoke, 16);
+
+// Each frame, before drawing
+nc_update_particles(&smoke, nc_get_frame_time());
+// Between nc_begin_drawing and nc_end_drawing
+nc_draw_particles_2d(&smoke, texture);
+```
+
+The last constructor argument seeds the emitter's own random sequence.
+New particles start at `position` with velocity varied independently by
+up to `spread` on each axis. Moving the emitter leaves existing particles
+in place. Set `settings.rate` to zero to stop continuous emission.
+`nc_emit_particles` returns the number of particles added immediately.
+Excess births are dropped when the pool fills. Lifetime is in seconds.
+Size interpolates from `start_size` to `end_size` over that lifetime.
+
+The 2D path uses XY coordinates and square sprites in pixels. For 3D,
+call `nc_draw_particles_3d(&emitter, texture)` inside a 3D block with sizes
+in world units. Both paths use the full texture and preserve spawn order.
+For glowing particles, draw opaque geometry first, disable depth writes
+and use additive blending as shown in example 17.
+
+### Particle presets
+
+Example 17 saves `fountain.ncp` in the working directory with S and
+reloads it with L. `nc_save_particle_settings(path, settings)` overwrites
+the named file. `nc_load_particle_settings(path, &settings)` leaves the
+destination unchanged on failure. Both return a success flag. Only the
+effect settings are stored. Position, random state and live particles
+belong to the emitter.
+
+```ini
+# All eight fields are required, in any order.
+velocity = 0 7 0
+spread = 1.5 1 1.5
+acceleration = 0 -9 0
+rate = 320
+lifetime = 1.35
+start_size = 0.26
+end_size = 0
+tint = 60 170 255 195
+```
+
+Use finite numbers, nonnegative spread, rate and sizes, positive lifetime
+and four integer RGBA channels from 0 to 255. Lines can contain up to 511
+bytes before the newline. Unknown or duplicate keys are rejected.
+
 ## 3D
+
+Consecutive filled draws with the same mesh, texture, tint, lighting and
+sidedness share a draw call on instancing-capable contexts. This includes
+primitives, billboards and decals. Each batch holds up to 256 transforms.
+The renderer preserves submission order and flushes before incompatible
+draws, state changes, readback and the end of the 3D block. Read render
+statistics after `nc_end_mode3d()` to include the final batch. Skinned
+meshes and wireframe drawing use individual submissions.
+
+Inside a 3D block, `nc_set_depth_test(on)` controls visibility against
+stored depths and `nc_set_depth_write(on)` controls depth updates.
+`nc_set_cull_mode` accepts `NC_CULL_NONE`, `NC_CULL_FRONT` or
+`NC_CULL_BACK`. `nc_set_wireframe(true)` draws triangle outlines with
+one line loop per face for debugging. These settings reset at the end of
+the block. Example 12 demonstrates them.
+
+`nc_draw_mesh_instanced(mesh, texture, transforms, count, tint)` takes an
+array of `NcMat4` transforms. A zero texture draws white before tinting.
+`nc_is_instancing_supported()` reports whether a filled mesh can draw
+all copies in one call. Older contexts and wireframe mode draw each copy
+separately. Example 11 draws a ring of 32 posts this way.
+
+For a skybox, supply six square RGBA images of the same size to
+`nc_load_cubemap(faces)` in +X, −X, +Y, −Y, +Z, −Z order. The CPU
+images can be freed after upload. Call `nc_draw_skybox(sky, camera)`
+after clearing and before `nc_begin_mode3d` with a perspective camera.
+Custom shaders can use `nc_set_shader_cubemap(shader, location, sky)`
+to bind a samplerCube on unit 1. Release with `nc_unload_cubemap(sky)`.
 
 ```c
 NcCamera3D cam = { .position = { 6, 5, 8 }, .target = { 0, 0, 0 },
@@ -197,7 +421,30 @@ coordinates ((-1, -1) when behind the camera).
 `nc_load_image_from_screen()`, `nc_take_screenshot("out.png")`,
 `nc_unload_image(img)`. Textures: `nc_load_texture(path)`,
 `nc_load_texture_from_image(img)`, `nc_set_texture_filter(tex,
-NC_FILTER_POINT / _LINEAR)`, `nc_unload_texture(tex)`.
+NC_FILTER_POINT / _LINEAR / _TRILINEAR)`, `nc_unload_texture(tex)`.
+
+```c
+nc_set_texture_wrap(tex, NC_WRAP_REPEAT);
+if (nc_generate_texture_mipmaps(&tex))
+    nc_set_texture_filter(tex, NC_FILTER_TRILINEAR);
+int actual = nc_set_texture_anisotropy(tex, 8);
+```
+
+Use a source rectangle larger than the image to tile it. Both axes
+use `NC_WRAP_CLAMP` by default. `NC_WRAP_MIRROR` alternates direction.
+Mip generation updates the passed handle, so regenerate after changes
+to level zero and use the updated handle when selecting trilinear
+filtering. Without mipmaps, trilinear uses linear filtering. Anisotropy
+returns the applied level, 1 when unsupported or disabled, and 0 for
+invalid textures. See example 04.
+
+For precompressed assets, check `nc_is_texture_format_supported(format)`.
+`nc_load_compressed_texture(data, bytes, width, height, format)` reads
+one raw mip level. Each 4×4 block occupies 8 bytes for BC1 RGB or ETC2
+RGB and 16 bytes for BC3 RGBA, ETC2 RGBA or ASTC 4×4 RGBA. Round each
+dimension up to a whole block when calculating the byte count.
+Unsupported formats and mismatched sizes return an empty texture.
+Example 04 uses a single BC1 block.
 
 ## Math
 
@@ -212,7 +459,7 @@ look_at, `nc_vec3_transform`; helpers `nc_clamp`, `nc_lerp`,
 Nocturne builds for Linux (X11 and Wayland in one library; GLFW
 selects at runtime from the session, and the engine logs the choice as
 `windowing backend: x11|wayland`), macOS (Cocoa/NSGL, auto-detected by
-`make`), Windows (Win32/WGL, cross-compiled from Linux with MinGW via
+`make`), Windows (Win32/WGL, native MSVC via CMake or MinGW via
 `make windows`) and the browser (Emscripten/WebGL2 via `make web`).
 Platform-conditional game code:
 
@@ -279,6 +526,23 @@ nc_end_texture_mode();
 nc_draw_texture(rt.texture, 0, 0, NC_WHITE); // orientation is correct
 nc_unload_render_texture(rt);
 ```
+
+For a fullscreen effect, load `nc_load_post_effect(NC_POST_VIGNETTE)`
+once. `NC_POST_CRT`, `NC_POST_BLOOM` and `NC_POST_FXAA` are also available.
+Example 16 cycles through them with Space. Use linear filtering for FXAA.
+
+`nc_draw_fullscreen_pass(source, shader)` draws into the current window or
+render texture with blending disabled for the pass. It supplies
+`uTexelSize` as the reciprocal source dimensions for custom shaders.
+Call outside 3D and shader modes. Chain passes by alternating targets,
+since sampling the current output is rejected. Release the effect with
+`nc_unload_shader`.
+
+For antialiasing use `nc_load_render_texture_msaa(w, h, 4)` as in
+example 16. A positive sample count is required. Check `rt.samples`
+for the selected count (1 on fallback). Color and depth resolve into
+the sampleable textures at the end of texture mode and before readback.
+Reading back mid-frame allows further drawing to the same target.
 
 Targets have a color texture and a sampleable depth texture. Everything
 scissor/camera related works in target coordinates, and

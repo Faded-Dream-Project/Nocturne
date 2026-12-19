@@ -4,6 +4,7 @@
 #   linux      - gcc and clang: strict warnings, all examples, full test
 #                suite under Xvfb, plus the amalgamation build + its tests
 #   windows    - MinGW-w64 cross-compile of library, examples, tests
+#   msvc       - native Win32/WGL build and audio tests
 #   web        - Emscripten/WebGL2 build of the library, every example
 #                and the playground page
 #   macos      - native Cocoa/NSGL build + full test suite on Apple
@@ -58,6 +59,30 @@ jobs:
           make amalgamation STRICT=1
           make check-amalg STRICT=1
 
+  graphics:
+    name: Linux / ${{ matrix.graphics }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - graphics: gles3
+            runner: ubuntu-24.04-arm
+          - graphics: gl33
+            runner: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies and Mesa
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev \
+            libxi-dev libxkbcommon-dev libwayland-dev xvfb xauth libegl1 libgles2 libgl1-mesa-dri
+      - name: Build examples and run rendering tests
+        run: make -j"$(nproc)" GRAPHICS=${{ matrix.graphics }} STRICT=1 all check
+
   windows:
     name: Windows cross-build (MinGW-w64)
     runs-on: ubuntu-latest
@@ -72,23 +97,33 @@ jobs:
 
       # Phase 3 of the roadmap: Linux -> Windows cross-compile. Builds the
       # library, all examples and the test programs as static Win32/WGL
-      # executables. The binaries cannot run on the Linux runner; running
-      # the tests on Windows is future work (see docs/roadmap.md, Phase 3).
+      # executables. The binaries cannot run on the Linux runner.
       - name: Cross-compile for Windows
         run: make windows STRICT=1
 
       - name: Smoke-check the produced binaries
         run: |
           test -f build-windows/libnocturne.a
-          N=$(ls build-windows/examples/*.exe | wc -l)
-          T=$(ls build-windows/tests/*.exe | wc -l)
-          echo "examples: $N, tests: $T"
-          # Standalone `test` lines: a `[ a ] && [ b ]` chain cannot fail
-          # the step under `set -e` (the first failure is exempt inside
-          # an && list), which silently hid stale counts before.
-          test "$N" -eq 16
-          test "$T" -eq 6
+          for source in examples/*.c tests/test_*.c; do
+            test -f "build-windows/${source%.c}.exe"
+          done
           file build-windows/examples/01_hello_window.exe
+
+  msvc:
+    name: Windows / MSVC x64
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure Visual Studio
+        run: cmake -S . -B build-msvc -G "Visual Studio 17 2022" -A x64
+      - name: Build library, examples and tests
+        run: cmake --build build-msvc --config Release --parallel
+      # The other suites require a desktop with OpenGL 2.1.
+      - name: Run audio tests
+        run: ctest --test-dir build-msvc -C Release -R "^test_audio$" --no-tests=error --output-on-failure
+      - name: Install the CMake package
+        run: cmake --install build-msvc --config Release --prefix build-install
 
   web:
     name: Web build (Emscripten)
@@ -123,10 +158,11 @@ jobs:
           test -f build-web/libnocturne.a
           test -f build-web/index.html
           test -f build-web/manifest.json
-          N=$(ls build-web/*.html | grep -v index.html | wc -l)
-          echo "example pages: $N"
-          test "$N" -eq 16
-          test "$(ls build-web/*.wasm | wc -l)" -eq 16
+          for source in examples/*.c; do
+            name=$(basename "$source" .c)
+            test -f "build-web/$name.html"
+            test -f "build-web/$name.wasm"
+          done
 
   wayland:
     name: Linux / Wayland (weston headless)

@@ -10,7 +10,15 @@
 cmake_minimum_required(VERSION 3.13)
 project(nocturne C)
 
-set(CMAKE_C_STANDARD 99)
+if(MSVC)
+    # MSVC exposes C99 features such as compound literals in C11 mode.
+    cmake_minimum_required(VERSION 3.21)
+    set(CMAKE_C_STANDARD 11)
+    add_compile_options(/utf-8 /bigobj)
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
+else()
+    set(CMAKE_C_STANDARD 99)
+endif()
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
 option(NOCTURNE_BUILD_EXAMPLES "Build the example programs" ON)
@@ -27,8 +35,8 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type (default Release)" FORCE)
 endif()
 
-if(NOT (UNIX AND NOT APPLE))
-    message(FATAL_ERROR "This build currently supports Linux/X11. See the Makefile for the platform selection.")
+if(NOT WIN32 AND NOT (UNIX AND NOT APPLE))
+    message(FATAL_ERROR "This build currently supports Linux/X11 and Windows. See the Makefile for the platform selection.")
 endif()
 
 # --- Vendored GLFW, compiled directly (sources are self-guarded per platform) ---
@@ -37,9 +45,13 @@ add_library(nc_glfw_vendored OBJECT ${NC_GLFW_SOURCES})
 target_include_directories(nc_glfw_vendored PRIVATE
     ${CMAKE_SOURCE_DIR}/third_party/glfw/include
     ${CMAKE_SOURCE_DIR}/third_party/glfw/src)
-target_compile_definitions(nc_glfw_vendored PRIVATE _GLFW_X11)
+if(WIN32)
+    target_compile_definitions(nc_glfw_vendored PRIVATE _GLFW_WIN32)
+else()
+    target_compile_definitions(nc_glfw_vendored PRIVATE _GLFW_X11)
+endif()
 # Third-party code: warnings suppressed on purpose.
-target_compile_options(nc_glfw_vendored PRIVATE -w)
+target_compile_options(nc_glfw_vendored PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
 
 # --- Vendored miniaudio (implementation TU; wires in stb_vorbis for OGG) ---
 add_library(nc_miniaudio_vendored OBJECT
@@ -47,7 +59,7 @@ add_library(nc_miniaudio_vendored OBJECT
 target_include_directories(nc_miniaudio_vendored PRIVATE
     ${CMAKE_SOURCE_DIR}/third_party/stb
     ${CMAKE_SOURCE_DIR}/third_party/miniaudio)
-target_compile_options(nc_miniaudio_vendored PRIVATE -w)
+target_compile_options(nc_miniaudio_vendored PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
 
 # --- Nocturne itself ---
 file(GLOB NC_SOURCES ${CMAKE_SOURCE_DIR}/src/*.c)
@@ -55,17 +67,36 @@ add_library(nocturne STATIC ${NC_SOURCES}
     $<TARGET_OBJECTS:nc_glfw_vendored>
     $<TARGET_OBJECTS:nc_miniaudio_vendored>)
 target_include_directories(nocturne
-    PUBLIC ${CMAKE_SOURCE_DIR}                          # nocturne.h at repo root
+    PUBLIC $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}>
     PRIVATE ${CMAKE_SOURCE_DIR}/third_party/glfw/include # nc_internal.h -> GLFW/glfw3.h
     PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb
     PRIVATE ${CMAKE_SOURCE_DIR}/third_party/miniaudio)
-target_compile_options(nocturne PRIVATE -Wall -Wextra -Wshadow)
+set(NOCTURNE_GRAPHICS "default" CACHE STRING "Graphics profile")
+set_property(CACHE NOCTURNE_GRAPHICS PROPERTY STRINGS default gles3 gl33)
+if(NOCTURNE_GRAPHICS STREQUAL "gles3")
+    target_compile_definitions(nocturne PRIVATE NC_GLES3)
+elseif(NOCTURNE_GRAPHICS STREQUAL "gl33")
+    target_compile_definitions(nocturne PRIVATE NC_GL33)
+elseif(NOT NOCTURNE_GRAPHICS STREQUAL "default")
+    message(FATAL_ERROR "Unknown graphics profile: ${NOCTURNE_GRAPHICS}")
+endif()
 
-set(THREADS_PREFER_PTHREAD_FLAG ON)
-find_package(Threads REQUIRED)
-target_link_libraries(nocturne PUBLIC
-    X11 Xrandr Xcursor Xinerama Xi xkbcommon
-    Threads::Threads ${CMAKE_DL_LIBS} m)
+if(MSVC)
+    target_compile_options(nocturne PRIVATE /W3)
+else()
+    target_compile_options(nocturne PRIVATE -Wall -Wextra -Wshadow)
+endif()
+
+if(WIN32)
+    target_link_libraries(nocturne PUBLIC
+        opengl32 gdi32 user32 shell32 imm32 ole32 oleaut32 uuid winmm)
+else()
+    set(THREADS_PREFER_PTHREAD_FLAG ON)
+    find_package(Threads REQUIRED)
+    target_link_libraries(nocturne PUBLIC
+        X11 Xrandr Xcursor Xinerama Xi xkbcommon
+        Threads::Threads ${CMAKE_DL_LIBS} m)
+endif()
 
 # --- Examples ---
 if(NOCTURNE_BUILD_EXAMPLES)
@@ -91,29 +122,40 @@ if(NOCTURNE_BUILD_TESTS)
         # the same layout the Makefile produces.
         set_target_properties(${name} PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
-        add_test(NAME ${name}
-                 COMMAND ${CMAKE_SOURCE_DIR}/tests/run_tests.sh ${CMAKE_BINARY_DIR} ${name})
+        if(WIN32)
+            add_test(NAME ${name} COMMAND ${name})
+        else()
+            add_test(NAME ${name}
+                     COMMAND ${CMAKE_SOURCE_DIR}/tests/run_tests.sh ${CMAKE_BINARY_DIR} ${name})
+        endif()
+        list(APPEND NC_TEST_TARGETS ${name})
     endforeach()
     add_custom_target(check
-        COMMAND ${CMAKE_SOURCE_DIR}/tests/run_tests.sh ${CMAKE_BINARY_DIR}
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        COMMAND ${CMAKE_CTEST_COMMAND} -C "$<CONFIG>" --output-on-failure
+        DEPENDS ${NC_TEST_TARGETS}
+        WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 endif()
 
 # --- Install: libnocturne.a, nocturne.h, pkg-config and find_package support ---
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
-install(TARGETS nocturne
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(TARGETS nocturne EXPORT NocturneTargets
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(EXPORT NocturneTargets NAMESPACE Nocturne::
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Nocturne)
 install(FILES nocturne.h
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 
-# pkg-config file (same one `make install` produces).
-set(prefix "${CMAKE_INSTALL_PREFIX}")
-set(version "${NOCTURNE_VERSION}")
-configure_file(nocturne.pc.in nocturne.pc @ONLY)
-install(FILES ${CMAKE_BINARY_DIR}/nocturne.pc
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+# The Makefile's pkg-config template lists Linux system libraries.
+if(NOT WIN32)
+    set(prefix "${CMAKE_INSTALL_PREFIX}")
+    set(version "${NOCTURNE_VERSION}")
+    configure_file(nocturne.pc.in nocturne.pc @ONLY)
+    install(FILES ${CMAKE_BINARY_DIR}/nocturne.pc
+            DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+endif()
 
 # find_package(Nocturne) support.
 configure_package_config_file(

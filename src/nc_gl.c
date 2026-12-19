@@ -56,6 +56,15 @@ bool nc__gl_load(void)
     NC_GL_LOAD(IsEnabled, ISENABLED, "glIsEnabled");
     NC_GL_LOAD(BlendFunc, BLENDFUNC, "glBlendFunc");
     NC_GL_LOAD(BlendEquation, BLENDEQUATION, "glBlendEquation");
+#ifdef NC_GL33
+    typedef void (*nc_PFNGLGETATTACHMENTPROC)(GLenum, GLenum, GLenum, GLint *);
+    NC_GL_LOAD(GetFramebufferAttachmentParameteriv, GETATTACHMENT,
+               "glGetFramebufferAttachmentParameteriv");
+    typedef void (*nc_PFNGLBINDVERTEXARRAYPROC)(GLuint);
+    NC_GL_LOAD(GenVertexArrays, GENBUFFERS, "glGenVertexArrays");
+    NC_GL_LOAD(BindVertexArray, BINDVERTEXARRAY, "glBindVertexArray");
+    NC_GL_LOAD(DeleteVertexArrays, DELETEBUFFERS, "glDeleteVertexArrays");
+#endif
     NC_GL_LOAD(GenBuffers, GENBUFFERS, "glGenBuffers");
     NC_GL_LOAD(DeleteBuffers, DELETEBUFFERS, "glDeleteBuffers");
     NC_GL_LOAD(BindBuffer, BINDBUFFER, "glBindBuffer");
@@ -66,6 +75,16 @@ bool nc__gl_load(void)
     NC_GL_LOAD(VertexAttribPointer, VERTEXATTRIBPOINTER, "glVertexAttribPointer");
     NC_GL_LOAD(DrawArrays, DRAWARRAYS, "glDrawArrays");
     NC_GL_LOAD(DrawElements, DRAWELEMENTS, "glDrawElements");
+    NC_GL_LOAD(IsBuffer, ISBUFFER, "glIsBuffer");
+    NC_GL_LOAD(IsTexture, ISTEXTURE, "glIsTexture");
+    NC_GL_LOAD2(GenerateMipmap, GENERATEMIPMAP, "glGenerateMipmap", "glGenerateMipmapEXT");
+    NC_GL_LOAD(DepthMask, DEPTHMASK, "glDepthMask");
+    NC_GL_LOAD(CullFace, CULLFACE, "glCullFace");
+    NC_GL_LOAD(StencilFunc, STENCILFUNC, "glStencilFunc");
+    NC_GL_LOAD(StencilOp, STENCILOP, "glStencilOp");
+    NC_GL_LOAD(StencilMask, STENCILMASK, "glStencilMask");
+    NC_GL_LOAD(ActiveTexture, ACTIVETEXTURE, "glActiveTexture");
+    NC_GL_LOAD(CompressedTexImage2D, COMPRESSEDTEXIMAGE2D, "glCompressedTexImage2D");
     NC_GL_LOAD(GenTextures, GENTEXTURES, "glGenTextures");
     NC_GL_LOAD(DeleteTextures, DELETETEXTURES, "glDeleteTextures");
     NC_GL_LOAD(BindTexture, BINDTEXTURE, "glBindTexture");
@@ -117,6 +136,30 @@ bool nc__gl_load(void)
         return false;
     }
 
+    // Optional on older desktop drivers. The single-sample path still works.
+    NC_GL_LOAD2(GenRenderbuffers, GENRENDERBUFFERS,
+                "glGenRenderbuffers", "glGenRenderbuffersEXT");
+    NC_GL_LOAD2(DeleteRenderbuffers, DELETERENDERBUFFERS,
+                "glDeleteRenderbuffers", "glDeleteRenderbuffersEXT");
+    NC_GL_LOAD2(BindRenderbuffer, BINDRENDERBUFFER,
+                "glBindRenderbuffer", "glBindRenderbufferEXT");
+    NC_GL_LOAD2(RenderbufferStorageMultisample, RENDERBUFFERSTORAGEMULTISAMPLE,
+                "glRenderbufferStorageMultisample", "glRenderbufferStorageMultisampleEXT");
+    NC_GL_LOAD2(FramebufferRenderbuffer, FRAMEBUFFERRENDERBUFFER,
+                "glFramebufferRenderbuffer", "glFramebufferRenderbufferEXT");
+    NC_GL_LOAD2(BlitFramebuffer, BLITFRAMEBUFFER,
+                "glBlitFramebuffer", "glBlitFramebufferEXT");
+    if (missing)
+        nc_gl.BlitFramebuffer = NULL;
+
+    missing = 0;
+    NC_GL_LOAD2(VertexAttribDivisor, VERTEXATTRIBDIVISOR,
+                "glVertexAttribDivisor", "glVertexAttribDivisorARB");
+    NC_GL_LOAD2(DrawElementsInstanced, DRAWELEMENTSINSTANCED,
+                "glDrawElementsInstanced", "glDrawElementsInstancedARB");
+    if (missing)
+        nc_gl.DrawElementsInstanced = NULL;
+
     nc_gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1); // rows are tightly packed
     nc_gl.PixelStorei(GL_PACK_ALIGNMENT, 1);
 
@@ -134,12 +177,12 @@ bool nc__gl_load(void)
 // Shared GL helpers
 //----------------------------------------------------------------------------------
 
-#ifdef __EMSCRIPTEN__
+#if defined(NC_GLES3) || defined(NC_GL33)
 //----------------------------------------------------------------------------------
-// Desktop GLSL -> GLSL ES 300 (WebGL2)
+// Legacy GLSL to GLSL ES 300 or GLSL 330 core
 //----------------------------------------------------------------------------------
 
-// WebGL2 only accepts GLSL ES 300, while Nocturne's shaders - and the
+// Modern contexts need explicit inputs and outputs, while Nocturne's shaders - and the
 // shaders games hand to nc_load_shader() - are written in the desktop
 // dialect (implicit 120, or an explicit "#version 330 core"). The
 // differences in that dialect are a small fixed set, so the same source
@@ -155,10 +198,10 @@ static bool nc__glsl_isident(char c)
            (c >= '0' && c <= '9') || c == '_';
 }
 
-// Returns a malloc'd ES 300 translation of `src`, or NULL on allocation
+// Returns a malloc'd modern translation of `src`, or NULL on allocation
 // failure (the caller then falls back to the original and lets the
 // shader compiler produce the error).
-static char *nc__glsl_to_es(const char *src, bool fragment)
+static char *nc__glsl_modern(const char *src, bool fragment)
 {
     if (src == NULL)
         return NULL;
@@ -182,7 +225,7 @@ static char *nc__glsl_to_es(const char *src, bool fragment)
     if (fragment)
     {
         for (const char *p = body; *p != '\0'; p++)
-            if (strncmp(p, "gl_FragColor", 12) == 0 && !nc__glsl_isident(p[-1]) &&
+            if (strncmp(p, "gl_FragColor", 12) == 0 && (p == body || !nc__glsl_isident(p[-1])) &&
                 !nc__glsl_isident(p[12]))
             {
                 frag_color = true;
@@ -197,8 +240,12 @@ static char *nc__glsl_to_es(const char *src, bool fragment)
         return NULL;
     char *dst = out;
 
+#ifdef NC_GL33
+    dst += sprintf(dst, "#version 330 core\n");
+#else
     dst += sprintf(dst, "#version 300 es\n");
     dst += sprintf(dst, "precision highp float;\nprecision highp int;\n");
+#endif
     if (frag_color)
         dst += sprintf(dst, "out vec4 nc_frag_out;\n");
 
@@ -239,7 +286,8 @@ static char *nc__glsl_to_es(const char *src, bool fragment)
             memcpy(dst, "nc_frag_out", 11);
             dst += 11;
         }
-        else if (len == 9 && memcmp(start, "texture2D", 9) == 0)
+        else if ((len == 9 && memcmp(start, "texture2D", 9) == 0) ||
+                 (len == 11 && memcmp(start, "textureCube", 11) == 0))
         {
             memcpy(dst, "texture", 7);
             dst += 7;
@@ -253,7 +301,7 @@ static char *nc__glsl_to_es(const char *src, bool fragment)
     *dst = '\0';
     return out;
 }
-#endif // __EMSCRIPTEN__
+#endif
 
 // Compile a vertex+fragment shader pair. Logs and returns 0 on failure.
 unsigned int nc__gl_compile_shaders(const char *vertex_src, const char *fragment_src, const char *name)
@@ -262,11 +310,11 @@ unsigned int nc__gl_compile_shaders(const char *vertex_src, const char *fragment
     GLuint vs = nc_gl.CreateShader(GL_VERTEX_SHADER);
     GLuint fs = nc_gl.CreateShader(GL_FRAGMENT_SHADER);
 
-#ifdef __EMSCRIPTEN__
-    // Translate the desktop dialect to GLSL ES 300 for WebGL2; on
+#if defined(NC_GLES3) || defined(NC_GL33)
+    // Translate to the selected shader dialect; on
     // failure fall back to the original so the compiler still speaks.
-    char *es_vs = nc__glsl_to_es(vertex_src, false);
-    char *es_fs = nc__glsl_to_es(fragment_src, true);
+    char *es_vs = nc__glsl_modern(vertex_src, false);
+    char *es_fs = nc__glsl_modern(fragment_src, true);
     if (es_vs != NULL && es_fs != NULL)
     {
         vertex_src = es_vs;
@@ -314,6 +362,9 @@ unsigned int nc__gl_compile_shaders(const char *vertex_src, const char *fragment
     nc_gl.BindAttribLocation(program, 1, "aNormal");
     nc_gl.BindAttribLocation(program, 2, "aUV");
     nc_gl.BindAttribLocation(program, 3, "aColor");
+    nc_gl.BindAttribLocation(program, 4, "aInstance");
+    nc_gl.BindAttribLocation(program, 8, "aJoints");
+    nc_gl.BindAttribLocation(program, 9, "aWeights");
     nc_gl.LinkProgram(program);
     nc_gl.GetProgramiv(program, GL_LINK_STATUS, &ok);
     if (!ok)
@@ -329,7 +380,7 @@ unsigned int nc__gl_compile_shaders(const char *vertex_src, const char *fragment
     // Detached after linking; the program keeps working without them.
     nc_gl.DeleteShader(vs);
     nc_gl.DeleteShader(fs);
-#ifdef __EMSCRIPTEN__
+#if defined(NC_GLES3) || defined(NC_GL33)
     free(es_vs);
     free(es_fs);
 #endif
@@ -338,7 +389,7 @@ unsigned int nc__gl_compile_shaders(const char *vertex_src, const char *fragment
 fail:
     nc_gl.DeleteShader(vs);
     nc_gl.DeleteShader(fs);
-#ifdef __EMSCRIPTEN__
+#if defined(NC_GLES3) || defined(NC_GL33)
     free(es_vs);
     free(es_fs);
 #endif
@@ -363,7 +414,11 @@ void nc__read_pixels_rgba(int x, int y, int width, int height, void *out)
     // row flip below still applies (GL reads bottom-up, users want
     // top-first).
     if (offscreen)
+    {
+        nc__resolve_target();
         nc_gl.ReadPixels(x, y, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        nc__restore_target();
+    }
     else
         nc_gl.ReadPixels(x, target_height - y - height, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
 

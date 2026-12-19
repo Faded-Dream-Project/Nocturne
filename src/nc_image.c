@@ -22,6 +22,18 @@
 // Loading and generation
 //----------------------------------------------------------------------------------
 
+NcImage nc_load_image_from_memory(const unsigned char *data, int bytes)
+{
+    NcImage img = {0};
+    if (!data || bytes <= 0)
+        return img;
+    img.pixels = (NcColor *)stbi_load_from_memory(data, bytes, &img.width, &img.height, NULL, 4);
+    if (!img.pixels)
+        return (NcImage){0};
+    img.channels = 4;
+    return img;
+}
+
 NcImage nc_load_image(const char *path)
 {
     NcImage img = {0};

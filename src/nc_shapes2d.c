@@ -207,3 +207,98 @@ void nc_draw_polygon(float center_x, float center_y, int sides, float radius,
         nc__batch_triangle(0, v);
     }
 }
+
+void nc_draw_rectangle_gradient(NcRect r, NcColor tl, NcColor tr, NcColor br, NcColor bl)
+{
+    NcVertex2D corners[4] = {
+        nc__vert(r.x, r.y, tl, 0, 0),
+        nc__vert(r.x + r.width, r.y, tr, 0, 0),
+        nc__vert(r.x + r.width, r.y + r.height, br, 0, 0),
+        nc__vert(r.x, r.y + r.height, bl, 0, 0)
+    };
+    nc__batch_quad(0, corners);
+}
+
+void nc_draw_rounded_rectangle(NcRect r, float radius, NcColor color)
+{
+    if (!nc.ready || !(r.width > 0) || !(r.height > 0))
+        return;
+    float d = fminf(radius, 0.5f * fminf(r.width, r.height));
+    if (!(d > 0))
+    {
+        nc_draw_rectangle(r.x, r.y, r.width, r.height, color);
+        return;
+    }
+    // Disjoint strips and quarter-disks avoid double blending translucent pixels.
+    nc_draw_rectangle(r.x + d, r.y, r.width - 2*d, r.height, color);
+    nc_draw_rectangle(r.x, r.y + d, d, r.height - 2*d, color);
+    nc_draw_rectangle(r.x + r.width - d, r.y + d, d, r.height - 2*d, color);
+    int steps = (int)nc_clamp(ceilf(sqrtf(d) * 1.6f), 3, 64);
+    for (int corner = 0; corner < 4; corner++)
+    {
+        float x = r.x + (corner == 0 || corner == 3 ? r.width - d : d);
+        float y = r.y + (corner < 2 ? r.height - d : d);
+        float a = (float)NC_PI_INTERNAL * 0.5f * corner;
+        NcVec2 prev = { x + d*cosf(a), y + d*sinf(a) };
+        for (int i = 1; i <= steps; i++)
+        {
+            float angle = a + (float)NC_PI_INTERNAL * 0.5f * i / steps;
+            NcVec2 point = { x + d*cosf(angle), y + d*sinf(angle) };
+            nc_draw_triangle(nc_vec2(x, y), prev, point, color);
+            prev = point;
+        }
+    }
+}
+
+void nc_draw_bezier(NcVec2 a, NcVec2 b, NcVec2 c, NcVec2 d, float thickness, NcColor color)
+{
+    if (!nc.ready || !(thickness > 0))
+        return;
+    float length = nc_vec2_length(nc_vec2_sub(b, a)) + nc_vec2_length(nc_vec2_sub(c, b)) +
+                   nc_vec2_length(nc_vec2_sub(d, c));
+    if (!isfinite(length))
+        return;
+    int steps = (int)nc_clamp(ceilf(length / 6), 4, 256);
+    NcVec2 prev = a;
+    for (int i = 1; i <= steps; i++)
+    {
+        float t = (float)i / steps;
+        NcVec2 middle = nc_vec2_lerp(b, c, t);
+        NcVec2 p = nc_vec2_lerp(nc_vec2_lerp(a, b, t), middle, t);
+        NcVec2 q = nc_vec2_lerp(middle, nc_vec2_lerp(c, d, t), t);
+        NcVec2 next = nc_vec2_lerp(p, q, t);
+        nc_draw_line(prev.x, prev.y, next.x, next.y, thickness, color);
+        prev = next;
+    }
+}
+
+void nc_draw_spline(const NcVec2 *points, int count, float thickness, NcColor color)
+{
+    if (!nc.ready || !points || count < 2)
+        return;
+    // Convert consecutive Catmull-Rom spans to cubic Bezier curves.
+    for (int i = 0; i < count - 1; i++)
+    {
+        NcVec2 a = points[i ? i-1 : 0], b = points[i], c = points[i+1];
+        NcVec2 d = points[i+2 < count ? i+2 : count-1];
+        NcVec2 p = nc_vec2_add(b, nc_vec2_scale(nc_vec2_sub(c, a), 1.0f/6));
+        NcVec2 q = nc_vec2_sub(c, nc_vec2_scale(nc_vec2_sub(d, b), 1.0f/6));
+        nc_draw_bezier(b, p, q, c, thickness, color);
+    }
+}
+
+void nc_draw_textured_polygon(NcTexture texture, const NcVec2 *points, const NcVec2 *uv,
+                              int count, NcColor tint)
+{
+    if (!nc.ready || !texture.id || !points || !uv || count < 3)
+        return;
+    NcVertex2D tri[3];
+    tri[0] = nc__vert(points[0].x, points[0].y, tint, uv[0].x, uv[0].y);
+    tri[1] = nc__vert(points[1].x, points[1].y, tint, uv[1].x, uv[1].y);
+    for (int i = 2; i < count; i++)
+    {
+        tri[2] = nc__vert(points[i].x, points[i].y, tint, uv[i].x, uv[i].y);
+        nc__batch_triangle(texture.id, tri);
+        tri[1] = tri[2];
+    }
+}

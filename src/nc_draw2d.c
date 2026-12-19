@@ -163,6 +163,16 @@ static void nc__apply_blend(NcBlendMode mode)
         nc_gl.BlendEquation(GL_FUNC_ADD);
         nc_gl.BlendFunc(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA);
         break;
+    case NC_BLEND_PREMULTIPLIED:
+        nc_gl.Enable(GL_BLEND);
+        nc_gl.BlendEquation(GL_FUNC_ADD);
+        nc_gl.BlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        break;
+    case NC_BLEND_SUBTRACT:
+        nc_gl.Enable(GL_BLEND);
+        nc_gl.BlendEquation(GL_FUNC_REVERSE_SUBTRACT);
+        nc_gl.BlendFunc(GL_SRC_ALPHA, GL_ONE);
+        break;
     case NC_BLEND_NONE:
         nc_gl.Disable(GL_BLEND);
         break;
@@ -205,6 +215,7 @@ void nc__set_batch_matrix(const NcMat4 *matrix)
 
 void nc__flush_batch(void)
 {
+    nc__flush_mesh_batch();
     if (batch.index_count == 0)
         return;
 
@@ -240,6 +251,8 @@ void nc__flush_batch(void)
 
 void nc__batch_quad(unsigned int texture, const NcVertex2D v[4])
 {
+    if (!nc.ready)
+        return;
     if (nc__mode3d_active())
     {
         // 2D draws have no defined matrix inside a mode3d block; end the
@@ -271,6 +284,8 @@ void nc__batch_quad(unsigned int texture, const NcVertex2D v[4])
 
 void nc__batch_triangle(unsigned int texture, const NcVertex2D v[3])
 {
+    if (!nc.ready)
+        return;
     if (nc__mode3d_active())
     {
         if (!warned_2d_in_3d)
@@ -304,14 +319,14 @@ NcTexture nc__white_texture(void)
 // Lifecycle
 //----------------------------------------------------------------------------------
 
-void nc__draw2d_init(void)
+bool nc__draw2d_init(void)
 {
     // Shader program.
     shader2d = nc__gl_compile_shaders(NC_SHADER_2D_VS, NC_SHADER_2D_FS, "shader2d");
     if (shader2d == 0)
     {
         nc_log(NC_LOG_ERROR, "2D renderer init failed; drawing will not work");
-        return;
+        return false;
     }
     loc_mvp = nc_gl.GetUniformLocation(shader2d, "uMvp");
     loc_texture = nc_gl.GetUniformLocation(shader2d, "uTexture");
@@ -347,6 +362,7 @@ void nc__draw2d_init(void)
     batch.texture = white_tex.id;
     batch.matrix = nc_mat4_identity();
     default_matrix = nc_mat4_identity();
+    return true;
 }
 
 void nc__draw2d_shutdown(void)
@@ -362,6 +378,7 @@ void nc__draw2d_shutdown(void)
     if (shader2d != 0)
         nc_gl.DeleteProgram(shader2d);
     vbo = ibo = shader2d = 0;
+    batch_shader_override = 0;
     scissor_on = false;
 }
 
@@ -387,6 +404,7 @@ void nc__draw2d_begin_frame(void)
 
     nc_gl.Viewport(0, 0, nc.fb_width, nc.fb_height);
     nc__apply_blend(NC_BLEND_ALPHA);
+    nc_gl.Disable(GL_STENCIL_TEST);
 
     if (scissor_on)
     {
@@ -407,33 +425,43 @@ void nc_set_blend_mode(NcBlendMode mode)
     nc__apply_blend(mode);
 }
 
+void nc_set_blend_custom(NcBlendFactor source, NcBlendFactor destination, NcBlendEquation equation)
+{
+    static const GLenum factors[] = {
+        GL_ZERO, GL_ONE, GL_SRC_COLOR, GL_ONE_MINUS_SRC_COLOR,
+        GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_DST_COLOR, GL_ONE_MINUS_DST_COLOR,
+        GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA
+    };
+    static const GLenum equations[] = {
+        GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT
+    };
+    if (!nc.ready || (unsigned)source > NC_FACTOR_ONE_MINUS_DST_ALPHA ||
+        (unsigned)destination > NC_FACTOR_ONE_MINUS_DST_ALPHA ||
+        (unsigned)equation > NC_EQUATION_REVERSE_SUBTRACT)
+        return;
+
+    nc__flush_batch();
+    nc_gl.Enable(GL_BLEND);
+    nc_gl.BlendFunc(factors[source], factors[destination]);
+    nc_gl.BlendEquation(equations[equation]);
+}
+
 static void nc__scissor(int x, int y, int width, int height)
 {
     // Offscreen targets are addressed 1:1 in target pixels; the window
     // path converts window coordinates to framebuffer pixels (HiDPI).
-    int target_height = nc.fb_height;
-    bool offscreen = nc__target_size(NULL, &target_height);
-    float scale_x = 1.0f;
-    float scale_y = 1.0f;
-    if (!offscreen)
-    {
-        scale_x = (nc.window_width > 0) ? (float)nc.fb_width / nc.window_width : 1.0f;
-        scale_y = (nc.window_height > 0) ? (float)nc.fb_height / nc.window_height : 1.0f;
-    }
-    int gx = (int)(x * scale_x);
-    int gy = (int)(y * scale_y);
-    int gw = (int)(width * scale_x);
-    int gh = (int)(height * scale_y);
-    if (gw < 0)
-    {
-        gx += gw;
-        gw = -gw;
-    }
-    if (gh < 0)
-    {
-        gy += gh;
-        gh = -gh;
-    }
+    int target_width, target_height;
+    bool offscreen = nc__target_size(&target_width, &target_height);
+    double sx = !offscreen && nc.window_width > 0 ? (double)target_width / nc.window_width : 1;
+    double sy = !offscreen && nc.window_height > 0 ? (double)target_height / nc.window_height : 1;
+
+    // Round shared edges identically at fractional DPI. Clip before integer
+    // conversion so even very large or reversed rectangles stay in range.
+    double x2 = (double)x + width, y2 = (double)y + height;
+    int gx = (int)round(fmin(target_width, fmax(0, fmin(x, x2)*sx)));
+    int gy = (int)round(fmin(target_height, fmax(0, fmin(y, y2)*sy)));
+    int gw = (int)round(fmin(target_width, fmax(0, fmax(x, x2)*sx))) - gx;
+    int gh = (int)round(fmin(target_height, fmax(0, fmax(y, y2)*sy))) - gy;
     nc_gl.Enable(GL_SCISSOR_TEST);
     // GL scissor origin is bottom-left. The window path flips y; offscreen
     // targets already draw with a flipped projection, so no flip here.
@@ -520,6 +548,16 @@ static void nc__draw_tex_quad(NcTexture texture, NcRect src, NcRect dest,
                         tint, uvs[i][0], uvs[i][1]);
     }
     nc__batch_quad(texture.id, v);
+}
+
+void nc__draw_fullscreen_quad(NcTexture source, int width, int height)
+{
+    NcMat4 saved = batch.matrix;
+    nc__set_batch_matrix(&default_matrix);
+    NcRect dst = { 0, 0, (float)width, (float)height };
+    nc_draw_texture_pro(source, (NcRect){0}, dst, (NcVec2){0}, 0, NC_WHITE);
+    nc__flush_batch();
+    nc__set_batch_matrix(&saved);
 }
 
 void nc_draw_texture(NcTexture texture, float x, float y, NcColor tint)
@@ -638,6 +676,8 @@ void nc_end_mode2d(void)
 
 NcVec2 nc_screen_to_world2d(NcCamera2D camera, NcVec2 screen)
 {
+    if (!isfinite(camera.zoom) || camera.zoom == 0)
+        return camera.target;
     // Inverse of the transform nc_begin_mode2d sets up.
     NcVec2 d = { (screen.x - camera.offset.x) / camera.zoom,
                  (screen.y - camera.offset.y) / camera.zoom };

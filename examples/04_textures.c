@@ -28,6 +28,15 @@ int main(void)
 
     NcTexture tex = nc_load_texture_from_image(img);
     nc_unload_image(img);
+    nc_generate_texture_mipmaps(&tex);
+    nc_set_texture_filter(tex, NC_FILTER_TRILINEAR);
+    int anisotropy = nc_set_texture_anisotropy(tex, 8);
+
+    // A single BC1 block with alternating cyan and blue rows.
+    const unsigned char block[8] = { 0xff, 0x07, 0x1f, 0, 0, 0x55, 0, 0x55 };
+    NcTexture stripes = nc_load_compressed_texture(block, 8, 4, 4, NC_PIXELFORMAT_BC1_RGB);
+    if (stripes.id)
+        nc_set_texture_filter(stripes, NC_FILTER_POINT);
 
     // A sub-rectangle of the checkerboard, drawn four times.
     NcRect src = { 8.0f, 8.0f, 16.0f, 16.0f }; // two by two cells
@@ -59,6 +68,23 @@ int main(void)
         dest = (NcRect){ 600, 84, 128.0f, -128.0f };
         nc_draw_texture_pro(tex, (NcRect){ 0, 0, 0, 0 }, dest, pivot, 0.0f, NC_PINK);
 
+        // Sample beyond the image edges, then shrink the tiles with mipmaps.
+        NcRect tiles = { t * 32, 0, 512, 256 };
+        nc_set_texture_wrap(tex, NC_WRAP_REPEAT);
+        nc_draw_texture_pro(tex, tiles, (NcRect){20, 260, 360, 144}, (NcVec2){0}, 0, NC_WHITE);
+        nc_set_texture_wrap(tex, NC_WRAP_MIRROR);
+        nc_draw_texture_pro(tex, tiles, (NcRect){420, 260, 360, 144}, (NcVec2){0}, 0, NC_WHITE);
+        nc_set_texture_wrap(tex, NC_WRAP_CLAMP);
+        nc_draw_text(20, 234, NC_WHITE, "Repeat / %d mip levels", tex.mipmaps);
+        nc_draw_text(420, 234, NC_WHITE, "Mirror / %dx anisotropy", anisotropy);
+
+        if (stripes.id)
+        {
+            nc_draw_texture_pro(stripes, (NcRect){0}, (NcRect){20, 414, 24, 24},
+                                (NcVec2){0}, 0, NC_WHITE);
+            nc_draw_text(56, 418, NC_WHITE, "BC1 / 8 bytes");
+        }
+
         // Screenshot on S: saves what is on screen right now.
         if (nc_key_pressed(NC_KEY_S))
             nc_take_screenshot("nocturne_screenshot.png");
@@ -71,6 +97,7 @@ int main(void)
             nc_set_window_should_close(true);
     }
 
+    nc_unload_texture(stripes);
     nc_unload_texture(tex);
     nc_close_window();
     return 0;

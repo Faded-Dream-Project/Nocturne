@@ -16,8 +16,15 @@ int main(void)
     nc_open_window(800, 450, "Nocturne: render textures");
     nc_set_target_fps(60);
 
-    NcRenderTexture target = nc_load_render_texture(256, 256);
+    NcRenderTexture target = nc_load_render_texture_msaa(256, 256, 4);
     NcRenderTexture overlay = nc_load_render_texture(128, 128);
+
+    nc_set_texture_filter(target.texture, NC_FILTER_LINEAR);
+    NcShader effects[4];
+    for (int i = 0; i < 4; i++)
+        effects[i] = nc_load_post_effect((NcPostEffect)i);
+    const char *names[] = { "Vignette", "CRT", "Bloom", "FXAA" };
+    int effect = 0;
 
     NcCamera3D camera = { 0 };
     camera.position = nc_vec3(6.0f, 4.0f, 6.0f);
@@ -58,8 +65,10 @@ int main(void)
 
         // --- compose on screen: main view, minimap, flipped mirror ---
         nc_clear(NC_NOCTURNE);
-        nc_draw_texture_pro(target.texture, (NcRect){ 0, 0, 256, 256 },
-                            (NcRect){ 16, 40, 512, 512 }, nc_vec2(0, 0), 0.0f, NC_WHITE);
+        if (nc_key_pressed(NC_KEY_SPACE))
+            effect = (effect + 1) % 4;
+        nc_draw_fullscreen_pass(target.texture, effects[effect]);
+        nc_draw_text(10, 32, NC_WHITE, "SPACE effect: %s / %dx MSAA", names[effect], target.samples);
         nc_draw_texture_pro(overlay.texture, (NcRect){ 0, 0, 128, 128 },
                             (NcRect){ 560, 40, 224, 224 }, nc_vec2(0, 0), 0.0f, NC_WHITE);
         nc_draw_rectangle(560, 280, 224, 140, NC_DARKGRAY);
@@ -74,6 +83,8 @@ int main(void)
         nc_end_drawing();
     }
 
+    for (int i = 0; i < 4; i++)
+        nc_unload_shader(effects[i]);
     nc_unload_render_texture(target);
     nc_unload_render_texture(overlay);
     nc_close_window();

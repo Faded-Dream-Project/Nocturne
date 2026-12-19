@@ -146,6 +146,36 @@ void nc_log(NcLogLevel level, const char *fmt, ...);
 // created; in that case all other calls become harmless no-ops.
 bool nc_open_window(int width, int height, const char *title);
 
+typedef enum NcWindowFlag {
+    NC_FLAG_FIXED_SIZE = 1 << 0,
+    NC_FLAG_BORDERLESS = 1 << 1,
+    NC_FLAG_FULLSCREEN = 1 << 2,
+    NC_FLAG_VSYNC = 1 << 3,
+    NC_FLAG_MSAA_4X = 1 << 4
+} NcWindowFlag;
+
+bool nc_open_window_ex(int width, int height, const char *title, unsigned int flags);
+
+typedef struct NcMonitorInfo {
+    int width, height;   // current video mode in pixels
+    int refresh_rate;    // Hz, zero if unknown
+    NcVec2 scale;        // content scale for UI sizing
+} NcMonitorInfo;
+
+int nc_get_monitor_count(void);
+NcMonitorInfo nc_get_monitor_info(int index); // primary is 0, invalid returns zeroed info
+bool nc_is_window_fullscreen(void);
+bool nc_set_window_fullscreen(bool enabled, int monitor);
+void nc_set_window_resizable(bool enabled);
+void nc_set_window_borderless(bool enabled);
+int nc_get_framebuffer_width(void);
+int nc_get_framebuffer_height(void);
+NcVec2 nc_get_window_scale(void);
+// Center a virtual canvas in the window. Integer scaling still shrinks to fit.
+NcRect nc_get_letterbox_rect(int width, int height, bool integer_scale);
+// Coordinates in the bars map outside the canvas.
+NcVec2 nc_window_to_virtual(NcVec2 point, int width, int height, bool integer_scale);
+
 // Close the window and release everything Nocturne owns.
 void nc_close_window(void);
 
@@ -164,6 +194,8 @@ int nc_get_window_height(void);
 // Match frame presentation to the monitor refresh rate. Default is off;
 // use nc_set_target_fps() instead when vsync is off.
 void nc_set_vsync(bool on);
+// Enable adaptive vsync when available, otherwise use normal vsync and return false.
+bool nc_set_adaptive_vsync(void);
 
 // Start a frame: polls input events. Call once at the top of the loop.
 void nc_begin_drawing(void);
@@ -315,6 +347,58 @@ float nc_clamp(float value, float low, float high); // keep value inside [low, h
 float nc_lerp(float a, float b, float t);           // a + (b - a) * t
 
 //----------------------------------------------------------------------------------
+// Easing, timers and sequences (seconds, advanced explicitly by the caller)
+//----------------------------------------------------------------------------------
+
+typedef enum NcEase {
+    NC_EASE_LINEAR, NC_EASE_QUAD_IN, NC_EASE_QUAD_OUT, NC_EASE_QUAD_IN_OUT,
+    NC_EASE_CUBIC_IN, NC_EASE_CUBIC_OUT, NC_EASE_CUBIC_IN_OUT,
+    NC_EASE_SINE_IN_OUT, NC_EASE_SMOOTHSTEP, NC_EASE_BACK_OUT, NC_EASE_BOUNCE_OUT
+} NcEase;
+
+float nc_ease(NcEase curve, float progress);
+
+typedef struct NcTimer {
+    double duration, elapsed;
+    bool repeat, paused, finished;
+} NcTimer;
+
+NcTimer nc_make_timer(double seconds, bool repeat);
+// Returns elapsed intervals, including multiple ticks on a slow frame.
+int nc_update_timer(NcTimer *timer, double dt);
+void nc_restart_timer(NcTimer *timer);
+
+typedef struct NcTween {
+    NcTimer timer;
+    float start, end, value;
+    NcEase curve;
+} NcTween;
+
+NcTween nc_make_tween(float start, float end, double seconds, NcEase curve);
+float nc_update_tween(NcTween *tween, double dt);
+
+// A NULL value waits. The optional callback runs once on step completion.
+typedef struct NcSequenceStep {
+    double duration;
+    float *value;
+    float start, end;
+    NcEase curve;
+    void (*on_complete)(void *user);
+} NcSequenceStep;
+
+typedef struct NcSequence {
+    const NcSequenceStep *steps; // borrowed
+    int count, index;
+    double elapsed;
+    void *user;
+    bool paused, finished;
+} NcSequence;
+
+NcSequence nc_make_sequence(const NcSequenceStep *steps, int count, void *user);
+void nc_restart_sequence(NcSequence *sequence);
+bool nc_update_sequence(NcSequence *sequence, double dt);
+
+//----------------------------------------------------------------------------------
 // Math helpers: matrices (column-major, like OpenGL)
 //----------------------------------------------------------------------------------
 
@@ -341,9 +425,13 @@ typedef struct NcImage {
     NcColor *pixels; // width * height, top row first; NULL if invalid
 } NcImage;
 
+// Set the desktop window icon from RGBA pixels. An empty image restores the default.
+void nc_set_window_icon(NcImage image);
+
 // Load PNG/BMP/JPG/TGA... from a file. Invalid path or format gives
 // width == 0 / pixels == NULL and logs the reason.
 NcImage nc_load_image(const char *path);
+NcImage nc_load_image_from_memory(const unsigned char *data, int bytes);
 
 // New solid-color image (good for building procedural assets pixel by pixel).
 NcImage nc_gen_image_color(int width, int height, NcColor color);
@@ -372,17 +460,29 @@ typedef struct NcTexture {
     int width;
     int height;
     int mipmaps;    // number of mip levels (1 = no mipmapping yet)
-    int format;     // NC_PIXELFORMAT_RGBA8
+    int format;     // NcPixelFormat
 } NcTexture;
 
 typedef enum NcPixelFormat {
-    NC_PIXELFORMAT_RGBA8 = 0 // 8 bits per channel, RGBA
+    NC_PIXELFORMAT_RGBA8 = 0, // 8 bits per channel, RGBA
+    NC_PIXELFORMAT_BC1_RGB,
+    NC_PIXELFORMAT_BC3_RGBA,
+    NC_PIXELFORMAT_ETC2_RGB,
+    NC_PIXELFORMAT_ETC2_RGBA,
+    NC_PIXELFORMAT_ASTC_4X4_RGBA
 } NcPixelFormat;
 
 typedef enum NcTextureFilter {
     NC_FILTER_POINT = 0, // crisp pixels; good for pixel art
-    NC_FILTER_LINEAR     // smooth scaling; good for photos and text
+    NC_FILTER_LINEAR,    // smooth scaling; good for photos and text
+    NC_FILTER_TRILINEAR  // linear between mip levels; falls back to linear without mipmaps
 } NcTextureFilter;
+
+typedef enum NcTextureWrap {
+    NC_WRAP_CLAMP = 0,   // extend the edge pixels (default)
+    NC_WRAP_REPEAT,      // tile the texture
+    NC_WRAP_MIRROR       // reverse every other tile
+} NcTextureWrap;
 
 // Load a file directly as a texture.
 NcTexture nc_load_texture(const char *path);
@@ -390,8 +490,27 @@ NcTexture nc_load_texture(const char *path);
 // Upload an image as a texture.
 NcTexture nc_load_texture_from_image(NcImage image);
 
+// Upload a single packed mip level from 4x4 blocks, without a file header.
+bool nc_is_texture_format_supported(NcPixelFormat format);
+NcTexture nc_load_compressed_texture(const void *data, int bytes, int width, int height,
+                                     NcPixelFormat format);
+
+typedef struct NcCubemap {
+    unsigned int id;
+    int size;
+} NcCubemap;
+
+// Six equally sized square RGBA images in +X, -X, +Y, -Y, +Z, -Z order.
+NcCubemap nc_load_cubemap(const NcImage faces[6]);
+void nc_unload_cubemap(NcCubemap cubemap);
+
 void nc_unload_texture(NcTexture texture);
 void nc_set_texture_filter(NcTexture texture, NcTextureFilter filter);
+void nc_set_texture_wrap(NcTexture texture, NcTextureWrap wrap);
+// Regenerate from level zero and update texture->mipmaps. Filtering stays unchanged.
+bool nc_generate_texture_mipmaps(NcTexture *texture);
+// Returns the actual level (1 disables anisotropy), or 0 for an invalid texture.
+int nc_set_texture_anisotropy(NcTexture texture, int level);
 
 //----------------------------------------------------------------------------------
 // 2D drawing: blending and clipping
@@ -401,10 +520,36 @@ typedef enum NcBlendMode {
     NC_BLEND_ALPHA = 0,    // default: source over, honors transparency
     NC_BLEND_ADD,          // glowing effects
     NC_BLEND_MULTIPLY,     // tinting / shadowing what is below
-    NC_BLEND_NONE           // no blending; opaque copy
+    NC_BLEND_NONE,         // no blending; opaque copy
+    NC_BLEND_PREMULTIPLIED, // source RGB already multiplied by alpha
+    NC_BLEND_SUBTRACT      // destination minus source times source alpha
 } NcBlendMode;
 
+typedef enum NcBlendFactor {
+    NC_FACTOR_ZERO, NC_FACTOR_ONE,
+    NC_FACTOR_SRC_COLOR, NC_FACTOR_ONE_MINUS_SRC_COLOR,
+    NC_FACTOR_SRC_ALPHA, NC_FACTOR_ONE_MINUS_SRC_ALPHA,
+    NC_FACTOR_DST_COLOR, NC_FACTOR_ONE_MINUS_DST_COLOR,
+    NC_FACTOR_DST_ALPHA, NC_FACTOR_ONE_MINUS_DST_ALPHA
+} NcBlendFactor;
+
+typedef enum NcBlendEquation {
+    NC_EQUATION_ADD,
+    NC_EQUATION_SUBTRACT,         // source minus destination
+    NC_EQUATION_REVERSE_SUBTRACT  // destination minus source
+} NcBlendEquation;
+
 void nc_set_blend_mode(NcBlendMode mode);
+void nc_set_blend_custom(NcBlendFactor source, NcBlendFactor destination, NcBlendEquation equation);
+
+// Window stencil masks work across 2D and 3D draws. WRITE also draws color.
+// Clear explicitly before starting a mask. Offscreen targets have no stencil.
+typedef enum NcStencilMode {
+    NC_STENCIL_OFF = 0, NC_STENCIL_WRITE, NC_STENCIL_EQUAL, NC_STENCIL_NOT_EQUAL
+} NcStencilMode;
+
+bool nc_clear_stencil(void);
+bool nc_set_stencil_mode(NcStencilMode mode, unsigned char reference);
 
 // Restrict drawing to a rectangle (window coordinates); ends automatically
 // at nc_end_drawing().
@@ -464,9 +609,107 @@ NcSprite nc_make_sprite(NcTexture texture, NcRect source, NcVec2 pivot);
 NcSprite nc_load_sprite(const char *path);
 
 // Draw a sprite with its pivot at (x, y), rotated and scaled.
-// Positive scale keeps orientation; use 180-degree rotation twice to flip.
+// For independent horizontal and vertical mirroring use nc_draw_sprite_ex.
 void nc_draw_sprite(NcSprite sprite, float x, float y,
                     float rotation_deg, float scale, NcColor tint);
+// Negative scale components mirror around the sprite pivot.
+void nc_draw_sprite_ex(NcSprite sprite, NcVec2 position, NcVec2 scale, float rotation, NcColor tint);
+
+typedef struct NcAtlasFrame {
+    const char *name;
+    NcRect source;
+    NcVec2 pivot;
+    float duration; // seconds, zero selects the animation default
+    int event;      // zero means no event
+} NcAtlasFrame;
+
+typedef struct NcAtlas {
+    NcTexture texture;
+    const NcAtlasFrame *frames; // borrowed, NULL for a regular grid
+    int count, columns, tile_width, tile_height;
+} NcAtlas;
+
+NcAtlas nc_make_atlas(NcTexture texture, const NcAtlasFrame *frames, int count);
+NcAtlas nc_make_sprite_sheet(NcTexture texture, int frame_width, int frame_height);
+int nc_find_atlas_frame(NcAtlas atlas, const char *name);
+NcSprite nc_get_atlas_sprite(NcAtlas atlas, int index);
+
+typedef enum NcPlayback {
+    NC_PLAY_ONCE, NC_PLAY_LOOP, NC_PLAY_PING_PONG
+} NcPlayback;
+
+typedef void (*NcFrameEvent)(int frame, int event, void *user);
+
+typedef struct NcAnimation {
+    NcAtlas atlas;
+    int first, count, frame, direction;
+    float elapsed, frame_duration;
+    NcPlayback mode;
+    bool paused, finished;
+    NcFrameEvent on_frame;
+    void *user;
+} NcAnimation;
+
+NcAnimation nc_make_animation(NcAtlas atlas, int first, int count, float fps, NcPlayback mode);
+void nc_restart_animation(NcAnimation *animation);
+void nc_update_animation(NcAnimation *animation, float dt);
+NcSprite nc_get_animation_sprite(NcAnimation animation);
+
+// Particles use caller-owned storage. The same simulation drives XY sprites
+// (pixels) and camera-facing 3D billboards (world units).
+typedef struct NcParticle {
+    NcVec3 position, velocity;
+    float age, lifetime;
+} NcParticle;
+
+typedef struct NcParticleSettings {
+    NcVec3 velocity, spread; // initial velocity +/- spread on each axis
+    NcVec3 acceleration;
+    float rate, lifetime;    // particles per second, seconds
+    float start_size, end_size; // side length over the particle's life
+    NcColor tint;
+} NcParticleSettings;
+
+typedef struct NcParticleEmitter {
+    NcParticle *particles;
+    int count, capacity;
+    NcParticleSettings settings;
+    NcVec3 position;
+    uint32_t seed;
+    double remainder;
+} NcParticleEmitter;
+
+// Text presets contain settings only. Failed loads leave *out unchanged.
+bool nc_load_particle_settings(const char *path, NcParticleSettings *out);
+bool nc_save_particle_settings(const char *path, NcParticleSettings settings);
+
+NcParticleEmitter nc_make_particle_emitter(NcParticle *storage, int capacity,
+                                            NcParticleSettings settings, uint32_t seed);
+// Burst returns the number emitted. Excess births are discarded when full.
+int nc_emit_particles(NcParticleEmitter *emitter, int count);
+void nc_update_particles(NcParticleEmitter *emitter, float dt);
+void nc_draw_particles_2d(const NcParticleEmitter *emitter, NcTexture texture);
+void nc_draw_particles_3d(const NcParticleEmitter *emitter, NcTexture texture);
+
+typedef struct NcNinePatch {
+    NcRect source;
+    float left, top, right, bottom;
+} NcNinePatch;
+
+// Repeat a source rectangle at tile_size, cropping the last row and column.
+// Zero source selects the whole texture. Limit of 1,048,576 tiles per call.
+void nc_draw_texture_tiled(NcTexture texture, NcRect source, NcRect dest,
+                           NcVec2 tile_size, NcColor tint);
+void nc_draw_nine_patch(NcTexture texture, NcNinePatch patch, NcRect dest, NcColor tint);
+void nc_draw_rounded_rectangle(NcRect rect, float radius, NcColor color);
+void nc_draw_rectangle_gradient(NcRect rect, NcColor top_left, NcColor top_right,
+                                NcColor bottom_right, NcColor bottom_left);
+void nc_draw_bezier(NcVec2 start, NcVec2 control1, NcVec2 control2, NcVec2 end,
+                    float thickness, NcColor color);
+void nc_draw_spline(const NcVec2 *points, int count, float thickness, NcColor color);
+// Convex perimeter with normalized texture coordinates.
+void nc_draw_textured_polygon(NcTexture texture, const NcVec2 *points, const NcVec2 *uv,
+                              int count, NcColor tint);
 
 //----------------------------------------------------------------------------------
 // Fonts and text
@@ -537,6 +780,25 @@ void nc_end_mode2d(void);
 // Convert a screen point (e.g. the mouse position) into world coordinates
 // for a camera, outside of a mode2d block.
 NcVec2 nc_screen_to_world2d(NcCamera2D camera, NcVec2 screen);
+NcVec2 nc_world_to_screen2d(NcCamera2D camera, NcVec2 world);
+
+// Half-life is the time to close half the remaining distance (zero snaps).
+void nc_camera2d_follow(NcCamera2D *camera, NcVec2 target, float half_life, float dt);
+// Keep the visible viewport inside world_bounds, centering oversized views.
+void nc_camera2d_constrain(NcCamera2D *camera, NcRect world_bounds, NcVec2 viewport_size);
+
+typedef struct NcCameraShake {
+    float amplitude, duration, remaining;
+    uint32_t seed;
+} NcCameraShake;
+
+NcCameraShake nc_make_camera_shake(float pixels, float seconds, uint32_t seed);
+// Returns a temporary offset. Apply to a copy of the camera each frame.
+NcVec2 nc_update_camera_shake(NcCameraShake *shake, float dt);
+
+// Offset and picking coordinates are local to the clipped view. Do not nest.
+void nc_begin_view2d(NcCamera2D camera, int x, int y, int width, int height);
+void nc_end_view2d(void);
 
 //----------------------------------------------------------------------------------
 // Shaders
@@ -587,8 +849,20 @@ void nc_set_shader_value_matrix(NcShader shader, int location, NcMat4 matrix);
 // In debug builds (NDEBUG undefined) shaders loaded from files are
 // automatically recompiled when the sources change on disk; a broken
 // edit keeps the last working program running and logs the error.
+// Bind a samplerCube on texture unit 1. Unit 0 stays reserved for 2D textures.
+bool nc_set_shader_cubemap(NcShader shader, int location, NcCubemap cubemap);
 void nc_begin_shader_mode(NcShader shader);
 void nc_end_shader_mode(void);
+
+typedef enum NcPostEffect {
+    NC_POST_VIGNETTE, NC_POST_CRT, NC_POST_BLOOM, NC_POST_FXAA
+} NcPostEffect;
+
+// Load once, release with nc_unload_shader. FXAA needs linear filtering.
+NcShader nc_load_post_effect(NcPostEffect effect);
+// Replace the current target with a filtered source, outside shader and 3D modes.
+// The shader can use uTexelSize (1/width, 1/height of the source).
+bool nc_draw_fullscreen_pass(NcTexture source, NcShader shader);
 
 // Re-read the files nc_load_shader() was given and rebuild the program.
 // The handle stays valid on success. Returns false when the shader was
@@ -608,11 +882,17 @@ typedef struct NcRenderTexture {
     NcTexture depth;      // depth target (sampleable by shaders)
     int width;            // size in pixels
     int height;
+    int samples;          // 1 for a regular target
+    unsigned int msaa_fbo;
+    unsigned int msaa_buffers[2]; // multisample color and depth storage
 } NcRenderTexture;
 
 // New render target. Drawing inside it uses 0..width/height coordinates;
 // everything 2D and 3D works. Filtering defaults to NC_FILTER_POINT.
 NcRenderTexture nc_load_render_texture(int width, int height);
+// Resolve color and depth automatically on readback and at the end of texture mode.
+// Requests above the device limit are clamped. Falls back to one sample if unavailable.
+NcRenderTexture nc_load_render_texture_msaa(int width, int height, int samples);
 
 // Release target and its textures (safe to call twice).
 void nc_unload_render_texture(NcRenderTexture target);
@@ -781,8 +1061,20 @@ typedef struct NcCamera3D {
 // Draw the world through a 3D camera. Everything between these two calls
 // is 3D geometry; 2D drawing (HUD, text) resumes after nc_end_mode3d().
 // Depth testing is enabled during mode3d and disabled after.
+// Draw the background after clearing, before entering 3D mode.
+bool nc_draw_skybox(NcCubemap sky, NcCamera3D camera);
 void nc_begin_mode3d(NcCamera3D camera);
 void nc_end_mode3d(void);
+
+// These controls apply inside a 3D block and reset when it ends.
+typedef enum NcCullMode {
+    NC_CULL_NONE = 0, NC_CULL_BACK, NC_CULL_FRONT
+} NcCullMode;
+
+void nc_set_depth_test(bool enabled);
+void nc_set_depth_write(bool enabled);
+void nc_set_cull_mode(NcCullMode mode);
+void nc_set_wireframe(bool enabled); // diagnostic triangle outlines
 
 // Where a world point appears on the screen, in window coordinates.
 // Points behind the camera return (-1, -1).
@@ -792,11 +1084,24 @@ NcVec2 nc_world_to_screen3d(NcCamera3D camera, NcVec3 world);
 // 3D: meshes and models
 //----------------------------------------------------------------------------------
 
+// Interleaved 3D vertex: position, normal, UV, tint color.
+typedef struct NcVertex3D {
+    float x, y, z;
+    float nx, ny, nz;
+    float u, v;
+    float r, g, b, a;
+} NcVertex3D; // 12 floats
+
+typedef struct NcBounds3 {
+    NcVec3 min, max;
+} NcBounds3;
+
 typedef struct NcMesh {
     unsigned int vbo;   // GL buffers; 0 = invalid
     unsigned int ibo;
     int vertex_count;
     int index_count;
+    NcBounds3 bounds; // local-space bounds
 } NcMesh;
 
 // A model: one or more meshes plus a shared material texture (white when
@@ -804,8 +1109,24 @@ typedef struct NcMesh {
 typedef struct NcModel {
     NcMesh *meshes;
     int mesh_count;
-    NcTexture material; // drawn as pure white when id == 0
+    NcTexture material; // fallback for untextured models
+    void *scene;        // owned scene data for glTF and GLB
+    NcTexture *mesh_textures; // optional OBJ material maps, one per mesh
 } NcModel;
+
+// Upload indexed triangles. Positions, normals, UVs and colors are floats.
+NcMesh nc_upload_mesh(const NcVertex3D *vertices, int count, const unsigned int *indices,
+                      int index_count);
+bool nc_update_mesh_vertices(NcMesh *mesh, const NcVertex3D *vertices, int count);
+bool nc_generate_normals(NcVertex3D *vertices, int count, const unsigned int *indices,
+                         int index_count);
+bool nc_generate_tangents(const NcVertex3D *vertices, int count, const unsigned int *indices,
+                          int index_count, NcVec4 *out);
+NcBounds3 nc_transform_bounds(NcBounds3 bounds, NcMat4 transform);
+bool nc_bounds_in_frustum(NcBounds3 bounds, NcMat4 view_projection);
+// Adjacent compatible filled meshes are instanced automatically when supported.
+void nc_draw_mesh(NcMesh mesh, NcMat4 transform, NcTexture texture, NcColor tint);
+NcMesh nc_gen_mesh_heightmap(NcImage heights, NcVec3 size);
 
 NcMesh nc_gen_mesh_cube(void);     // 1x1x1, centered
 NcMesh nc_gen_mesh_sphere(int segments); // radius 1 (segments 0 = 24)
@@ -814,11 +1135,46 @@ NcMesh nc_gen_mesh_cylinder(int segments); // radius 1, height 1, on Y
 NcMesh nc_load_mesh_from_obj(const char *path); // .obj (positions, UVs, normals)
 void nc_unload_mesh(NcMesh mesh);
 
-// Load a model from a .obj file. A texture named the same as the obj but
+// Draw one mesh at many transforms. Pass a zero texture to use white.
+// On older hardware and in wireframe mode each instance is drawn separately.
+bool nc_is_instancing_supported(void);
+void nc_draw_mesh_instanced(NcMesh mesh, NcTexture texture, const NcMat4 *transforms,
+                            int count, NcColor tint);
+
+// Load a .gltf, .glb or .obj. A texture named the same as the obj but
 // ending in .png (model.obj -> model.png) is loaded as its material if
 // present. Otherwise the model draws untextured (white).
 NcModel nc_load_model(const char *path);
 void nc_unload_model(NcModel model);
+
+// Scene queries use the current pose before the draw-time model transform.
+int nc_get_model_node_count(NcModel model);
+const char *nc_get_model_node_name(NcModel model, int node);
+int nc_get_model_node_parent(NcModel model, int node);
+NcMat4 nc_get_model_node_transform(NcModel model, int node);
+int nc_get_model_camera_count(NcModel model);
+bool nc_get_model_camera(NcModel model, int index, NcCamera3D *camera);
+int nc_get_model_animation_count(NcModel model);
+const char *nc_get_model_animation_name(NcModel model, int clip);
+float nc_get_model_animation_duration(NcModel model, int clip);
+bool nc_sample_model_animation(NcModel model, int clip, float seconds, bool loop);
+bool nc_blend_model_animations(NcModel model, int first, float first_time,
+                               int second, float second_time, float weight, bool loop);
+void nc_reset_model_pose(NcModel model);
+
+// Zero-initialize a player, call nc_play_model_clip, then advance once per frame.
+// Set root_node to -1 to leave motion in the pose. Otherwise consume root_delta.
+typedef struct NcModelPlayer {
+    int clip, previous, root_node;
+    float time, previous_time, fade_time, fade_duration;
+    bool playing, loop, previous_loop, finished;
+    NcVec3 root_delta;
+} NcModelPlayer;
+
+bool nc_play_model_clip(NcModel model, NcModelPlayer *player, int clip,
+                        bool loop, float fade_seconds, int root_node);
+bool nc_update_model_player(NcModel model, NcModelPlayer *player, float dt);
+
 
 void nc_draw_model(NcModel model, NcVec3 position, float scale, NcColor tint);
 void nc_draw_model_ex(NcModel model, NcVec3 position, NcVec3 rotation_deg,
@@ -837,6 +1193,12 @@ void nc_draw_plane(NcVec3 center, NcVec2 size, NcColor color); // ground plane
 void nc_draw_line3d(NcVec3 start, NcVec3 end, float thickness, NcColor color);
 // Grid of lines on the XZ plane centered at the origin.
 void nc_draw_grid(int slices, float spacing);
+// Screen-aligned and surface-aligned textured quads. Sizes are full world extents.
+void nc_draw_billboard(NcTexture texture, NcVec3 center, NcVec2 size, NcColor tint);
+void nc_draw_decal(NcTexture texture, NcVec3 center, NcVec3 normal, NcVec2 size,
+                   float rotation_deg, NcColor tint);
+// Linear distance fog. Pass end <= start to disable.
+void nc_set_fog(NcColor color, float start, float end);
 
 //----------------------------------------------------------------------------------
 // 3D: lighting

@@ -9,8 +9,14 @@ else is original Nocturne code.
 | GLFW | 3.4 (commit `7b6aead9fb88b3623e3b3725ebb42670cbe4c579`) | Window creation, OpenGL context, keyboard/mouse/gamepad input, timing | zlib | https://github.com/glfw/glfw |
 | stb | commit `6b5799bae8a1fe3792691ef4b72ae26434c3e799` | `stb_image.h` (image decoding), `stb_image_write.h` (PNG screenshots), `stb_truetype.h` (font baking), `stb_vorbis.c` (OGG decoding) | Public Domain / MIT | https://github.com/nothings/stb |
 | miniaudio | 0.11.26 (commit `877ea4a7c2601c7b0f2a44e83dfac42e6470fea6`) | Audio output device, mixing, WAV/MP3/FLAC decoding | MIT-0 | https://github.com/mackron/miniaudio |
+| cgltf | v1.15 | glTF and GLB parsing, buffer access, node transforms | MIT (in header) | https://github.com/jkuhlmann/cgltf |
 
 ## Notes
+
+- **cgltf** provides a C99 parser for JSON scenes, binary containers,
+  external buffers, sparse accessors and animation data in one header.
+  This keeps the file format logic separate from Nocturne's GPU resources
+  and avoids a second JSON dependency.
 
 - **GLFW** is compiled directly by Nocturne's build (Makefile and CMake) from
   `glfw/src/*.c` using the hand-written `glfw/src/glfw_config.h`, which selects

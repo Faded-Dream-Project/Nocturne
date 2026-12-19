@@ -35,6 +35,19 @@ typedef ptrdiff_t GLintptr;
 #define GL_FALSE 0
 #define GL_TRUE 1
 
+#define GL_STENCIL_TEST 0x0B90
+#define GL_STENCIL 0x1802
+#define GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE 0x8217
+#define GL_STENCIL_BITS 0x0D57
+#define GL_STENCIL_BUFFER_BIT 0x0400
+#define GL_KEEP 0x1E00
+#define GL_REPLACE 0x1E01
+#define GL_ALWAYS 0x0207
+#define GL_EQUAL 0x0202
+#define GL_NOTEQUAL 0x0205
+#define GL_FRONT 0x0404
+#define GL_BACK 0x0405
+#define GL_LINE_LOOP 0x0002
 #define GL_DEPTH_TEST 0x0B71
 #define GL_BLEND 0x0BE2
 #define GL_SCISSOR_TEST 0x0C11
@@ -50,6 +63,8 @@ typedef ptrdiff_t GLintptr;
 #define GL_ONE_MINUS_SRC_COLOR 0x0301
 #define GL_SRC_ALPHA 0x0302
 #define GL_ONE_MINUS_SRC_ALPHA 0x0303
+#define GL_DST_ALPHA 0x0304
+#define GL_ONE_MINUS_DST_ALPHA 0x0305
 #define GL_DST_COLOR 0x0306
 #define GL_ONE_MINUS_DST_COLOR 0x0307
 
@@ -87,10 +102,27 @@ typedef ptrdiff_t GLintptr;
 #define GL_TEXTURE_2D 0x0DE1
 #define GL_TEXTURE_MIN_FILTER 0x2800
 #define GL_TEXTURE_MAG_FILTER 0x2801
+#define GL_TEXTURE0 0x84C0
+#define GL_TEXTURE1 0x84C1
+#define GL_TEXTURE_CUBE_MAP 0x8513
+#define GL_TEXTURE_CUBE_MAP_POSITIVE_X 0x8515
+#define GL_TEXTURE_WRAP_R 0x8072
+#define GL_MAX_CUBE_MAP_TEXTURE_SIZE 0x851C
+#define GL_NUM_COMPRESSED_TEXTURE_FORMATS 0x86A2
+#define GL_COMPRESSED_TEXTURE_FORMATS 0x86A3
+#define GL_COMPRESSED_RGB_S3TC_DXT1_EXT 0x83F0
+#define GL_COMPRESSED_RGBA_S3TC_DXT5_EXT 0x83F3
+#define GL_COMPRESSED_RGB8_ETC2 0x9274
+#define GL_COMPRESSED_RGBA8_ETC2_EAC 0x9278
+#define GL_COMPRESSED_RGBA_ASTC_4x4_KHR 0x93B0
 #define GL_TEXTURE_WRAP_S 0x2802
 #define GL_TEXTURE_WRAP_T 0x2803
 #define GL_NEAREST 0x2600
 #define GL_LINEAR 0x2601
+#define GL_LINEAR_MIPMAP_LINEAR 0x2703
+#define GL_MIRRORED_REPEAT 0x8370
+#define GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FE
+#define GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 0x84FF
 #define GL_REPEAT 0x2901
 #define GL_CLAMP_TO_EDGE 0x812F
 #define GL_MAX_TEXTURE_SIZE 0x0D33
@@ -104,6 +136,10 @@ typedef ptrdiff_t GLintptr;
 
 // Framebuffer objects (render textures)
 #define GL_FRAMEBUFFER 0x8D40
+#define GL_RENDERBUFFER 0x8D41
+#define GL_READ_FRAMEBUFFER 0x8CA8
+#define GL_DRAW_FRAMEBUFFER 0x8CA9
+#define GL_MAX_SAMPLES 0x8D57
 #define GL_COLOR_ATTACHMENT0 0x8CE0
 #define GL_DEPTH_ATTACHMENT 0x8D00
 #define GL_FRAMEBUFFER_COMPLETE 0x8CD5
@@ -137,6 +173,21 @@ typedef void (*nc_PFNGLVERTEXATTRIBPOINTERPROC)(GLuint index, GLint size, GLenum
                                                 GLboolean normalized, GLsizei stride, const void *pointer);
 typedef void (*nc_PFNGLDRAWARRAYSPROC)(GLenum mode, GLint first, GLsizei count);
 typedef void (*nc_PFNGLDRAWELEMENTSPROC)(GLenum mode, GLsizei count, GLenum type, const void *indices);
+typedef GLboolean (*nc_PFNGLISBUFFERPROC)(GLuint buffer);
+typedef GLboolean (*nc_PFNGLISTEXTUREPROC)(GLuint texture);
+typedef void (*nc_PFNGLGENERATEMIPMAPPROC)(GLenum target);
+typedef void (*nc_PFNGLDEPTHMASKPROC)(GLboolean enabled);
+typedef void (*nc_PFNGLCULLFACEPROC)(GLenum face);
+typedef void (*nc_PFNGLSTENCILFUNCPROC)(GLenum func, GLint ref, GLuint mask);
+typedef void (*nc_PFNGLSTENCILOPPROC)(GLenum fail, GLenum depth_fail, GLenum pass);
+typedef void (*nc_PFNGLSTENCILMASKPROC)(GLuint mask);
+typedef void (*nc_PFNGLVERTEXATTRIBDIVISORPROC)(GLuint index, GLuint divisor);
+typedef void (*nc_PFNGLDRAWELEMENTSINSTANCEDPROC)(GLenum mode, GLsizei count, GLenum type,
+                                                 const void *indices, GLsizei instances);
+typedef void (*nc_PFNGLACTIVETEXTUREPROC)(GLenum unit);
+typedef void (*nc_PFNGLCOMPRESSEDTEXIMAGE2DPROC)(GLenum target, GLint level, GLenum format,
+                                                GLsizei width, GLsizei height, GLint border,
+                                                GLsizei bytes, const void *data);
 typedef void (*nc_PFNGLGENTEXTURESPROC)(GLsizei n, GLuint *textures);
 typedef void (*nc_PFNGLDELETETEXTURESPROC)(GLsizei n, const GLuint *textures);
 typedef void (*nc_PFNGLBINDTEXTUREPROC)(GLenum target, GLuint texture);
@@ -180,6 +231,16 @@ typedef void (*nc_PFNGLUNIFORMMATRIX4FVPROC)(GLint location, GLsizei count, GLbo
 typedef void (*nc_PFNGLREADPIXELSPROC)(GLint x, GLint y, GLsizei width, GLsizei height,
                                        GLenum format, GLenum type, void *pixels);
 typedef void (*nc_PFNGLFINISHPROC)(void);
+typedef void (*nc_PFNGLGENRENDERBUFFERSPROC)(GLsizei n, GLuint *ids);
+typedef void (*nc_PFNGLDELETERENDERBUFFERSPROC)(GLsizei n, const GLuint *ids);
+typedef void (*nc_PFNGLBINDRENDERBUFFERPROC)(GLenum target, GLuint id);
+typedef void (*nc_PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC)(GLenum target, GLsizei samples, GLenum format,
+                                                           GLsizei width, GLsizei height);
+typedef void (*nc_PFNGLFRAMEBUFFERRENDERBUFFERPROC)(GLenum target, GLenum attachment,
+                                                  GLenum buffer_target, GLuint id);
+typedef void (*nc_PFNGLBLITFRAMEBUFFERPROC)(GLint sx0, GLint sy0, GLint sx1, GLint sy1,
+                                          GLint dx0, GLint dy0, GLint dx1, GLint dy1,
+                                          GLbitfield mask, GLenum filter);
 typedef void (*nc_PFNGLGENFRAMEBUFFERSPROC)(GLsizei n, GLuint *framebuffers);
 typedef void (*nc_PFNGLDELETEFRAMEBUFFERSPROC)(GLsizei n, const GLuint *framebuffers);
 typedef void (*nc_PFNGLBINDFRAMEBUFFERPROC)(GLenum target, GLuint framebuffer);
@@ -200,6 +261,13 @@ typedef struct NcGl {
     nc_PFNGLISENABLEDPROC IsEnabled;
     nc_PFNGLBLENDFUNCPROC BlendFunc;
     nc_PFNGLBLENDEQUATIONPROC BlendEquation;
+#ifdef NC_GL33
+    void (*GetFramebufferAttachmentParameteriv)(GLenum target, GLenum attachment,
+                                                GLenum pname, GLint *value);
+    void (*GenVertexArrays)(GLsizei count, GLuint *arrays);
+    void (*BindVertexArray)(GLuint array);
+    void (*DeleteVertexArrays)(GLsizei count, const GLuint *arrays);
+#endif
     nc_PFNGLGENBUFFERSPROC GenBuffers;
     nc_PFNGLDELETEBUFFERSPROC DeleteBuffers;
     nc_PFNGLBINDBUFFERPROC BindBuffer;
@@ -210,6 +278,18 @@ typedef struct NcGl {
     nc_PFNGLVERTEXATTRIBPOINTERPROC VertexAttribPointer;
     nc_PFNGLDRAWARRAYSPROC DrawArrays;
     nc_PFNGLDRAWELEMENTSPROC DrawElements;
+    nc_PFNGLISBUFFERPROC IsBuffer;
+    nc_PFNGLISTEXTUREPROC IsTexture;
+    nc_PFNGLGENERATEMIPMAPPROC GenerateMipmap;
+    nc_PFNGLDEPTHMASKPROC DepthMask;
+    nc_PFNGLCULLFACEPROC CullFace;
+    nc_PFNGLSTENCILFUNCPROC StencilFunc;
+    nc_PFNGLSTENCILOPPROC StencilOp;
+    nc_PFNGLSTENCILMASKPROC StencilMask;
+    nc_PFNGLVERTEXATTRIBDIVISORPROC VertexAttribDivisor;
+    nc_PFNGLDRAWELEMENTSINSTANCEDPROC DrawElementsInstanced;
+    nc_PFNGLACTIVETEXTUREPROC ActiveTexture;
+    nc_PFNGLCOMPRESSEDTEXIMAGE2DPROC CompressedTexImage2D;
     nc_PFNGLGENTEXTURESPROC GenTextures;
     nc_PFNGLDELETETEXTURESPROC DeleteTextures;
     nc_PFNGLBINDTEXTUREPROC BindTexture;
@@ -246,6 +326,12 @@ typedef struct NcGl {
     nc_PFNGLUNIFORMMATRIX4FVPROC UniformMatrix4fv;
     nc_PFNGLREADPIXELSPROC ReadPixels;
     nc_PFNGLFINISHPROC Finish;
+    nc_PFNGLGENRENDERBUFFERSPROC GenRenderbuffers;
+    nc_PFNGLDELETERENDERBUFFERSPROC DeleteRenderbuffers;
+    nc_PFNGLBINDRENDERBUFFERPROC BindRenderbuffer;
+    nc_PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC RenderbufferStorageMultisample;
+    nc_PFNGLFRAMEBUFFERRENDERBUFFERPROC FramebufferRenderbuffer;
+    nc_PFNGLBLITFRAMEBUFFERPROC BlitFramebuffer;
     nc_PFNGLGENFRAMEBUFFERSPROC GenFramebuffers;
     nc_PFNGLDELETEFRAMEBUFFERSPROC DeleteFramebuffers;
     nc_PFNGLBINDFRAMEBUFFERPROC BindFramebuffer;

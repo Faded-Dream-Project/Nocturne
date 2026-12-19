@@ -3,14 +3,14 @@
 
     A second shader next to the 2D one: Blinn-Phong lighting with up to
     NC_MAX_LIGHTS directional or point lights plus ambient, sampled over the
-    mesh's material texture. The 3D pipeline is immediate-mode: every draw
-    submits its mesh directly (meshes are pre-uploaded, so a draw call is
-    one uniform update + one indexed draw).
+    mesh's material texture. Adjacent compatible draws share an
+    instance buffer. Draw order is preserved for transparent surfaces.
 */
 
 #include "nc_internal.h"
 #include "nc_gl.h"
 
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +26,11 @@ static const char *NC_SHADER_3D_VS =
     "attribute vec3 aNormal;  \n"
     "attribute vec2 aUV;      \n"
     "attribute vec4 aColor;   \n"
+    "attribute mat4 aInstance; \n"
+    "attribute vec4 aJoints, aWeights; \n"
+    "uniform bool uSkinned; \n"
+    "uniform mat4 uJoint[48]; \n"
+    "uniform bool uInstanced;  \n"
     "uniform mat4 uModel;     \n"
     "uniform mat4 uViewProj;  \n"
     "varying vec3 vWorldPos;  \n"
@@ -34,9 +39,17 @@ static const char *NC_SHADER_3D_VS =
     "varying vec4 vColor;     \n"
     "void main()              \n"
     "{                        \n"
-    "    vec4 world = uModel * vec4(aPos, 1.0); \n"
+    "    mat4 model = uInstanced ? aInstance : uModel; \n"
+    "    if (uSkinned) { \n"
+    "        mat4 skin = aWeights.x * uJoint[int(aJoints.x)] \n"
+    "                  + aWeights.y * uJoint[int(aJoints.y)] \n"
+    "                  + aWeights.z * uJoint[int(aJoints.z)] \n"
+    "                  + aWeights.w * uJoint[int(aJoints.w)]; \n"
+    "        model = model * skin; \n"
+    "    } \n"
+    "    vec4 world = model * vec4(aPos, 1.0); \n"
     "    vWorldPos = world.xyz;                \n"
-    "    vNormal = mat3(uModel) * aNormal;     \n"
+    "    vNormal = mat3(model) * aNormal;     \n"
     "    vUV = aUV;           \n"
     "    vColor = aColor;     \n"
     "    gl_Position = uViewProj * world;     \n"
@@ -51,6 +64,7 @@ static const char *NC_SHADER_3D_FS =
     "uniform sampler2D uTexture; \n"
     "uniform vec4 uTint;      \n"
     "uniform vec4 uAmbient;   \n"
+    "uniform vec3 uFogColor; uniform vec2 uFogRange; \n"
     "uniform vec3 uCameraPos; \n"
     "uniform float uUnlit;    \n"
     "uniform vec3 uLightPos[8];  \n"
@@ -62,7 +76,14 @@ static const char *NC_SHADER_3D_FS =
     "void main()              \n"
     "{                        \n"
     "    vec4 texel = texture2D(uTexture, vUV) * vColor * uTint; \n"
-    "    if (uUnlit > 0.5) { gl_FragColor = texel; return; } \n"
+    "    if (texel.a <= 0.0) discard; \n"
+    "    float fog = 0.0; \n"
+    "    if (uFogRange.y > uFogRange.x) \n"
+    "        fog = clamp((distance(uCameraPos, vWorldPos)-uFogRange.x) / \n"
+    "                    (uFogRange.y-uFogRange.x), 0.0, 1.0); \n"
+    "    if (uUnlit > 0.5) { \n"
+    "        gl_FragColor = vec4(mix(texel.rgb, uFogColor, fog), texel.a); return; \n"
+    "    } \n"
     "    vec3 normal = normalize(vNormal); \n"
     "    vec3 view_dir = normalize(uCameraPos - vWorldPos); \n"
     "    vec3 total = uAmbient.rgb * uAmbient.a; \n"
@@ -86,21 +107,40 @@ static const char *NC_SHADER_3D_FS =
     "        float spec = pow(max(dot(normal, halfway), 0.0), 32.0) * 0.25; \n"
     "        total += uLightColor[i].rgb * uLightColor[i].a * atten * (ndotl + spec); \n"
     "    }                         \n"
-    "    gl_FragColor = vec4(texel.rgb * total, texel.a); \n"
+    "    gl_FragColor = vec4(mix(texel.rgb * total, uFogColor, fog), texel.a); \n"
     "}                             \n";
 
 //----------------------------------------------------------------------------------
 // State
 //----------------------------------------------------------------------------------
 
+enum { NC_MESH_BATCH_SIZE = 256 };
+
+typedef struct NcMeshBatch {
+    NcMesh mesh;
+    unsigned int texture;
+    NcColor tint;
+    bool unlit, double_sided;
+    int count;
+    NcMat4 transforms[NC_MESH_BATCH_SIZE];
+} NcMeshBatch;
+
 typedef struct NcDraw3D {
+    NcMeshBatch batch;
+    bool skinned;
     unsigned int shader;
     int loc_model, loc_viewproj, loc_texture, loc_tint, loc_ambient, loc_camera, loc_unlit;
     int loc_light_pos, loc_light_dir, loc_light_color, loc_light_range;
     int loc_light_type, loc_light_enabled;
 
     bool active;           // inside begin/end_mode3d
-    NcCamera3D camera;     // camera of the current mode3d block
+    bool wireframe;
+    unsigned int instance_vbo;
+    int loc_instanced, loc_skinned, loc_joint;
+    int loc_fog_color, loc_fog_range;
+    NcColor fog_color;
+    float fog_start, fog_end;
+    NcVec3 billboard_right, billboard_up;
     NcMat4 viewproj;
 
     NcLight lights[NC_MAX_LIGHTS];
@@ -127,15 +167,30 @@ bool nc__mode3d_active(void)
 // Lifecycle
 //----------------------------------------------------------------------------------
 
-void nc__draw3d_init(void)
+bool nc__draw3d_init(void)
 {
     renderer3d.shader = nc__gl_compile_shaders(NC_SHADER_3D_VS, NC_SHADER_3D_FS, "shader3d");
     if (renderer3d.shader == 0)
     {
         nc_log(NC_LOG_ERROR, "3D renderer init failed; 3D drawing will not work");
-        return;
+        return false;
     }
 
+    bool instancing = nc_gl.DrawElementsInstanced != NULL;
+#if !defined(NC_GLES3) && !defined(NC_GL33)
+    int major = glfwGetWindowAttrib(nc.window, GLFW_CONTEXT_VERSION_MAJOR);
+    int minor = glfwGetWindowAttrib(nc.window, GLFW_CONTEXT_VERSION_MINOR);
+    if (major < 3 || (major == 3 && minor < 3))
+        instancing = instancing && glfwExtensionSupported("GL_ARB_instanced_arrays") &&
+                     glfwExtensionSupported("GL_ARB_draw_instanced");
+#endif
+    if (instancing)
+        nc_gl.GenBuffers(1, &renderer3d.instance_vbo);
+    renderer3d.loc_fog_color = nc_gl.GetUniformLocation(renderer3d.shader, "uFogColor");
+    renderer3d.loc_fog_range = nc_gl.GetUniformLocation(renderer3d.shader, "uFogRange");
+    renderer3d.loc_skinned = nc_gl.GetUniformLocation(renderer3d.shader, "uSkinned");
+    renderer3d.loc_joint = nc_gl.GetUniformLocation(renderer3d.shader, "uJoint[0]");
+    renderer3d.loc_instanced = nc_gl.GetUniformLocation(renderer3d.shader, "uInstanced");
     renderer3d.loc_model = nc_gl.GetUniformLocation(renderer3d.shader, "uModel");
     renderer3d.loc_viewproj = nc_gl.GetUniformLocation(renderer3d.shader, "uViewProj");
     renderer3d.loc_texture = nc_gl.GetUniformLocation(renderer3d.shader, "uTexture");
@@ -160,6 +215,7 @@ void nc__draw3d_init(void)
     renderer3d.sphere = nc_gen_mesh_sphere(24);
     renderer3d.cylinder = nc_gen_mesh_cylinder(24);
     renderer3d.plane = nc_gen_mesh_plane(1);
+    return true;
 }
 
 void nc__draw3d_shutdown(void)
@@ -170,6 +226,8 @@ void nc__draw3d_shutdown(void)
     nc_unload_mesh(renderer3d.plane);
     if (renderer3d.grid_vbo != 0)
         nc_gl.DeleteBuffers(1, &renderer3d.grid_vbo);
+    if (renderer3d.instance_vbo)
+        nc_gl.DeleteBuffers(1, &renderer3d.instance_vbo);
     if (renderer3d.shader != 0)
         nc_gl.DeleteProgram(renderer3d.shader);
     memset(&renderer3d, 0, sizeof(renderer3d));
@@ -179,6 +237,21 @@ void nc__draw3d_shutdown(void)
 // Mode3d
 //----------------------------------------------------------------------------------
 
+void nc_set_fog(NcColor color, float start, float end)
+{
+    if (!nc.ready)
+        return;
+    renderer3d.fog_color = color;
+    renderer3d.fog_start = start;
+    renderer3d.fog_end = end;
+    if (renderer3d.active)
+    {
+        nc__flush_mesh_batch();
+        nc_gl.Uniform3f(renderer3d.loc_fog_color, color.r/255.0f, color.g/255.0f, color.b/255.0f);
+        nc_gl.Uniform2f(renderer3d.loc_fog_range, start, end);
+    }
+}
+
 void nc_begin_mode3d(NcCamera3D camera)
 {
     if (!nc.ready || renderer3d.active)
@@ -186,7 +259,9 @@ void nc_begin_mode3d(NcCamera3D camera)
 
     nc__flush_batch(); // 2D first: the pipelines share attribute state
     renderer3d.active = true;
-    renderer3d.camera = camera;
+    NcVec3 forward = nc_vec3_normalize(nc_vec3_sub(camera.target, camera.position));
+    renderer3d.billboard_right = nc_vec3_normalize(nc_vec3_cross(forward, camera.up));
+    renderer3d.billboard_up = nc_vec3_cross(renderer3d.billboard_right, forward);
 
     // Aspect of whatever is being drawn to: the offscreen target when a
     // texture mode is active, else the window.
@@ -212,15 +287,16 @@ void nc_begin_mode3d(NcCamera3D camera)
     }
 
     NcMat4 view = nc_mat4_look_at(camera.position, camera.target, camera.up);
-    renderer3d.viewproj = nc_mat4_multiply(proj, view);
     if (nc__texture_mode_active())
-        renderer3d.viewproj.m[5] = -renderer3d.viewproj.m[5];
+        proj.m[5] = -proj.m[5];
+    renderer3d.viewproj = nc_mat4_multiply(proj, view);
     // Offscreen targets store bottom-up; negating NDC y keeps 3D content
     // upright when the target texture is drawn later (same flip the 2D
     // batch applies through its default projection).
 
     nc_gl.Enable(GL_DEPTH_TEST);
     nc_gl.UseProgram(renderer3d.shader);
+    nc_set_fog(renderer3d.fog_color, renderer3d.fog_start, renderer3d.fog_end);
     nc_gl.UniformMatrix4fv(renderer3d.loc_viewproj, 1, GL_FALSE, renderer3d.viewproj.m);
     nc_gl.Uniform1i(renderer3d.loc_texture, 0);
 
@@ -264,9 +340,58 @@ void nc_end_mode3d(void)
     if (!nc.ready || !renderer3d.active)
         return;
 
+    nc__flush_mesh_batch();
+    renderer3d.wireframe = false;
+    nc_gl.DepthMask(GL_TRUE);
+    nc_gl.Disable(GL_CULL_FACE);
     renderer3d.active = false;
     nc_gl.Disable(GL_DEPTH_TEST);
     nc__bind_2d_attributes(); // back to the 2D pipeline layout
+}
+
+void nc_set_depth_test(bool enabled)
+{
+    if (!renderer3d.active)
+        return;
+    nc__flush_mesh_batch();
+    if (enabled)
+        nc_gl.Enable(GL_DEPTH_TEST);
+    else
+        nc_gl.Disable(GL_DEPTH_TEST);
+}
+
+void nc_set_depth_write(bool enabled)
+{
+    if (renderer3d.active)
+    {
+        nc__flush_mesh_batch();
+        nc_gl.DepthMask(enabled ? GL_TRUE : GL_FALSE);
+    }
+}
+
+void nc_set_cull_mode(NcCullMode mode)
+{
+    if (!renderer3d.active || (unsigned)mode > NC_CULL_FRONT)
+        return;
+    nc__flush_mesh_batch();
+    if (mode == NC_CULL_NONE)
+        nc_gl.Disable(GL_CULL_FACE);
+    else
+    {
+        // The offscreen projection reverses triangle winding.
+        bool back = (mode == NC_CULL_BACK) != nc__texture_mode_active();
+        nc_gl.CullFace(back ? GL_BACK : GL_FRONT);
+        nc_gl.Enable(GL_CULL_FACE);
+    }
+}
+
+void nc_set_wireframe(bool enabled)
+{
+    if (renderer3d.active)
+    {
+        nc__flush_mesh_batch();
+        renderer3d.wireframe = enabled;
+    }
 }
 
 NcVec2 nc_world_to_screen3d(NcCamera3D camera, NcVec3 world)
@@ -309,17 +434,34 @@ NcVec2 nc_world_to_screen3d(NcCamera3D camera, NcVec3 world)
 // Mesh drawing
 //----------------------------------------------------------------------------------
 
-void nc__draw_mesh(const NcMesh *mesh, NcMat4 model, unsigned int texture,
-                   NcColor tint, bool unlit)
+void nc__set_skin(unsigned int buffer, const NcMat4 *palette, int count)
 {
-    if (!renderer3d.active || mesh == NULL || mesh->vbo == 0)
+    if (!renderer3d.active)
         return;
+    nc__flush_mesh_batch();
+    renderer3d.skinned = buffer && palette && count > 0 && count <= NC_SKIN_JOINTS;
+    if (!renderer3d.skinned)
+    {
+        nc_gl.Uniform1i(renderer3d.loc_skinned, 0);
+        nc_gl.DisableVertexAttribArray(8);
+        nc_gl.DisableVertexAttribArray(9);
+        return;
+    }
+    nc_gl.BindBuffer(GL_ARRAY_BUFFER, buffer);
+    nc_gl.EnableVertexAttribArray(8);
+    nc_gl.EnableVertexAttribArray(9);
+    nc_gl.VertexAttribPointer(8, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float), NULL);
+    nc_gl.VertexAttribPointer(9, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *)(4 * sizeof(float)));
+    nc_gl.UniformMatrix4fv(renderer3d.loc_joint, count, GL_FALSE, palette[0].m);
+    nc_gl.Uniform1i(renderer3d.loc_skinned, 1);
+}
 
+static void nc__bind_mesh(const NcMesh *mesh, unsigned int texture, NcColor tint, bool unlit)
+{
     if (texture == 0)
         texture = nc__white_texture().id;
 
     nc_gl.BindTexture(GL_TEXTURE_2D, texture);
-    nc_gl.UniformMatrix4fv(renderer3d.loc_model, 1, GL_FALSE, model.m);
     nc_gl.Uniform4f(renderer3d.loc_tint, tint.r / 255.0f, tint.g / 255.0f,
                     tint.b / 255.0f, tint.a / 255.0f);
     nc_gl.Uniform1f(renderer3d.loc_unlit, unlit ? 1.0f : 0.0f);
@@ -339,6 +481,28 @@ void nc__draw_mesh(const NcMesh *mesh, NcMat4 model, unsigned int texture,
                               (void *)(8 * sizeof(float)));
 
     nc_gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh->ibo);
+}
+
+static void nc__draw_single(const NcMesh *mesh, NcMat4 model, unsigned int texture,
+                            NcColor tint, bool unlit)
+{
+    if (!renderer3d.active || mesh == NULL || mesh->vbo == 0)
+        return;
+    nc__bind_mesh(mesh, texture, tint, unlit);
+    nc_gl.UniformMatrix4fv(renderer3d.loc_model, 1, GL_FALSE, model.m);
+    if (renderer3d.wireframe)
+    {
+        // A line loop per face works on GLES and WebGL without a second
+        // index buffer. Count each call so debugging costs stay visible.
+        for (int i = 0; i + 2 < mesh->index_count; i += 3)
+        {
+            nc_gl.DrawElements(GL_LINE_LOOP, 3, GL_UNSIGNED_INT,
+                               (void *)((size_t)i * sizeof(unsigned int)));
+            nc__stats.draw_calls++;
+            nc__stats.vertices += 3;
+        }
+        return;
+    }
     nc_gl.DrawElements(GL_TRIANGLES, mesh->index_count, GL_UNSIGNED_INT, NULL);
 
     // 3D draws bypass the 2D batch; count them in the render statistics.
@@ -350,6 +514,117 @@ void nc__draw_mesh(const NcMesh *mesh, NcMat4 model, unsigned int texture,
 //----------------------------------------------------------------------------------
 // Primitives
 //----------------------------------------------------------------------------------
+
+void nc_draw_mesh(NcMesh mesh, NcMat4 transform, NcTexture texture, NcColor tint)
+{
+    if (mesh.ibo && mesh.index_count > 0)
+        nc__draw_mesh(&mesh, transform, texture.id, tint, false);
+}
+
+bool nc_is_instancing_supported(void)
+{
+    return nc.ready && renderer3d.instance_vbo != 0;
+}
+
+static void nc__draw_instances(NcMesh mesh, unsigned int texture, const NcMat4 *transforms,
+                               int count, NcColor tint, bool unlit)
+{
+    nc__bind_mesh(&mesh, texture, tint, unlit);
+    nc_gl.BindBuffer(GL_ARRAY_BUFFER, renderer3d.instance_vbo);
+    nc_gl.BufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)count * sizeof(NcMat4)),
+                     transforms, GL_STREAM_DRAW);
+    // A column-major matrix spans four consecutive attribute slots.
+    for (GLuint i = 0; i < 4; i++)
+    {
+        nc_gl.EnableVertexAttribArray(4 + i);
+        nc_gl.VertexAttribPointer(4 + i, 4, GL_FLOAT, GL_FALSE, sizeof(NcMat4),
+                                  (void *)(i * 4 * sizeof(float)));
+        nc_gl.VertexAttribDivisor(4 + i, 1);
+    }
+    nc_gl.Uniform1i(renderer3d.loc_instanced, 1);
+    nc_gl.DrawElementsInstanced(GL_TRIANGLES, mesh.index_count, GL_UNSIGNED_INT, NULL, count);
+    nc_gl.Uniform1i(renderer3d.loc_instanced, 0);
+    for (GLuint i = 4; i < 8; i++)
+    {
+        nc_gl.VertexAttribDivisor(i, 0);
+        nc_gl.DisableVertexAttribArray(i);
+    }
+    nc__stats.draw_calls++;
+    nc__stats.triangles += (mesh.index_count / 3) * count;
+    nc__stats.vertices += mesh.index_count * count;
+}
+
+void nc__flush_mesh_batch(void)
+{
+    NcMeshBatch *b = &renderer3d.batch;
+    if (!b->count)
+        return;
+
+    bool restore_cull = b->double_sided && nc_gl.IsEnabled(GL_CULL_FACE);
+    if (restore_cull)
+        nc_gl.Disable(GL_CULL_FACE);
+    if (b->count == 1)
+        nc__draw_single(&b->mesh, b->transforms[0], b->texture, b->tint, b->unlit);
+    else
+        nc__draw_instances(b->mesh, b->texture, b->transforms, b->count, b->tint, b->unlit);
+    if (restore_cull)
+        nc_gl.Enable(GL_CULL_FACE);
+    b->count = 0;
+}
+
+static void nc__submit_mesh(const NcMesh *mesh, NcMat4 model, unsigned int texture,
+                            NcColor tint, bool unlit, bool double_sided)
+{
+    if (!renderer3d.active || !mesh || !mesh->vbo || !mesh->ibo || mesh->index_count <= 0)
+        return;
+
+    // Copy handles and transforms, never pointers into a caller's model.
+    NcMeshBatch *b = &renderer3d.batch;
+    if (b->count && (b->count == NC_MESH_BATCH_SIZE ||
+        b->mesh.vbo != mesh->vbo || b->mesh.ibo != mesh->ibo ||
+        b->mesh.index_count != mesh->index_count || b->texture != texture ||
+        b->double_sided != double_sided || b->unlit != unlit ||
+        memcmp(&b->tint, &tint, sizeof(tint)) != 0))
+        nc__flush_mesh_batch();
+
+    if (!b->count)
+    {
+        b->mesh = *mesh;
+        b->texture = texture;
+        b->tint = tint;
+        b->unlit = unlit;
+        b->double_sided = double_sided;
+    }
+    b->transforms[b->count++] = model;
+    // Skin palettes and wireframe line loops belong to a single draw.
+    if (!renderer3d.instance_vbo || renderer3d.wireframe || renderer3d.skinned ||
+        b->count >= INT_MAX / mesh->index_count)
+        nc__flush_mesh_batch();
+}
+
+void nc__draw_mesh(const NcMesh *mesh, NcMat4 model, unsigned int texture,
+                   NcColor tint, bool unlit)
+{
+    nc__submit_mesh(mesh, model, texture, tint, unlit, false);
+}
+
+void nc_draw_mesh_instanced(NcMesh mesh, NcTexture texture, const NcMat4 *transforms,
+                            int count, NcColor tint)
+{
+    if (!renderer3d.active || !transforms || count <= 0 || !mesh.vbo || !mesh.ibo ||
+        mesh.index_count <= 0 || count > INT_MAX / mesh.index_count ||
+        (size_t)count > (size_t)PTRDIFF_MAX / sizeof(NcMat4))
+        return;
+    nc__flush_mesh_batch();
+    if (!nc_is_instancing_supported() || renderer3d.wireframe)
+    {
+        for (int i = 0; i < count; i++)
+            nc__draw_single(&mesh, transforms[i], texture.id, tint, false);
+        return;
+    }
+
+    nc__draw_instances(mesh, texture.id, transforms, count, tint, false);
+}
 
 void nc_draw_cube(NcVec3 center, NcVec3 size, NcColor color)
 {
@@ -429,6 +704,7 @@ void nc_draw_grid(int slices, float spacing)
     if (!renderer3d.active || slices <= 0 || spacing <= 0.0f)
         return;
 
+    nc__flush_mesh_batch();
     // Rebuild the cached line buffer only when the parameters changed.
     if (renderer3d.grid_vbo == 0 || slices != renderer3d.grid_slices || spacing != renderer3d.grid_spacing)
     {
@@ -476,6 +752,7 @@ void nc_draw_grid(int slices, float spacing)
     nc_gl.UniformMatrix4fv(renderer3d.loc_model, 1, GL_FALSE, nc_mat4_identity().m);
     nc_gl.Uniform4f(renderer3d.loc_tint, 0.35f, 0.35f, 0.4f, 1.0f);
     nc_gl.Uniform1f(renderer3d.loc_unlit, 1.0f);
+    nc_gl.BindTexture(GL_TEXTURE_2D, nc__white_texture().id);
 
     nc_gl.BindBuffer(GL_ARRAY_BUFFER, renderer3d.grid_vbo);
     nc_gl.EnableVertexAttribArray(0);
@@ -500,18 +777,15 @@ void nc_draw_grid(int slices, float spacing)
 NcModel nc_load_model(const char *path)
 {
     NcModel model = {0};
-    NcMesh mesh = nc_load_mesh_from_obj(path);
-    if (mesh.vbo == 0)
+    if (!nc.ready || !path)
         return model;
-
-    model.meshes = (NcMesh *)malloc(sizeof(NcMesh));
-    if (model.meshes == NULL)
-    {
-        nc_unload_mesh(mesh);
+    const char *ext = strrchr(path, '.');
+    if (ext && (!strcmp(ext, ".gltf") || !strcmp(ext, ".glb") ||
+                !strcmp(ext, ".GLTF") || !strcmp(ext, ".GLB")))
+        return nc__load_gltf(path);
+    model = nc__load_obj_model(path);
+    if (!model.mesh_count || model.mesh_textures)
         return model;
-    }
-    model.meshes[0] = mesh;
-    model.mesh_count = 1;
 
     // Same name with .png next to the obj becomes the material, if present.
     char png[1024];
@@ -535,8 +809,16 @@ NcModel nc_load_model(const char *path)
 
 void nc_unload_model(NcModel model)
 {
+    if (model.scene)
+        nc__free_gltf(model);
     for (int i = 0; i < model.mesh_count; i++)
-        nc_unload_mesh(model.meshes[i]);
+    {
+        if (model.mesh_textures)
+            nc_unload_texture(model.mesh_textures[i]);
+        if (model.meshes)
+            nc_unload_mesh(model.meshes[i]);
+    }
+    free(model.mesh_textures);
     free(model.meshes);
     if (model.material.id != 0)
         nc_unload_texture(model.material);
@@ -546,8 +828,14 @@ void nc_draw_model(NcModel model, NcVec3 position, float scale, NcColor tint)
 {
     NcMat4 m = nc_mat4_translate(position.x, position.y, position.z);
     m = nc_mat4_multiply(m, nc_mat4_scale(scale, scale, scale));
-    for (int i = 0; i < model.mesh_count; i++)
-        nc__draw_mesh(&model.meshes[i], m, model.material.id, tint, false);
+    if (model.scene)
+        nc__draw_gltf(model, m, tint);
+    else if (model.meshes)
+        for (int i = 0; i < model.mesh_count; i++)
+        {
+            NcTexture texture = model.mesh_textures ? model.mesh_textures[i] : model.material;
+            nc__draw_mesh(&model.meshes[i], m, texture.id, tint, false);
+        }
 }
 
 void nc_draw_model_ex(NcModel model, NcVec3 position, NcVec3 rotation_deg,
@@ -558,8 +846,14 @@ void nc_draw_model_ex(NcModel model, NcVec3 position, NcVec3 rotation_deg,
     m = nc_mat4_multiply(m, nc_mat4_rotate_y(rotation_deg.y));
     m = nc_mat4_multiply(m, nc_mat4_rotate_z(rotation_deg.z));
     m = nc_mat4_multiply(m, nc_mat4_scale(scale, scale, scale));
-    for (int i = 0; i < model.mesh_count; i++)
-        nc__draw_mesh(&model.meshes[i], m, model.material.id, tint, false);
+    if (model.scene)
+        nc__draw_gltf(model, m, tint);
+    else if (model.meshes)
+        for (int i = 0; i < model.mesh_count; i++)
+        {
+            NcTexture texture = model.mesh_textures ? model.mesh_textures[i] : model.material;
+            nc__draw_mesh(&model.meshes[i], m, texture.id, tint, false);
+        }
 }
 
 //----------------------------------------------------------------------------------
@@ -599,4 +893,41 @@ NcLight nc_make_point_light(NcVec3 position, NcColor color, float range)
     light.color = color;
     light.range = range;
     return light;
+}
+
+// The shared plane spans [-1,1] in XZ. Its Z direction is texture down.
+static void nc__surface_quad(NcTexture texture, NcVec3 center, NcVec3 right, NcVec3 up,
+                             NcVec2 size, NcColor tint)
+{
+    if (!renderer3d.active || !texture.id || size.x <= 0 || size.y <= 0)
+        return;
+    NcVec3 normal = nc_vec3_cross(right, up);
+    if (nc_vec3_length(normal) < 1e-6f)
+        return;
+    right = nc_vec3_scale(right, 0.5f * size.x);
+    NcVec3 down = nc_vec3_scale(up, -0.5f * size.y);
+    NcMat4 model = {{ right.x, right.y, right.z, 0,
+                      normal.x, normal.y, normal.z, 0,
+                      down.x, down.y, down.z, 0,
+                      center.x, center.y, center.z, 1 }};
+    nc__submit_mesh(&renderer3d.plane, model, texture.id, tint, true, true);
+}
+
+void nc_draw_billboard(NcTexture texture, NcVec3 center, NcVec2 size, NcColor tint)
+{
+    nc__surface_quad(texture, center, renderer3d.billboard_right, renderer3d.billboard_up,
+                     size, tint);
+}
+
+void nc_draw_decal(NcTexture texture, NcVec3 center, NcVec3 normal, NcVec2 size,
+                   float rotation_deg, NcColor tint)
+{
+    normal = nc_vec3_normalize(normal);
+    NcVec3 ref = fabsf(normal.y) > 0.99f ? nc_vec3(0, 0, -1) : nc_vec3(0, 1, 0);
+    NcVec3 right = nc_vec3_normalize(nc_vec3_cross(ref, normal));
+    NcVec3 up = nc_vec3_cross(normal, right);
+    float rad = rotation_deg * ((float)NC_PI_INTERNAL / 180.0f);
+    right = nc_vec3_add(nc_vec3_scale(right, cosf(rad)), nc_vec3_scale(up, sinf(rad)));
+    center = nc_vec3_add(center, nc_vec3_scale(normal, 0.001f));
+    nc__surface_quad(texture, center, right, nc_vec3_cross(normal, right), size, tint);
 }

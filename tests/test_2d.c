@@ -7,6 +7,7 @@
 */
 
 #include "nocturne.h"
+#include "test_paths.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,8 +45,33 @@ int main(void)
     printf("== 2d ==\n");
     nc_set_log_level(NC_LOG_WARNING);
 
+    NcTexture invalid = {0};
+    check(!nc_generate_texture_mipmaps(NULL) && !nc_generate_texture_mipmaps(&invalid),
+          "mipmap generation rejects invalid inputs");
+    nc_set_texture_wrap(invalid, NC_WRAP_REPEAT);
+    check(nc_set_texture_anisotropy(invalid, 8) == 0, "anisotropy before init");
+    nc_set_blend_custom(NC_FACTOR_ONE, NC_FACTOR_ONE, NC_EQUATION_ADD);
+
     check(nc_open_window(256, 256, "nocturne 2d tests"), "window opens");
     nc_set_target_fps(0); // uncapped: tests do not need pacing
+
+    nc_begin_drawing();
+    nc_clear(NC_BLACK);
+    if (nc_clear_stencil())
+    {
+        nc_set_stencil_mode(NC_STENCIL_WRITE, 7);
+        nc_draw_circle(64, 64, 30, NC_WHITE);
+        nc_set_stencil_mode(NC_STENCIL_EQUAL, 7);
+        nc_draw_rectangle(0, 0, 128, 128, NC_RED);
+        nc_set_stencil_mode(NC_STENCIL_NOT_EQUAL, 7);
+        nc_draw_rectangle(0, 0, 128, 128, NC_BLUE);
+        nc_set_stencil_mode(NC_STENCIL_OFF, 0);
+        NcImage s = snap();
+        check(pixel_is(s, 64, 64, NC_RED, 4), "stencil inside mask");
+        check(pixel_is(s, 8, 8, NC_BLUE, 4), "stencil outside mask");
+        nc_unload_image(s);
+    }
+    nc_end_drawing();
 
     // --- clear color lands in the framebuffer ---
     nc_begin_drawing();
@@ -135,6 +161,66 @@ int main(void)
             nc_unload_image(s);
         }
         nc_unload_texture(tex);
+    }
+
+    // A red/blue stripe repeated across three tiles. Changing sampling in
+    // mid-batch must preserve the previous row's settings.
+    {
+        NcImage img = nc_gen_image_color(8, 4, NC_RED);
+        for (int y = 0; y < 4; y++)
+            for (int x = 4; x < 8; x++)
+                nc_image_draw_pixel(&img, x, y, NC_BLUE);
+        NcTexture tex = nc_load_texture_from_image(img);
+        nc_unload_image(img);
+        check(nc_generate_texture_mipmaps(&tex) && tex.mipmaps == 4, "8x4 has four mip levels");
+        check(nc_generate_texture_mipmaps(&tex) && tex.mipmaps == 4, "mipmaps regenerate");
+        int level = nc_set_texture_anisotropy(tex, 8);
+        check(level >= 1 && level <= 8, "anisotropy respects device limit");
+        check(nc_set_texture_anisotropy(tex, 0) == 1, "anisotropy off");
+        nc_set_texture_filter(tex, NC_FILTER_POINT);
+        nc_begin_drawing();
+        nc_clear(NC_BLACK);
+        NcRect src = { 0, 0, 24, 4 };
+        nc_draw_texture_rec(tex, src, 0, 0, NC_WHITE);
+        nc_set_texture_wrap(tex, NC_WRAP_REPEAT);
+        nc_draw_texture_rec(tex, src, 0, 4, NC_WHITE);
+        nc_set_texture_wrap(tex, NC_WRAP_MIRROR);
+        nc_set_texture_wrap(tex, (NcTextureWrap)-1);
+        nc_draw_texture_rec(tex, src, 0, 8, NC_WHITE);
+        nc_set_texture_filter(tex, NC_FILTER_TRILINEAR);
+        nc_draw_texture_pro(tex, (NcRect){0}, (NcRect){0, 12, 1, 1}, (NcVec2){0}, 0, NC_WHITE);
+        nc_end_drawing();
+        NcImage s = snap();
+        check(pixel_is(s, 9, 1, NC_BLUE, 4), "clamp extends edge");
+        check(pixel_is(s, 9, 5, NC_RED, 4), "repeat starts new tile");
+        check(pixel_is(s, 9, 9, NC_BLUE, 4) && pixel_is(s, 14, 9, NC_RED, 4),
+              "mirror reverses second tile");
+        NcColor average = NC_COLOR((NC_RED.r + NC_BLUE.r) / 2, (NC_RED.g + NC_BLUE.g) / 2,
+                                   (NC_RED.b + NC_BLUE.b) / 2, 255);
+        check(pixel_is(s, 0, 12, average, 5), "trilinear draws averaged mip");
+        nc_unload_image(s);
+        nc_unload_texture(tex);
+        check(!nc_generate_texture_mipmaps(&tex), "deleted texture rejected");
+    }
+
+    {
+        const unsigned char red[8] = { 0, 0xf8, 0, 0, 0, 0, 0, 0 };
+        check(!nc_load_compressed_texture(red, 7, 4, 4, NC_PIXELFORMAT_BC1_RGB).id,
+              "reject truncated BC1");
+        NcTexture tex = nc_load_compressed_texture(red, 8, 4, 4, NC_PIXELFORMAT_BC1_RGB);
+        check((tex.id != 0) == nc_is_texture_format_supported(NC_PIXELFORMAT_BC1_RGB),
+              "BC1 upload matches driver support");
+        if (tex.id)
+        {
+            nc_begin_drawing();
+            nc_clear(NC_BLACK);
+            nc_draw_texture(tex, 0, 0, NC_WHITE);
+            NcImage s = snap();
+            check(pixel_is(s, 1, 1, NC_RED, 4), "BC1 sample decoded");
+            nc_unload_image(s);
+            nc_end_drawing();
+            nc_unload_texture(tex);
+        }
     }
 
     // --- texture rotation: 90 degrees moves left-half red to top-half ---
@@ -271,6 +357,24 @@ int main(void)
         }
     }
 
+    {
+        nc_begin_drawing();
+        nc_clear(NC_COLOR(100, 100, 100, 255));
+        nc_set_blend_mode(NC_BLEND_PREMULTIPLIED);
+        nc_draw_rectangle(0, 0, 20, 20, NC_COLOR(60, 0, 0, 128));
+        nc_set_blend_mode(NC_BLEND_SUBTRACT);
+        nc_draw_rectangle(20, 0, 20, 20, NC_COLOR(80, 0, 0, 128));
+        nc_set_blend_custom(NC_FACTOR_ONE, NC_FACTOR_ONE, NC_EQUATION_ADD);
+        nc_set_blend_custom((NcBlendFactor)-1, NC_FACTOR_ONE, NC_EQUATION_SUBTRACT);
+        nc_draw_rectangle(40, 0, 20, 20, NC_COLOR(0, 40, 0, 0));
+        nc_end_drawing();
+        NcImage s = snap();
+        check(pixel_is(s, 10, 10, NC_COLOR(110, 50, 50, 255), 3), "premultiplied alpha");
+        check(pixel_is(s, 30, 10, NC_COLOR(60, 100, 100, 255), 3), "subtractive blend");
+        check(pixel_is(s, 50, 10, NC_COLOR(100, 140, 100, 255), 3), "custom blend factors");
+        nc_unload_image(s);
+    }
+
     // --- blend mode ADD: red + blue = magenta-ish on black ---
     {
         nc_begin_drawing();
@@ -332,12 +436,12 @@ int main(void)
         nc_begin_drawing();
         nc_clear(NC_DARKPURPLE);
         nc_end_drawing();
-        nc_take_screenshot("/tmp/nocturne_test_shot.png");
-        NcImage shot = nc_load_image("/tmp/nocturne_test_shot.png");
+        nc_take_screenshot(NC_TEST_DIR "nocturne_test_shot.png");
+        NcImage shot = nc_load_image(NC_TEST_DIR "nocturne_test_shot.png");
         check(shot.width == 256 && shot.height == 256, "screenshot reloads with right size");
         check(pixel_is(shot, 128, 128, NC_DARKPURPLE, 4), "screenshot has the drawn color");
         nc_unload_image(shot);
-        remove("/tmp/nocturne_test_shot.png");
+        remove(NC_TEST_DIR "nocturne_test_shot.png");
     }
 
     // --- math sanity used by the renderer ---

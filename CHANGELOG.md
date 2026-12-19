@@ -10,7 +10,33 @@ explicitly so FDGP games can migrate in small steps.
 
 ## [Unreleased]
 
+### Added (Phases 4 and 6)
+
+- Editable particle presets, with save and reload controls in example 17.
+- Timers, easing curves, tweens and sequences with completion callbacks.
+- Clipped 2D camera views, smooth follow, rotated bounds, shake and world
+  projection. Adjacent clips now share pixel edges at fractional DPI.
+- Sprite sheets and named atlases with frame events, mirrored drawing,
+  nine-patch panels and cropped texture tiling. Example 18 combines sprite
+  animation with two camera views and a timed flight path.
+
+- Automatic instancing for consecutive compatible 3D meshes, primitives,
+  billboards and decals, preserving submission order.
+- Fixed-capacity particle emitters with seeded velocity variation, acceleration,
+  continuous emission and bursts. Example 17 uses both 2D and 3D rendering.
+
 ### Added (Phase 4 — renderer core and shaders)
+
+- Instanced mesh draws, depth and face culling controls, window stencil
+  masks, diagnostic wireframe rendering and fullscreen effects.
+- Raw BC1, BC3, ETC2 and ASTC 4×4 uploads, cubemap sampling and skyboxes.
+- Optional OpenGL 3.3 core and EGL/GLES 3 contexts share the shader
+  translator with WebGL2. The compatibility context remains the default.
+- Multisampled targets resolve color and depth on readback and presentation.
+- Texture wrapping, mipmaps, trilinear and anisotropic filtering, premultiplied
+  and subtractive blending, and custom blend equations.
+- Window flags, fullscreen monitor selection, DPI and framebuffer queries,
+  desktop window attributes, adaptive vsync and virtual canvas coordinates.
 
 - **Custom shaders:** `nc_load_shader` (files) / `nc_load_shader_from_string`,
   `nc_unload_shader`, `nc_get_shader_location`, uniform setters
@@ -32,6 +58,10 @@ explicitly so FDGP games can migrate in small steps.
   examples `15_shaders.c` and `16_render_texture.c`.
 
 ### Added (Phase 3 — platforms)
+
+- Windows x64 CMake build for MSVC and MinGW, with a relocatable
+  `Nocturne::nocturne` target and native CTest support. The MSVC CI job
+  builds the library, examples and tests and runs the audio suite.
 
 - **Native Wayland support (alongside X11, runtime-selected):** the
   Linux library now compiles GLFW's X11 and Wayland backends into one

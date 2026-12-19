@@ -15,8 +15,8 @@ Nocturne is under active development in phases (the full plan is the
 |---|---|---|
 | 1 | Foundation: window/input/timing, 2D drawing, audio, gamepads, 3D, images, examples and docs | **done** |
 | 2 | Make it usable by others: zlib license, CI on every push (gcc/clang, sanitizers, valgrind, CMake), install support (pkg-config + `find_package`), amalgamation build, release pipeline | **done** |
-| 3 | Platforms: Windows (MinGW), web (Emscripten/WebGL2), macOS (Cocoa/NSGL), Linux X11 + Wayland in one binary, software rendering without a GPU — all in CI | **in progress** — mobile pending |
-| 4 | Renderer core and shaders: custom shaders with hot reload, render textures with depth, render statistics | **in progress** — backend abstraction, MSAA, instancing and post-processing pending |
+| 3 | Platforms: Windows (MinGW and MSVC), web (Emscripten/WebGL2), macOS (Cocoa/NSGL), Linux X11 + Wayland in one binary, software rendering without a GPU — all in CI | **in progress** — mobile pending |
+| 4 | Renderer core and shaders: custom shaders with hot reload, render textures with depth, render statistics | **in progress** — backend abstraction and automatic batching pending |
 
 The public API is the single header `nocturne.h` — everything Nocturne offers
 is declared there, documented inline.
@@ -84,6 +84,45 @@ A CMake build is also provided for other setups:
 cmake -B build && cmake --build build
 ```
 
+### Choosing a graphics profile
+
+The default desktop build uses a compatibility context. Linux systems
+with EGL and OpenGL ES 3, including ARM boards with a desktop session,
+can use the same shaders and rendering API as the WebGL2 build.
+
+```sh
+make GRAPHICS=gles3 all check  # build-gles3/
+make GRAPHICS=gl33 all check   # build-gl33/
+```
+
+With CMake, configure a separate build directory with
+`-DNOCTURNE_GRAPHICS=gles3` or `-DNOCTURNE_GRAPHICS=gl33`.
+The GLES path needs a running X11 or Wayland session and the driver's
+EGL and GLES libraries. Direct DRM/KMS display output is pending.
+See examples 02–04 for window controls, blending and texture sampling,
+and example 16 for multisampled offscreen rendering.
+
+### Building on Windows with MSVC
+
+Use Visual Studio 2022 with the Desktop development with C++ workload,
+a Windows SDK and CMake 3.21 or newer. From the repository root, run
+
+```powershell
+cmake -S . -B build-msvc -G "Visual Studio 17 2022" -A x64
+cmake --build build-msvc --config Release --parallel
+.\build-msvc\examples\Release\01_hello_window.exe
+ctest --test-dir build-msvc -C Release --output-on-failure
+```
+
+The static library is `build-msvc/Release/nocturne.lib`. MSVC uses C11
+mode for the library's C99 syntax. To install the library, header and
+`Nocturne::nocturne` CMake target, run
+`cmake --install build-msvc --config Release --prefix build-install`.
+
+The graphics tests need a desktop with OpenGL 2.1. The Windows CI job
+builds all examples and tests and runs the audio suite, which can run
+without a display or audio device.
+
 ### Cross-compiling for Windows (from Linux)
 
 With MinGW-w64 installed, one target produces the library, every example
@@ -96,8 +135,7 @@ make windows
 
 Outputs land in `build-windows/` (`*.exe`, linked fully static: no MinGW
 runtime DLLs need to ship with the game). The same build runs in CI on
-every push. Running the test binaries themselves on Windows still needs a
-Windows machine — see `docs/roadmap.md` (Phase 3) for what is left there.
+every push.
 
 ### Building for the browser (Emscripten)
 
@@ -193,13 +231,15 @@ containers and old hardware (see `docs/API.md`).
 | `examples/14_model.c` | .obj model loading and textured/untextured drawing |
 | `examples/15_shaders.c` | custom shaders: uniforms, shader mode, live render stats |
 | `examples/16_render_texture.c` | offscreen targets, minimaps, mirrors, 2D+3D in one target |
+| `examples/17_particles.c` | automatically batched 3D fountain, bursts, presets and 2D cursor trail |
+| `examples/18_split_screen.c` | split-screen cameras, sprite animation, timers and tween sequences |
 
 Each is built by `make` and prints its own instructions. `docs/API.md` is the
 full API tour.
 
 ## Testing
 
-`make check` runs the test programs in `tests/` — 127 checks covering the
+`make check` runs the test programs in `tests/` — over 190 checks covering the
 window/loop machinery, pixel-verified 2D and 3D rendering (framebuffer
 readback), audio state machines and input guards. Tests need a display; the
 runner starts Xvfb automatically when `$DISPLAY` is unset (install `xvfb`).
@@ -213,6 +253,8 @@ src/                library implementation, one module per file
   nc_window.c       window properties
   nc_input.c        keyboard/mouse state
   nc_gamepad.c      gamepad state
+  nc_post.c         fullscreen post-processing shaders
+  nc_gfx.c          graphics profile selection and renderer lifetime
   nc_gl.[ch]        internal GL declarations + loader (no system GL headers)
   nc_draw2d.c       batched 2D renderer, textures, sprites, camera2d
   nc_shapes2d.c     shape primitives

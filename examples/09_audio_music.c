@@ -7,6 +7,7 @@
 */
 
 #include "nocturne.h"
+#include "temp_file.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -73,13 +74,23 @@ int main(void)
     nc_open_window(640, 360, "Nocturne: music");
     nc_set_target_fps(60);
 
+#ifdef _WIN32
+    char track[MAX_PATH];
+    if (!temp_file(track))
+    {
+        nc_close_window();
+        return 1;
+    }
+#else
     const char *track = "/tmp/nocturne_track.wav";
+#endif
     make_track(track, 24.0);
 
     NcMusic music = nc_load_music(track);
     if (music.data == NULL)
     {
-        printf("could not create the music track; is /tmp writable?\n");
+        remove(track);
+        printf("could not create the music track\n");
         nc_close_window();
         return 1;
     }

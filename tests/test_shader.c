@@ -6,13 +6,14 @@
     check the result; the depth test renders two 3D cubes into a target
     with a depth attachment and checks that the front one wins.
 
-    The reload test writes GLSL files under /tmp and rewrites them between
+    The reload test writes GLSL files and rewrites them between
     checks; the automatic hot-reload path is exercised live by
     examples/15_shaders.c instead, because it depends on filesystem mtimes
     (1 s granularity) and would slow the suite down.
 */
 
 #include "nocturne.h"
+#include "test_paths.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -205,6 +206,59 @@ int main(void)
     }
 
     // ------------------------------------------------------------------
+    // Fullscreen passes use the destination size and protect against feedback.
+    {
+        NcRenderTexture src = nc_load_render_texture(64, 64);
+        NcRenderTexture dst = nc_load_render_texture(32, 32);
+        nc_set_texture_filter(src.texture, NC_FILTER_LINEAR);
+        NcShader vignette = nc_load_post_effect(NC_POST_VIGNETTE);
+        NcShader crt = nc_load_post_effect(NC_POST_CRT);
+        NcShader bloom = nc_load_post_effect(NC_POST_BLOOM);
+        NcShader fxaa = nc_load_post_effect(NC_POST_FXAA);
+        check(vignette.id && crt.id && bloom.id && fxaa.id, "post shaders compiled");
+        check(!nc_load_post_effect((NcPostEffect)-1).id, "bad post effect rejected");
+        nc_begin_drawing();
+        nc_begin_texture_mode(src);
+        nc_clear(NC_WHITE);
+        check(!nc_draw_fullscreen_pass(src.texture, vignette), "feedback rejected");
+        nc_end_texture_mode();
+        nc_begin_texture_mode(dst);
+        check(nc_draw_fullscreen_pass(src.texture, vignette), "offscreen fullscreen pass");
+        nc_end_texture_mode();
+        nc_clear(NC_BLACK);
+        nc_draw_texture(dst.texture, 0, 0, NC_WHITE);
+        NcImage s = snap();
+        check(pixel_is(s, 16, 16, NC_WHITE, 3) && s.pixels[0].r < 90, "vignette falloff");
+        nc_unload_image(s);
+        nc_draw_fullscreen_pass(src.texture, crt);
+        s = snap();
+        check(pixel_is(s, 0, 0, NC_BLACK, 3) && s.pixels[64 * s.width + 64].r > 140,
+              "CRT curved border");
+        nc_unload_image(s);
+        nc_begin_texture_mode(src);
+        nc_clear(NC_BLACK);
+        nc_draw_triangle((NcVec2){0, 0}, (NcVec2){64, 0}, (NcVec2){0, 64}, NC_WHITE);
+        nc_end_texture_mode();
+        nc_begin_texture_mode(dst);
+        nc_draw_fullscreen_pass(src.texture, bloom);
+        nc_end_texture_mode();
+        nc_draw_fullscreen_pass(src.texture, fxaa);
+        nc_draw_texture(dst.texture, 0, 0, NC_WHITE);
+        s = snap();
+        check(s.pixels[16 * s.width + 16].r > 0 && pixel_is(s, 30, 30, NC_BLACK, 4),
+              "bloom spreads highlights locally");
+        check(pixel_is(s, 40, 40, NC_WHITE, 4) && pixel_is(s, 100, 100, NC_BLACK, 4),
+              "FXAA preserves flat regions");
+        nc_unload_image(s);
+        nc_end_drawing();
+        nc_unload_shader(vignette);
+        nc_unload_shader(crt);
+        nc_unload_shader(bloom);
+        nc_unload_shader(fxaa);
+        nc_unload_render_texture(dst);
+        nc_unload_render_texture(src);
+    }
+
     // Render texture: draw offscreen, blit, verify pixels
     // ------------------------------------------------------------------
     {
@@ -274,10 +328,45 @@ int main(void)
     }
 
     // ------------------------------------------------------------------
+    // Resolve before readback, continue drawing, then sample the final texture.
+    {
+        check(!nc_load_render_texture_msaa(16, 16, 0).id, "reject zero samples");
+        NcRenderTexture ms = nc_load_render_texture_msaa(32, 32, 4);
+        check(ms.id && ms.samples >= 1, "MSAA target or single-sample fallback");
+        printf("  render target samples: %d\n", ms.samples);
+        nc_begin_drawing();
+        nc_begin_texture_mode(ms);
+        nc_clear(NC_BLACK);
+        nc_draw_triangle((NcVec2){0, 0}, (NcVec2){32, 0}, (NcVec2){0, 32}, NC_WHITE);
+        NcImage first = snap();
+        check(pixel_is(first, 4, 27, NC_WHITE, 4), "readback resolves active target");
+        if (ms.samples > 1)
+        {
+            bool partial = false;
+            for (int i = 0; i < first.width * first.height; i++)
+                if (first.pixels[i].r > 0 && first.pixels[i].r < 255)
+                    partial = true;
+            check(partial, "MSAA edge has partial coverage");
+        }
+        nc_unload_image(first);
+        nc_begin_scissor(20, 20, 12, 12);
+        nc_draw_rectangle(0, 0, 32, 32, NC_BLUE);
+        nc_end_texture_mode();
+        nc_end_scissor();
+        nc_clear(NC_BLACK);
+        nc_draw_texture(ms.texture, 0, 0, NC_WHITE);
+        nc_end_drawing();
+        NcImage final = snap();
+        check(pixel_is(final, 4, 4, NC_WHITE, 4), "scissor does not clip resolve");
+        check(pixel_is(final, 24, 24, NC_BLUE, 4), "drawing resumes after readback");
+        nc_unload_image(final);
+        nc_unload_render_texture(ms);
+    }
+
     // Depth attachment: 3D into a render target, near cube wins
     // ------------------------------------------------------------------
     {
-        NcRenderTexture rt = nc_load_render_texture(128, 128);
+        NcRenderTexture rt = nc_load_render_texture_msaa(128, 128, 4);
         check(rt.id != 0, "3D render texture created");
 
         NcCamera3D camera = { 0 };
@@ -319,8 +408,8 @@ int main(void)
     // Reload from files (the machinery behind hot reload)
     // ------------------------------------------------------------------
     {
-        const char *vs_path = "/tmp/nc_test_reload.vs.glsl";
-        const char *fs_path = "/tmp/nc_test_reload.fs.glsl";
+        const char *vs_path = NC_TEST_DIR "nc_test_reload.vs.glsl";
+        const char *fs_path = NC_TEST_DIR "nc_test_reload.fs.glsl";
         write_file(vs_path, PASS_THROUGH_VS);
         write_file(fs_path,
             "varying vec4 vColor; varying vec2 vUV;              \n"

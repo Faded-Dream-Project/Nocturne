@@ -52,6 +52,10 @@ int main(void)
 
         nc_begin_mode3d(cam);
         nc_draw_grid(16, 1.0f);
+        nc_set_wireframe(nc_key_down(NC_KEY_W));
+        nc_set_cull_mode(nc_key_down(NC_KEY_C) ? NC_CULL_BACK : NC_CULL_NONE);
+        nc_set_depth_test(!nc_key_down(NC_KEY_D));
+        nc_set_depth_write(!nc_key_down(NC_KEY_D));
 
         // Ground plane in the checker texture (through a model).
         // Simplest textured path: a model from a generated plane? Use the
@@ -80,6 +84,7 @@ int main(void)
         nc_end_mode3d();
 
         nc_draw_text(10, 5, NC_WHITE, "primitives: SPACE = pause spin - %d fps", nc_get_fps());
+        nc_draw_text(10, 45, NC_WHITE, "Hold W wireframe / C culling / D no depth");
         nc_draw_text(10, 25, NC_WHITE, "checker texture id: %u (%dx%d)",
                      checker.id, checker.width, checker.height);
         nc_end_drawing();

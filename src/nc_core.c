@@ -73,6 +73,11 @@ static void nc__window_size_callback(GLFWwindow *window, int width, int height)
 
 bool nc_open_window(int width, int height, const char *title)
 {
+    return nc_open_window_ex(width, height, title, 0);
+}
+
+bool nc_open_window_ex(int width, int height, const char *title, unsigned int flags)
+{
     if (nc.ready)
         return true; // already running; opening twice is not an error
 
@@ -103,9 +108,12 @@ bool nc_open_window(int width, int height, const char *title)
         nc_log(NC_LOG_INFO, "windowing backend: %s", backend);
     }
 
-    // Default hints: legacy-compatible desktop OpenGL context (2.1+).
-    // No version request means the driver gives us the newest compatible
-    // profile, which is everywhere on Linux/Windows desktop GL.
+    nc__gfx_window_hints();
+#ifndef __EMSCRIPTEN__
+    glfwWindowHint(GLFW_RESIZABLE, !(flags & NC_FLAG_FIXED_SIZE));
+    glfwWindowHint(GLFW_DECORATED, !(flags & NC_FLAG_BORDERLESS));
+#endif
+    glfwWindowHint(GLFW_SAMPLES, (flags & NC_FLAG_MSAA_4X) ? 4 : 0);
     GLFWwindow *window = glfwCreateWindow(width, height, title ? title : "Nocturne", NULL, NULL);
     if (!window)
     {
@@ -125,20 +133,16 @@ bool nc_open_window(int width, int height, const char *title)
     glfwGetWindowSize(window, &nc.window_width, &nc.window_height);
     glfwGetFramebufferSize(window, &nc.fb_width, &nc.fb_height);
 
-    if (!nc__gl_load())
+    if (!nc__gfx_init())
     {
-        nc_log(NC_LOG_ERROR, "nc_open_window: OpenGL function loading failed");
+        nc_log(NC_LOG_ERROR, "nc_open_window: graphics initialization failed");
         nc_close_window();
         return false;
     }
 
-    nc__draw2d_init(); // 2D renderer: shaders, batch buffers, white texture
-    nc__draw3d_init(); // 3D renderer: shader, lights, primitive meshes
-    nc__shader_init(); // custom shader registry + render-target state
-
     // Timing defaults: 60 FPS manual frame pacing, vsync off.
-    glfwSwapInterval(0);
-    nc.vsync = false;
+    nc.vsync = (flags & NC_FLAG_VSYNC) != 0;
+    glfwSwapInterval(nc.vsync ? 1 : 0);
     nc.target_fps = 60;
     nc.frame_wait = 1.0 / 60.0;
     nc.time_prev_frame = glfwGetTime();
@@ -161,6 +165,8 @@ bool nc_open_window(int width, int height, const char *title)
     nc.mouse_y = 0.0f;
 
     nc.ready = true;
+    if (flags & NC_FLAG_FULLSCREEN)
+        nc_set_window_fullscreen(true, 0);
     nc_log(NC_LOG_INFO, "window %dx%d ready (Nocturne v%s)", width, height, NC_VERSION_STRING);
     return true;
 }
@@ -170,11 +176,7 @@ void nc_close_window(void)
     if (!nc.initialized)
         return;
 
-    nc__flush_batch(); // submit anything still pending before tearing down GL
-    nc__shader_shutdown(); // custom shaders + render-target state
-    nc__draw3d_shutdown();
-    nc__draw2d_shutdown();
-    nc__stats_reset(); // no frame is pending anymore
+    nc__gfx_shutdown();
 
     nc.ready = false;
     nc.window = NULL;

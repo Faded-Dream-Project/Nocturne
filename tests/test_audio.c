@@ -13,6 +13,7 @@
 #endif
 
 #include "nocturne.h"
+#include "test_paths.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -109,17 +110,17 @@ int main(void)
     printf("== audio ==\n");
     nc_set_log_level(NC_LOG_WARNING);
 
-    write_wav("/tmp/nc_test_sfx.wav", 0.2, 22050);
-    write_wav("/tmp/nc_test_music.wav", 4.0, 22050);
+    write_wav(NC_TEST_DIR "nc_test_sfx.wav", 0.2, 22050);
+    write_wav(NC_TEST_DIR "nc_test_music.wav", 4.0, 22050);
 
     nc_init_audio();
     check(nc_is_audio_ready(), "audio engine ready (null backend if no device)");
 
     // --- sound effects ---
-    NcSound bad = nc_load_sound("/tmp/does_not_exist.wav");
+    NcSound bad = nc_load_sound(NC_TEST_DIR "does_not_exist.wav");
     check(bad.data == NULL, "missing file rejected");
 
-    NcSound sfx = nc_load_sound("/tmp/nc_test_sfx.wav");
+    NcSound sfx = nc_load_sound(NC_TEST_DIR "nc_test_sfx.wav");
     check(sfx.data != NULL, "wav sound loads");
 
     // Procedural PCM sound (0.1 s of 880 Hz).
@@ -147,7 +148,7 @@ int main(void)
     nc_stop_sound(sfx);
 
     // --- music streaming ---
-    NcMusic music = nc_load_music("/tmp/nc_test_music.wav");
+    NcMusic music = nc_load_music(NC_TEST_DIR "nc_test_music.wav");
     check(music.data != NULL, "music stream loads");
 
     float length = nc_get_music_time_length(music);
@@ -209,8 +210,8 @@ int main(void)
     // --- teardown cleans up everything ---
     nc_unload_sound(sfx);
     nc_unload_music(music); // forgotten handles are also freed by close:
-    NcSound forgotten = nc_load_sound("/tmp/nc_test_sfx.wav");
-    NcMusic forgotten2 = nc_load_music("/tmp/nc_test_music.wav");
+    NcSound forgotten = nc_load_sound(NC_TEST_DIR "nc_test_sfx.wav");
+    NcMusic forgotten2 = nc_load_music(NC_TEST_DIR "nc_test_music.wav");
     (void)forgotten;
     (void)forgotten2;
     nc_close_audio();
@@ -219,12 +220,12 @@ int main(void)
     // Audio can be reinitialized after closing.
     nc_init_audio();
     check(nc_is_audio_ready(), "engine reopens");
-    NcSound again = nc_load_sound("/tmp/nc_test_sfx.wav");
+    NcSound again = nc_load_sound(NC_TEST_DIR "nc_test_sfx.wav");
     check(again.data != NULL, "sounds load again after reopen");
     nc_close_audio();
 
-    remove("/tmp/nc_test_sfx.wav");
-    remove("/tmp/nc_test_music.wav");
+    remove(NC_TEST_DIR "nc_test_sfx.wav");
+    remove(NC_TEST_DIR "nc_test_music.wav");
 
     printf(failures == 0 ? "AUDIO TESTS PASSED\n" : "AUDIO TESTS FAILED (%d)\n", failures);
     return (failures == 0) ? 0 : 1;

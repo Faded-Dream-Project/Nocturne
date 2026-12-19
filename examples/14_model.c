@@ -8,6 +8,7 @@
 */
 
 #include "nocturne.h"
+#include "temp_file.h"
 
 #include <stdio.h>
 
@@ -44,13 +45,25 @@ int main(int argc, char **argv)
     nc_set_target_fps(60);
 
     // Fixture pyramid (or a user-supplied model).
+#ifdef _WIN32
+    char pyramid[MAX_PATH];
+    if (argc <= 1 && !temp_file(pyramid))
+    {
+        nc_close_window();
+        return 1;
+    }
+    const char *obj = pyramid;
+#else
     const char *obj = "/tmp/nocturne_pyramid.obj";
+#endif
     if (argc > 1)
         obj = argv[1];
     else
         write_pyramid(obj);
 
     NcModel model = nc_load_model(obj);
+    if (argc <= 1)
+        remove(obj);
     if (model.mesh_count == 0)
     {
         printf("could not load %s\n", obj);

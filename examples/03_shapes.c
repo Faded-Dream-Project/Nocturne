@@ -50,6 +50,29 @@ int main(void)
         nc_draw_triangle_lines((NcVec2){ 700, 340 }, (NcVec2){ 700 - breathe, 390 },
                                (NcVec2){ 700 + breathe, 390 }, 2.0f, NC_WHITE);
 
+        // Same backdrop, three different blend equations.
+        nc_draw_rectangle(40, 310, 540, 92, NC_COLOR(94, 89, 150, 255));
+        nc_set_blend_mode(NC_BLEND_PREMULTIPLIED);
+        nc_draw_circle(130, 346, 28, NC_COLOR(128, 48, 16, 128));
+        nc_set_blend_mode(NC_BLEND_SUBTRACT);
+        nc_draw_circle(310, 346, 28, NC_COLOR(255, 96, 32, 128));
+        nc_set_blend_custom(NC_FACTOR_ONE, NC_FACTOR_ONE, NC_EQUATION_ADD);
+        nc_draw_circle(490, 346, 28, NC_COLOR(128, 48, 16, 128));
+        nc_set_blend_mode(NC_BLEND_ALPHA);
+        nc_draw_text(72, 380, NC_WHITE, "Premultiplied");
+        nc_draw_text(276, 380, NC_WHITE, "Subtract");
+        nc_draw_text(446, 380, NC_WHITE, "Custom add");
+
+        // Mask a rectangle with a circle on windows that provide stencil.
+        if (nc_clear_stencil())
+        {
+            nc_set_stencil_mode(NC_STENCIL_WRITE, 1);
+            nc_draw_circle(620, 354, 28, NC_VIOLET);
+            nc_set_stencil_mode(NC_STENCIL_EQUAL, 1);
+            nc_draw_rectangle(590, 350 + 16 * sinf(t), 60, 32, NC_SKYBLUE);
+            nc_set_stencil_mode(NC_STENCIL_OFF, 0);
+        }
+
         // Single pixels sprinkled at the bottom.
         for (int i = 0; i < 40; i++)
             nc_draw_pixel(60 + i * 17, 420, NC_COLOR(255, 255, 0, 255 - i * 4));
