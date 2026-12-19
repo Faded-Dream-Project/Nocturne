@@ -56,11 +56,13 @@ extern "C" {
 #define NC_VERSION_PATCH 0
 #define NC_VERSION_STRING "0.2.0"
 
-// Compile-time target platform. Defined when building for the browser
-// with Emscripten (`make web`); games use it to gate web-only or
-// desktop-only code paths, e.g. #ifdef NC_PLATFORM_WEB.
+// Mobile targets use the same main(void) loop as desktop games.
 #if defined(__EMSCRIPTEN__)
 #define NC_PLATFORM_WEB
+#elif defined(__ANDROID__)
+#define NC_PLATFORM_ANDROID
+#elif defined(__APPLE__) && defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+#define NC_PLATFORM_IOS
 #endif
 
 //----------------------------------------------------------------------------------
@@ -312,6 +314,22 @@ bool nc_mouse_button_down(NcMouseButton button);
 bool nc_mouse_button_up(NcMouseButton button);
 bool nc_mouse_button_pressed(NcMouseButton button);
 bool nc_mouse_button_released(NcMouseButton button);
+
+// Touch contacts are in logical window coordinates. An ID is stable for
+// the lifetime of a contact, while its index can change after a release.
+#define NC_MAX_TOUCHES 16
+typedef struct NcTouch {
+    int64_t id;
+    NcVec2 position;
+} NcTouch;
+
+int nc_get_touch_count(void);
+bool nc_get_touch(int index, NcTouch *out);
+
+// On mobile this callback runs on the game thread before suspension and
+// after resuming. Use it to pause or restore game-specific state.
+typedef void (*NcLifecycleCallback)(bool paused, void *user);
+void nc_set_lifecycle_callback(NcLifecycleCallback callback, void *user);
 
 //----------------------------------------------------------------------------------
 // Math helpers: vectors

@@ -1,7 +1,7 @@
 # Contributing to Nocturne
 
 Thanks for wanting to help. Nocturne is a small library on purpose: before
-anything else, read the [ground rules](roadmap.md#ground-rules) in the
+anything else, read the [ground rules](docs/roadmap.md#ground-rules) in the
 roadmap — plain C99, one public header, safe by default, every feature
 ships with an example, a doc entry and tests. If a change breaks one of
 those, it will not be merged no matter how good it looks.
@@ -11,18 +11,13 @@ those, it will not be merged no matter how good it looks.
 ```sh
 git clone https://github.com/Faded-Dream-Project/Nocturne
 cd Nocturne
-make            # builds the library and all examples
-make check (and `make web` for the Emscripten build; needs the [Emscripten SDK](https://emscripten.org/) in PATH)      # builds and runs the test suite (uses Xvfb when headless)
+make help       # list build targets
+make            # build the desktop library and examples
+make check      # build and run the native tests
 ```
 
-On Debian/Ubuntu the build needs the X11 development headers:
-
-```sh
-sudo apt install build-essential libx11-dev libxcursor-dev libxrandr-dev \
-     libxinerama-dev libxi-dev libxkbcommon-dev xvfb
-```
-
-Everything else is vendored under `third_party/` — no other setup.
+See the [build instructions](README.md#building) for platform dependencies.
+Install `xvfb` for headless Linux tests.
 
 ## The rules that matter most
 
@@ -59,11 +54,11 @@ Everything else is vendored under `third_party/` — no other setup.
 ## Development workflow
 
 ```sh
-make check                      # run everything the CI runs
+make check                      # run the native suite
 make check STRICT=1             # ...with -Wpedantic -Werror
 make check CFLAGS='-fsanitize=address,undefined -fno-sanitize-recover=undefined -g -O1' \
           LDFLAGS='-fsanitize=address,undefined'
-bash tests/run_tests.sh build   # re-run only the test programs
+bash tests/run_tests.sh         # re-run only the test programs
 make check-amalg                # the single-TU build passes the same tests
 make install PREFIX=/tmp/nc-install       # verify install + pkg-config:
 PKG_CONFIG_PATH=/tmp/nc-install/lib/pkgconfig pkg-config --cflags --libs nocturne

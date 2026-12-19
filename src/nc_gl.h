@@ -341,4 +341,15 @@ typedef struct NcGl {
 
 extern NcGl nc_gl; // all functions, filled by nc__gl_load()
 
+bool nc__gl_load(void);
+void nc__gl_resume_3d(void);
+unsigned int nc__gl_compile_shaders(const char *vertex_src, const char *fragment_src,
+                                    const char *name);
+
+#define NC_QUERY(type, field, name, params, args) type nc__glop_##field params;
+#define NC_CMD(field, name, params, args) NC_QUERY(void, field, name, params, args)
+#include "nc_gfx_api.h"
+#undef NC_CMD
+#undef NC_QUERY
+
 #endif // NC_GL_H

@@ -16,6 +16,15 @@
 #include <emscripten.h> // emscripten_sleep() for the frame limiter
 #endif
 
+static double nc__platform_time(void)
+{
+#ifdef NC_NATIVE
+    return nc__native_time();
+#else
+    return glfwGetTime();
+#endif
+}
+
 NcState nc = {0}; // single global state, zero-initialized
 
 static NcLogLevel nc_log_level = NC_LOG_INFO;
@@ -55,6 +64,7 @@ void nc_log(NcLogLevel level, const char *fmt, ...)
 // Window lifecycle
 //----------------------------------------------------------------------------------
 
+#ifndef NC_NATIVE
 // Track framebuffer size so the GL viewport can follow it exactly (HiDPI).
 static void nc__framebuffer_size_callback(GLFWwindow *window, int width, int height)
 {
@@ -71,6 +81,8 @@ static void nc__window_size_callback(GLFWwindow *window, int width, int height)
     nc.window_height = height;
 }
 
+#endif
+
 bool nc_open_window(int width, int height, const char *title)
 {
     return nc_open_window_ex(width, height, title, 0);
@@ -81,6 +93,17 @@ bool nc_open_window_ex(int width, int height, const char *title, unsigned int fl
     if (nc.ready)
         return true; // already running; opening twice is not an error
 
+#ifdef NC_NATIVE
+    (void)title;
+    nc__gfx_window_hints();
+    if (!nc__native_open(width, height, flags))
+    {
+        nc__native_close();
+        nc__native_reset();
+        return false;
+    }
+    nc.window = nc.initialized = true;
+#else
     glfwSetErrorCallback(nc__glfw_error_callback);
 
     if (!glfwInit())
@@ -133,6 +156,7 @@ bool nc_open_window_ex(int width, int height, const char *title, unsigned int fl
     glfwGetWindowSize(window, &nc.window_width, &nc.window_height);
     glfwGetFramebufferSize(window, &nc.fb_width, &nc.fb_height);
 
+#endif
     if (!nc__gfx_init())
     {
         nc_log(NC_LOG_ERROR, "nc_open_window: graphics initialization failed");
@@ -142,10 +166,14 @@ bool nc_open_window_ex(int width, int height, const char *title, unsigned int fl
 
     // Timing defaults: 60 FPS manual frame pacing, vsync off.
     nc.vsync = (flags & NC_FLAG_VSYNC) != 0;
+#ifdef NC_NATIVE
+    nc__native_vsync(nc.vsync);
+#else
     glfwSwapInterval(nc.vsync ? 1 : 0);
+#endif
     nc.target_fps = 60;
     nc.frame_wait = 1.0 / 60.0;
-    nc.time_prev_frame = glfwGetTime();
+    nc.time_prev_frame = nc__platform_time();
     nc.fps = 0;
     nc.fps_counter = 0;
     nc.fps_time_start = nc.time_prev_frame;
@@ -167,7 +195,7 @@ bool nc_open_window_ex(int width, int height, const char *title, unsigned int fl
     nc.ready = true;
     if (flags & NC_FLAG_FULLSCREEN)
         nc_set_window_fullscreen(true, 0);
-    nc_log(NC_LOG_INFO, "window %dx%d ready (Nocturne v%s)", width, height, NC_VERSION_STRING);
+    nc_log(NC_LOG_INFO, "window %dx%d ready (Nocturne v%s)", nc.window_width, nc.window_height, NC_VERSION_STRING);
     return true;
 }
 
@@ -179,8 +207,13 @@ void nc_close_window(void)
     nc__gfx_shutdown();
 
     nc.ready = false;
+#ifdef NC_NATIVE
+    nc__native_close();
+    nc__native_reset();
+#else
     nc.window = NULL;
     glfwTerminate(); // destroys the window too and resets all callbacks
+#endif
     memset(&nc, 0, sizeof(nc)); // back to a clean slate
     nc_log(NC_LOG_INFO, "window closed");
 }
@@ -191,7 +224,11 @@ bool nc_window_should_close(void)
         return true; // no window: let user loops terminate immediately
 
     // Combine our flag with the platform one so Alt-F4 and the title bar X work.
+#ifdef NC_NATIVE
+    return nc.should_close || !nc__native_events();
+#else
     return nc.should_close || glfwWindowShouldClose(nc.window);
+#endif
 }
 
 void nc_set_window_should_close(bool should_close)
@@ -248,8 +285,8 @@ static void nc__wait_frame(double seconds)
     }
 #endif
 
-    double deadline = glfwGetTime() + 0.0006;
-    while (glfwGetTime() < deadline)
+    double deadline = nc__platform_time() + 0.0006;
+    while (nc__platform_time() < deadline)
     {
         // busy wait
     }
@@ -269,10 +306,14 @@ void nc_end_drawing(void)
     }
 
     nc__flush_batch(); // pending draws must reach the screen before swap
+#ifdef NC_NATIVE
+    nc__native_present();
+#else
     glfwSwapBuffers(nc.window);
+#endif
 
     // Frame pacing: without vsync, wait until this frame lasted 1/target_fps.
-    double now = glfwGetTime();
+    double now = nc__platform_time();
     if (!nc.vsync && nc.target_fps > 0)
     {
         double target_end = nc.time_prev_frame + nc.frame_wait;
@@ -281,7 +322,7 @@ void nc_end_drawing(void)
     }
 
     // Timing bookkeeping.
-    now = glfwGetTime();
+    now = nc__platform_time();
     nc.frame_time = (float)(now - nc.time_prev_frame);
     nc.time_prev_frame = now;
 
@@ -319,7 +360,7 @@ float nc_get_frame_time(void)
 
 double nc_get_time(void)
 {
-    return nc.ready ? glfwGetTime() : 0.0;
+    return nc.ready ? nc__platform_time() : 0.0;
 }
 
 void nc_set_vsync(bool on)
@@ -327,7 +368,11 @@ void nc_set_vsync(bool on)
     if (!nc.ready)
         return;
     nc.vsync = on;
+#ifdef NC_NATIVE
+    nc__native_vsync(on);
+#else
     glfwSwapInterval(on ? 1 : 0);
+#endif
 }
 
 //----------------------------------------------------------------------------------

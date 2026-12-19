@@ -2,7 +2,7 @@
 
 **Mission:** Nocturne becomes the engine behind every Faded Dream Games Project (FDGP) game, and the best small C game library available: smaller, faster, safer, better tested and better documented than raylib, on every platform FDGP ships to.
 
-The repository contains 18 examples and six test programs. Checked items describe code or tooling present in the repository. Hardware validation, CI results and release milestones are tracked separately. The counts under Phase 1 describe the original foundation milestone.
+The repository contains 19 examples and six test programs. Checked items describe code or tooling present in the repository. Hardware validation, CI results and release milestones are tracked separately. The counts under Phase 1 describe the original foundation milestone.
 
 ---
 
@@ -59,10 +59,11 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 - [x] **Linux Wayland** (GLFW Wayland backend alongside X11) and a runtime choice between them. (Done: one library carries both backends, GLFW selects at init from the session, and the engine logs the active one; the Wayland protocol bindings are pre-generated in the vendored tree. CI runs the whole test suite against headless weston with `DISPLAY` unset, so the Wayland path itself — not XWayland — is what gets tested. Compositors without input support were fixed in the vendored GLFW: weston's headless backend advertises no seat.)
 - [x] **Web** via Emscripten (WebGL2 + WebAudio): the single biggest reach feature. Includes an in-browser example playground. (Done: `make web` builds every example plus the playground; input, audio, custom shaders and render textures all work in the browser; CI builds it on every push.)
 - [x] **ARM Linux** windowed EGL and GLES 3 via `make GRAPHICS=gles3`, with an ARM64 CI job.
-- [ ] Raspberry Pi hardware validation and direct DRM/KMS output.
-
-- [ ] **Android** (NativeActivity, GLES 3, touch, lifecycle pause/resume).
-- [ ] **iOS** (Metal backend, touch, lifecycle).
+- [x] Linux DRM/KMS output with GBM scanout, EGL, page flips, evdev keyboard and pointer input, and display mode restoration.
+- [x] **Android** NativeActivity, GLES 3, multitouch, pause/resume, surface replacement, and APK packaging.
+- [x] Confirm display output and touchscreen input on a physical Android device with the debug APK.
+- [x] **iOS** UIKit host, touch input, lifecycle handling and GLES 3 via EAGL or an optional ANGLE Metal build.
+- [ ] Validate Raspberry Pi scanout and mobile lifecycle transitions on physical hardware. Confirm the iOS simulator and ANGLE builds on Apple tooling.
 - [x] Cross-compile recipes for Linux→Windows (MinGW) and CI-built release artifacts for all targets. (Done: the release workflow attaches Linux, Windows (MinGW), macOS universal and web-playground artifacts to every tagged release, all mirroring steps CI already runs on every push.)
 - [x] **Software renderer fallback** so games run with no GPU/driver (VMs, CI, old hardware). Also used for deterministic rendering tests. (Done: Mesa's llvmpipe software rasterizer runs the entire engine — the full test suite in CI executes under Xvfb with no GPU, the renderer is logged at window open, and the pixel-readback render tests are deterministic there; documented in `docs/API.md`. A bundled custom CPU rasterizer was judged out of scope: it would duplicate what llvmpipe already provides.)
 
@@ -72,9 +73,8 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 
 ## Phase 4 — Renderer core and shaders
 
-- [x] Graphics context selection and renderer lifetime in `src/nc_gfx.c`. Desktop GL 3.3 core, GLES 3 and WebGL2 share shader translation.
-- [ ] Finish the **renderer backend abstraction** by moving resource operations and draw submission behind `nc_gfx_*`. These still call GL directly.
-
+- [x] Graphics context selection and lifetime in `src/nc_gl_device.c`. Desktop GL 3.3 core, GLES 3 and WebGL2 share shader translation.
+- [x] **Renderer backend abstraction** through `NcGfxDriver`. The driver handles resource allocation and updates, shaders, targets, draw submission, state and readback. CMake can replace the GL implementation with `NOCTURNE_RENDERER_SOURCE`.
 - [x] **Custom shaders:** `nc_load_shader(vs, fs)` (files and strings), uniform setters, `nc_begin_shader_mode` / `nc_end_shader_mode`, shader hot reload in debug builds.
 - [x] **Render textures** (offscreen targets) with sampleable depth.
 - [x] Window MSAA request and multisampled render textures with automatic color and depth resolve.
@@ -87,7 +87,7 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 - [x] Post-processing helpers (full-screen pass API) and a few shipped effects (bloom, FXAA, vignette, CRT).
 - [x] Desktop window flags, resize and border controls, fullscreen monitor selection at native refresh, DPI queries, icons on X11/Windows, adaptive vsync and letterboxed virtual resolution.
 - [ ] Validate fullscreen switching and high-DPI behavior on multiple physical displays.
-- [ ] **Vulkan, Metal and D3D11 backends** (beyond raylib's scope): better performance and first-class support on Apple and Windows.
+- [ ] **Native Vulkan, Metal and D3D11 backends** (beyond raylib's scope): better performance and first-class support on Apple and Windows.
 - [x] Draw call, triangle and state-change counters (`nc_get_render_stats()`).
 
 **Exit criteria:** a shader-based example (water, CRT, outline) and a render-texture example (minimap, mirror) run on every platform.
@@ -149,7 +149,8 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 
 ## Phase 8 — Input and windowing
 
-- [ ] **Touch and gestures** (tap, drag, pinch, swipe, rotate) on mobile and touch screens.
+- [x] Mobile multitouch with stable contact IDs and primary touch mapped to the left mouse button.
+- [ ] Gesture recognition (tap, drag, pinch, swipe, rotate) and desktop touchscreen input.
 - [ ] Text input with UTF-8, IME support, clipboard, drag-and-drop files.
 - [ ] **Action mapping layer:** bind named actions to keys, buttons, axes and gestures, with runtime rebinding and save/load (`nc_action_pressed("jump")`).
 - [ ] **Gamepad mapping database** (SDL-style), rumble/haptics, gyro, battery, multi-controller local multiplayer helpers.
@@ -230,8 +231,8 @@ Claims have to be measurable.
 ## Suggested order
 
 1. **Phase 2** (license, CI, releases). Cheap and blocks everything else. — Done.
-2. **Phase 3** — Finish Windows and Raspberry Pi validation, direct display support and mobile ports.
-3. **Phase 4** — Complete the graphics abstraction and validate multi-display behavior before adding new backends.
+2. **Phase 3** — Verify Windows graphics, Raspberry Pi scanout and mobile deployment on devices.
+3. **Phase 4** — Validate multi-display behavior and implement additional native graphics drivers.
 4. **Phases 5 and 6** — Build on model loading and animation with PBR, shadows and a character example. Tiled maps and advanced text remain the main 2D gaps.
 
 5. **Phases 7–9** (audio, input, collision).

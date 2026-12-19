@@ -13,7 +13,7 @@
 
     The vendored GLFW and miniaudio sources are NOT included here: they
     stay separate objects (or use `make amalgamation`, which links them
-    into build/libnocturne_all.a for you). The includes must come after
+    into build/<platform>/libnocturne_all.a for you). The includes must come after
     nc_internal.h is first pulled in, which each module does itself.
 
     Order is alphabetical by file name; no module depends on another
@@ -33,6 +33,7 @@
 #include "src/nc_geometry.c"
 #include "src/nc_gfx.c"
 #include "src/nc_gl.c"
+#include "src/nc_gl_device.c"
 #include "src/nc_gltf.c"
 #include "src/nc_image.c"
 #include "src/nc_input.c"

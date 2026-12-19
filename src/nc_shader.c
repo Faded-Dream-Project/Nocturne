@@ -17,6 +17,7 @@
 
 #include "nc_internal.h"
 #include "nc_gl.h"
+#include "nc_gfx.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -178,7 +179,7 @@ static char *nc__read_source(const char *path)
 // Shader API
 //----------------------------------------------------------------------------------
 
-NcShader nc_load_shader(const char *vs_path, const char *fs_path)
+NcShader nc__glop_load_shader(const char *vs_path, const char *fs_path)
 {
     NcShader none = { 0 };
     if (!nc.ready)
@@ -208,7 +209,7 @@ NcShader nc_load_shader(const char *vs_path, const char *fs_path)
     return shader;
 }
 
-NcShader nc_load_shader_from_string(const char *vs_src, const char *fs_src)
+NcShader nc__glop_load_shader_from_string(const char *vs_src, const char *fs_src)
 {
     NcShader none = { 0 };
     if (!nc.ready)
@@ -224,7 +225,7 @@ NcShader nc_load_shader_from_string(const char *vs_src, const char *fs_src)
     return nc__shader_compile(vs_src, fs_src, NULL, NULL);
 }
 
-void nc_unload_shader(NcShader shader)
+void nc__glop_unload_shader(NcShader shader)
 {
     NcShaderInfo *slot = nc__shader_slot(shader);
     if (slot == NULL)
@@ -238,7 +239,7 @@ void nc_unload_shader(NcShader shader)
     memset(slot, 0, sizeof(*slot));
 }
 
-int nc_get_shader_location(NcShader shader, const char *uniform_name)
+int nc__glop_get_shader_location(NcShader shader, const char *uniform_name)
 {
     NcShaderInfo *slot = nc__shader_slot(shader);
     if (slot == NULL || uniform_name == NULL)
@@ -246,11 +247,12 @@ int nc_get_shader_location(NcShader shader, const char *uniform_name)
     return nc_gl.GetUniformLocation(slot->program, uniform_name);
 }
 
-void nc_set_shader_value(NcShader shader, int location, const float *values, int count)
+void nc__glop_set_shader_value(NcShader shader, int location, const float *values, int count)
 {
     NcShaderInfo *slot = nc__shader_slot(shader);
     if (slot == NULL || location < 0 || values == NULL || count < 1 || count > 4)
         return;
+    nc__flush_batch();
     nc_gl.UseProgram(slot->program);
     switch (count)
     {
@@ -259,13 +261,15 @@ void nc_set_shader_value(NcShader shader, int location, const float *values, int
     case 3: nc_gl.Uniform3f(location, values[0], values[1], values[2]); break;
     default: nc_gl.Uniform4f(location, values[0], values[1], values[2], values[3]); break;
     }
+    nc__gl_resume_3d();
 }
 
-void nc_set_shader_value_int(NcShader shader, int location, const int *values, int count)
+void nc__glop_set_shader_value_int(NcShader shader, int location, const int *values, int count)
 {
     NcShaderInfo *slot = nc__shader_slot(shader);
     if (slot == NULL || location < 0 || values == NULL || count < 1 || count > 4)
         return;
+    nc__flush_batch();
     nc_gl.UseProgram(slot->program);
     switch (count)
     {
@@ -274,15 +278,18 @@ void nc_set_shader_value_int(NcShader shader, int location, const int *values, i
     case 3: nc_gl.Uniform3i(location, values[0], values[1], values[2]); break;
     default: nc_gl.Uniform4i(location, values[0], values[1], values[2], values[3]); break;
     }
+    nc__gl_resume_3d();
 }
 
-void nc_set_shader_value_matrix(NcShader shader, int location, NcMat4 matrix)
+void nc__glop_set_shader_value_matrix(NcShader shader, int location, NcMat4 matrix)
 {
     NcShaderInfo *slot = nc__shader_slot(shader);
     if (slot == NULL || location < 0)
         return;
+    nc__flush_batch();
     nc_gl.UseProgram(slot->program);
     nc_gl.UniformMatrix4fv(location, 1, GL_FALSE, matrix.m);
+    nc__gl_resume_3d();
 }
 
 // Rebuild a shader from the files it was loaded from. On failure the old
@@ -321,7 +328,7 @@ static bool nc__shader_reload(NcShaderInfo *slot)
     return true;
 }
 
-bool nc_reload_shader(NcShader shader)
+bool nc__glop_reload_shader(NcShader shader)
 {
     NcShaderInfo *slot = nc__shader_slot(shader);
     if (slot == NULL)
@@ -332,7 +339,7 @@ bool nc_reload_shader(NcShader shader)
     return nc__shader_reload(slot);
 }
 
-void nc_begin_shader_mode(NcShader shader)
+void nc__glop_begin_shader_mode(NcShader shader)
 {
     NcShaderInfo *slot = nc__shader_slot(shader);
     if (slot == NULL)
@@ -357,7 +364,7 @@ void nc_begin_shader_mode(NcShader shader)
     shader_mode_active = true;
 }
 
-void nc_end_shader_mode(void)
+void nc__glop_end_shader_mode(void)
 {
     if (!shader_mode_active)
         return;
@@ -372,7 +379,7 @@ void nc_end_shader_mode(void)
 
 
 
-bool nc_draw_fullscreen_pass(NcTexture source, NcShader shader)
+bool nc__glop_draw_fullscreen_pass(NcTexture source, NcShader shader)
 {
     if (!nc.ready || shader_mode_active || nc__mode3d_active() || !nc__shader_slot(shader) ||
         !source.id || source.width <= 0 || source.height <= 0 || source.id == rt.color ||
@@ -396,14 +403,14 @@ bool nc_draw_fullscreen_pass(NcTexture source, NcShader shader)
     return true;
 }
 
-bool nc__texture_mode_active(void)
+bool nc__glop_texture_mode_active(void)
 {
     return rt.fbo != 0;
 }
 
 // Pixel size of the current render target: the offscreen target when one
 // is bound, else the window framebuffer. Returns true when offscreen.
-bool nc__target_size(int *width, int *height)
+bool nc__glop_target_size(int *width, int *height)
 {
     if (rt.fbo != 0)
     {
@@ -441,7 +448,7 @@ void nc__resolve_target(void)
 
 void nc__restore_target(void)
 {
-    nc_gl.BindFramebuffer(GL_FRAMEBUFFER, rt.msaa_fbo ? rt.msaa_fbo : rt.fbo);
+    nc_gl.BindFramebuffer(GL_FRAMEBUFFER, rt.msaa_fbo ? rt.msaa_fbo : (rt.fbo ? rt.fbo : nc.screen_fbo));
 }
 
 static void nc__add_msaa(NcRenderTexture *target, int samples)
@@ -485,12 +492,12 @@ static void nc__add_msaa(NcRenderTexture *target, int samples)
     memcpy(target->msaa_buffers, buffers, sizeof(buffers));
 }
 
-NcRenderTexture nc_load_render_texture(int width, int height)
+NcRenderTexture nc__glop_load_render_texture(int width, int height)
 {
     return nc_load_render_texture_msaa(width, height, 1);
 }
 
-NcRenderTexture nc_load_render_texture_msaa(int width, int height, int samples)
+NcRenderTexture nc__glop_load_render_texture_msaa(int width, int height, int samples)
 {
     NcRenderTexture target;
     memset(&target, 0, sizeof(target));
@@ -582,7 +589,7 @@ NcRenderTexture nc_load_render_texture_msaa(int width, int height, int samples)
     return target;
 }
 
-void nc_unload_render_texture(NcRenderTexture target)
+void nc__glop_unload_render_texture(NcRenderTexture target)
 {
     // Without a GL context the objects are already gone with the window;
     // calling into GL with no context can crash some drivers.
@@ -601,7 +608,7 @@ void nc_unload_render_texture(NcRenderTexture target)
     nc_gl.DeleteTextures(1, &target.depth.id);
 }
 
-void nc_begin_texture_mode(NcRenderTexture target)
+void nc__glop_begin_texture_mode(NcRenderTexture target)
 {
     if (!nc.ready || target.id == 0)
         return;
@@ -628,14 +635,14 @@ void nc_begin_texture_mode(NcRenderTexture target)
     nc__draw2d_set_default_size(target.width, target.height, true);
 }
 
-void nc_end_texture_mode(void)
+void nc__glop_end_texture_mode(void)
 {
     if (rt.fbo == 0)
         return;
 
     nc__flush_batch(); // draw what is queued into the target first
     nc__resolve_target();
-    nc_gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+    nc_gl.BindFramebuffer(GL_FRAMEBUFFER, nc.screen_fbo);
     memset(&rt, 0, sizeof(rt));
 
     nc_gl.Viewport(0, 0, nc.fb_width, nc.fb_height);
@@ -646,7 +653,7 @@ void nc_end_texture_mode(void)
 // Render stats
 //----------------------------------------------------------------------------------
 
-NcRenderStats nc_get_render_stats(void)
+NcRenderStats nc__glop_get_render_stats(void)
 {
     NcRenderStats out;
     out.draw_calls = nc__stats.draw_calls;
@@ -656,7 +663,7 @@ NcRenderStats nc_get_render_stats(void)
     return out;
 }
 
-bool nc_set_shader_cubemap(NcShader shader, int location, NcCubemap cubemap)
+bool nc__glop_set_shader_cubemap(NcShader shader, int location, NcCubemap cubemap)
 {
     if (!nc.ready || !nc__shader_slot(shader) || location < 0 || !cubemap.id ||
         !nc_gl.IsTexture(cubemap.id) || nc__mode3d_active())
@@ -672,7 +679,7 @@ bool nc_set_shader_cubemap(NcShader shader, int location, NcCubemap cubemap)
 
 // Reconstruct the camera ray at each pixel. This keeps the background
 // infinitely distant and leaves the depth buffer untouched.
-bool nc_draw_skybox(NcCubemap sky, NcCamera3D camera)
+bool nc__glop_draw_skybox(NcCubemap sky, NcCamera3D camera)
 {
     if (!nc.ready || !sky.id || !nc_gl.IsTexture(sky.id) || shader_mode_active ||
         nc__mode3d_active() || camera.projection != NC_CAMERA_PERSPECTIVE)

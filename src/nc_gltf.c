@@ -99,18 +99,9 @@ static NcTexture nc__gltf_texture(NcGltfScene *scene, const char *path, cgltf_te
     if (!tex->id)
         return *tex;
     const cgltf_sampler *sampler = source->sampler;
-    nc_gl.BindTexture(GL_TEXTURE_2D, tex->id);
-    nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, sampler ? sampler->wrap_s : GL_REPEAT);
-    nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, sampler ? sampler->wrap_t : GL_REPEAT);
-    if (sampler)
-    {
-        if (sampler->mag_filter == cgltf_filter_type_nearest)
-            nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        int filter = sampler->min_filter;
-        if (filter == GL_LINEAR || filter == GL_NEAREST ||
-            (filter >= 0x2700 && filter <= 0x2703 && nc_generate_texture_mipmaps(tex)))
-            nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
-    }
+    // glTF defines numeric sampler values, including repeat (10497).
+    nc__gfx_sampler(*tex, sampler ? sampler->wrap_s : 10497, sampler ? sampler->wrap_t : 10497,
+                    sampler ? sampler->min_filter : 0, sampler ? sampler->mag_filter : 0);
     return *tex;
 }
 
@@ -185,12 +176,9 @@ static bool nc__gltf_weights(NcGltfPart *part, const cgltf_primitive *p, int cou
         for (int j = 0; j < 4; j++)
             a[4+j] /= sum;
     }
-    nc_gl.GenBuffers(1, &part->weights);
+    part->weights = nc__gfx_buffer(attributes, (size_t)count * 8 * sizeof(float), false);
     if (!part->weights)
         goto fail;
-    nc_gl.BindBuffer(GL_ARRAY_BUFFER, part->weights);
-    nc_gl.BufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)count * 8 * sizeof(float)),
-                     attributes, GL_STATIC_DRAW);
     free(attributes);
     return true;
 fail:
@@ -277,7 +265,7 @@ void nc__free_gltf(NcModel model)
     if (nc.ready)
         for (int i = 0; i < model.mesh_count; i++)
             if (scene->parts[i].weights)
-                nc_gl.DeleteBuffers(1, &scene->parts[i].weights);
+                nc__gfx_free_buffer(scene->parts[i].weights);
     free(scene->textures);
     free(scene->parts);
     free(scene->cameras);

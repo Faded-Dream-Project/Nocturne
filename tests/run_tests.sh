@@ -9,10 +9,12 @@
 # Usage: run_tests.sh [build-dir] [single-test-name]
 #
 # Set NC_TEST_WRAPPER to run every test through a command, e.g.:
-#   NC_TEST_WRAPPER="valgrind --error-exitcode=99" bash tests/run_tests.sh build
+#   NC_TEST_WRAPPER="valgrind --error-exitcode=99" bash tests/run_tests.sh
 set -u
 
-BUILD="${1:-build}"
+platform=linux
+if [[ $(uname -s) == Darwin ]]; then platform=macos; fi
+BUILD="${1:-build/$platform}"
 ONLY="${2:-}"
 cd "$(dirname "$0")/.."
 

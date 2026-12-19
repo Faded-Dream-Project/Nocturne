@@ -15,8 +15,12 @@ Nocturne is under active development in phases (the full plan is the
 |---|---|---|
 | 1 | Foundation: window/input/timing, 2D drawing, audio, gamepads, 3D, images, examples and docs | **done** |
 | 2 | Make it usable by others: zlib license, CI on every push (gcc/clang, sanitizers, valgrind, CMake), install support (pkg-config + `find_package`), amalgamation build, release pipeline | **done** |
-| 3 | Platforms: Windows (MinGW and MSVC), web (Emscripten/WebGL2), macOS (Cocoa/NSGL), Linux X11 + Wayland in one binary, software rendering without a GPU — all in CI | **in progress** — mobile pending |
-| 4 | Renderer core and shaders: custom shaders with hot reload, render textures with depth, render statistics | **in progress** — backend abstraction and automatic batching pending |
+| 3 | Desktop, browser, Android NativeActivity, iOS UIKit, Linux DRM/KMS and Mesa software rendering | **implemented** |
+| 4 | Renderer interface, GL/GLES/WebGL2 driver, shaders, render targets, automatic mesh and particle batching, render stats | **implemented** |
+
+Display and touchscreen input work on a physical Android device with the
+debug APK. The [roadmap](docs/roadmap.md) tracks remaining checks for
+mobile lifecycle events, iOS builds and direct display output.
 
 The public API is the single header `nocturne.h` — everything Nocturne offers
 is declared there, documented inline.
@@ -50,23 +54,33 @@ int main(void)
 | Thing | Style | Examples |
 |---|---|---|
 | Types | `NcXxx` | `NcColor`, `NcVec2`, `NcKey` |
-| Functions | `nc_xxx` | `nc_open_window`, `nc_draw_circle` (later) |
+| Functions | `nc_xxx` | `nc_open_window`, `nc_draw_circle` |
 | Queries | `nc_get_xxx` | `nc_get_fps`, `nc_get_mouse_x` |
 | Setters | `nc_set_xxx` | `nc_set_target_fps`, `nc_set_window_title` |
 | Constants / enums | `NC_XXX` | `NC_KEY_A`, `NC_MOUSE_BUTTON_LEFT`, `NC_NOCTURNE` |
 
 ## Building
 
-One command builds the library and all examples:
+Run `make` from the repository root. On Linux it builds the library and
+all examples for Linux and Windows when MinGW is installed. Without MinGW,
+it builds Linux and prints the package name you need for Windows.
+
+| Command | Output |
+|---|---|
+| `make linux` | `build/linux/libnocturne.a` and `build/linux/examples/` |
+| `make windows` | `build/windows/libnocturne.a` and `build/windows/examples/*.exe` |
+| `make android` | `build/android/examples/19_touch-arm64-v8a-debug.apk` |
+| `make web` | `build/web/index.html` and the browser examples |
+| `make clean` | Removes the generated `build/` directory |
+
+The same C files in `examples/` build for each platform. Run `make help`
+for more targets or use `make V=1` to see compiler commands. `./build.sh`
+runs Make in parallel.
+
+For both desktop targets on Debian or Ubuntu, install the following packages.
 
 ```sh
-./build.sh        # or just: make
-```
-
-Requirements on Debian/Ubuntu (everything else is vendored):
-
-```sh
-sudo apt install build-essential \
+sudo apt install build-essential gcc-mingw-w64-x86-64 \
      libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev \
      libxi-dev libxkbcommon-dev libwayland-dev
 ```
@@ -81,7 +95,7 @@ suite against each of them separately.
 A CMake build is also provided for other setups:
 
 ```sh
-cmake -B build && cmake --build build
+cmake -S . -B build/cmake && cmake --build build/cmake
 ```
 
 ### Choosing a graphics profile
@@ -91,16 +105,95 @@ with EGL and OpenGL ES 3, including ARM boards with a desktop session,
 can use the same shaders and rendering API as the WebGL2 build.
 
 ```sh
-make GRAPHICS=gles3 all check  # build-gles3/
-make GRAPHICS=gl33 all check   # build-gl33/
+make linux GRAPHICS=gles3  # build/linux/gles3/
+make linux GRAPHICS=gl33   # build/linux/gl33/
 ```
 
 With CMake, configure a separate build directory with
 `-DNOCTURNE_GRAPHICS=gles3` or `-DNOCTURNE_GRAPHICS=gl33`.
-The GLES path needs a running X11 or Wayland session and the driver's
-EGL and GLES libraries. Direct DRM/KMS display output is pending.
+The windowed GLES path uses X11 or Wayland with EGL and GLES libraries.
+For a direct display, use the [DRM/KMS build](#direct-linux-display).
 See examples 02–04 for window controls, blending and texture sampling,
 and example 16 for multisampled offscreen rendering.
+
+### Direct Linux display
+
+Use this target on a Linux console with a connected monitor and a GBM
+driver. It builds without X11, Wayland or desktop GLFW libraries.
+
+```sh
+sudo apt install cmake pkg-config libdrm-dev libgbm-dev libegl-dev
+cmake -S . -B build/kms -DNOCTURNE_KMS=ON
+cmake --build build/kms --parallel
+```
+
+The executable is `build/kms/nocturne_game`. It needs DRM master access
+and permission to read input devices. Set `NC_DRM_DEVICE=/dev/dri/card1`
+to select a particular card. The host chooses a matching display mode
+or the preferred mode and restores the previous CRTC on shutdown.
+
+### Building for Android
+
+On Debian 13 with the non-free repository enabled, install the tools once
+for the whole system. ADB is optional for building.
+
+```sh
+doas apt install make cmake ninja-build python3 openjdk-21-jdk adb \
+    google-android-platform-35-installer \
+    google-android-build-tools-35.0.0-installer \
+    google-android-ndk-r27c-installer
+```
+
+The build finds `/usr/lib/android-sdk` and Debian's active
+`/usr/lib/android-ndk` automatically. No environment setup is needed.
+
+```sh
+make android                              # ARM64 touch example
+make android GAME=examples/01_hello_window.c
+make android GAME=game.c ABI=x86_64       # x86-64 emulator
+```
+
+Each invocation packages one game. Example APKs go in `build/android/examples/`
+and other games go in `build/android/`. The filename includes the game name
+and ABI. The default uses ARM64, GLES 3 and Android API 24 or newer.
+
+To install the touch example on a connected device with USB debugging enabled, run
+
+```sh
+adb install -r build/android/examples/19_touch-arm64-v8a-debug.apk
+```
+
+Debug builds reuse `~/.android/nocturne-debug.keystore` across clean builds.
+The first build copies your old project key if one exists. Use a separate
+signing key for releases.
+
+For unsigned output run `python3 platform/android/build.py`. The helper
+accepts `--game`, `--abi`, `--tools`, `--sdk`, `--ndk` and `--debug-sign`.
+Explicit paths take priority over `ANDROID_HOME` and `ANDROID_NDK_HOME`.
+For other SDK installations without an explicit NDK path, the helper
+selects the highest numbered installed NDK in the SDK's `ndk/` directory.
+Switching a cached toolchain uses CMake 3.24 or newer.
+
+### Building for iOS
+
+On a Mac with Xcode and an installed iOS simulator SDK, run
+
+```sh
+cmake -S . -B build/ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS \
+  -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+cmake --build build/ios --config Release --target nocturne_game -- CODE_SIGNING_ALLOWED=NO
+```
+
+For devices, configure a separate directory with `-DCMAKE_OSX_SYSROOT=iphoneos`
+and configure signing in Xcode. UIKit manages the window and touch events.
+Native GLES 3 is the default. To use Metal through ANGLE, supply
+`-DNOCTURNE_ANGLE_ROOT=/path/to/ios-angle` with EGL headers in `include/`
+and matching iOS libraries in `lib/`. See [native hosts](docs/API.md#native-hosts)
+for the lifecycle contract and limitations.
+
+The three native targets default to [example 19](examples/19_touch.c).
+CMake accepts `-DNOCTURNE_GAME=/absolute/path/to/game.c`. Mobile games
+use `int main(void)` with the same loop shown in Quick start.
 
 ### Building on Windows with MSVC
 
@@ -108,16 +201,16 @@ Use Visual Studio 2022 with the Desktop development with C++ workload,
 a Windows SDK and CMake 3.21 or newer. From the repository root, run
 
 ```powershell
-cmake -S . -B build-msvc -G "Visual Studio 17 2022" -A x64
-cmake --build build-msvc --config Release --parallel
-.\build-msvc\examples\Release\01_hello_window.exe
-ctest --test-dir build-msvc -C Release --output-on-failure
+cmake -S . -B build/msvc -G "Visual Studio 17 2022" -A x64
+cmake --build build/msvc --config Release --parallel
+.\build\msvc\examples\Release\01_hello_window.exe
+ctest --test-dir build/msvc -C Release --output-on-failure
 ```
 
-The static library is `build-msvc/Release/nocturne.lib`. MSVC uses C11
+The static library is `build/msvc/Release/nocturne.lib`. MSVC uses C11
 mode for the library's C99 syntax. To install the library, header and
 `Nocturne::nocturne` CMake target, run
-`cmake --install build-msvc --config Release --prefix build-install`.
+`cmake --install build/msvc --config Release --prefix build/internal/install`.
 
 The graphics tests need a desktop with OpenGL 2.1. The Windows CI job
 builds all examples and tests and runs the audio suite, which can run
@@ -125,17 +218,8 @@ without a display or audio device.
 
 ### Cross-compiling for Windows (from Linux)
 
-With MinGW-w64 installed, one target produces the library, every example
-and the test programs as static Windows (Win32/WGL) executables:
-
-```sh
-sudo apt install gcc-mingw-w64-x86-64   # Debian/Ubuntu
-make windows
-```
-
-Outputs land in `build-windows/` (`*.exe`, linked fully static: no MinGW
-runtime DLLs need to ship with the game). The same build runs in CI on
-every push.
+Run `make windows` to build only Windows binaries. The examples in
+`build/windows/examples/` link statically and need no MinGW runtime DLLs.
 
 ### Building for the browser (Emscripten)
 
@@ -145,7 +229,7 @@ pages:
 
 ```sh
 make web
-python3 -m http.server -d build-web   # then open http://localhost:8000
+python3 -m http.server -d build/web   # then open http://localhost:8000
 ```
 
 The same example source compiles for desktop and web unchanged: the
@@ -171,12 +255,8 @@ Universal (Apple Silicon + Intel) builds work by passing both arches:
 make CFLAGS='-arch arm64 -arch x86_64'
 ```
 
-Outputs land in `build/` (`build-cmake/` for CMake):
-
-- `build/libnocturne.a` — the library, bundling the vendored dependencies
-- `build/libnocturne_all.a` — the same, with all Nocturne code as one
-  translation unit (`make amalgamation`; see `nocturne_all.c`)
-- `build/examples/*` — one runnable example per feature
+The library and examples go in `build/macos/`. Use `make amalgamation`
+to build `libnocturne_all.a` from a single Nocturne translation unit.
 
 ### Installing and using in your game
 
@@ -233,20 +313,15 @@ containers and old hardware (see `docs/API.md`).
 | `examples/16_render_texture.c` | offscreen targets, minimaps, mirrors, 2D+3D in one target |
 | `examples/17_particles.c` | automatically batched 3D fountain, bursts, presets and 2D cursor trail |
 | `examples/18_split_screen.c` | split-screen cameras, sprite animation, timers and tween sequences |
+| `examples/19_touch.c` | mobile multitouch, lifecycle callbacks and desktop mouse fallback |
 
 Each is built by `make` and prints its own instructions. `docs/API.md` is the
 full API tour.
 
-## Testing
-
-`make check` runs the test programs in `tests/` — over 190 checks covering the
-window/loop machinery, pixel-verified 2D and 3D rendering (framebuffer
-readback), audio state machines and input guards. Tests need a display; the
-runner starts Xvfb automatically when `$DISPLAY` is unset (install `xvfb`).
-
 ## Project layout
 
 ```
+build/              generated files by platform, including internal build caches
 nocturne.h          single public header (the whole API)
 src/                library implementation, one module per file
   nc_core.c         lifecycle, main loop, timing, logging
@@ -254,7 +329,9 @@ src/                library implementation, one module per file
   nc_input.c        keyboard/mouse state
   nc_gamepad.c      gamepad state
   nc_post.c         fullscreen post-processing shaders
-  nc_gfx.c          graphics profile selection and renderer lifetime
+  nc_gfx.c          renderer dispatch and shared drawing helpers
+  nc_gfx_api.h      internal graphics driver operations
+  nc_gl_device.c    GL context selection, device resources and lifetime
   nc_gl.[ch]        internal GL declarations + loader (no system GL headers)
   nc_draw2d.c       batched 2D renderer, textures, sprites, camera2d
   nc_shapes2d.c     shape primitives
@@ -262,29 +339,34 @@ src/                library implementation, one module per file
   nc_audio.c        sounds and music (miniaudio)
   nc_draw3d.c       3D shader, camera3d, primitives, lighting
   nc_mesh.c         mesh generation + OBJ loading
+  nc_gltf.c         glTF/GLB scenes, animation, skinning and root motion
+  nc_particles.c    2D and 3D emitters
+  nc_animation.c    atlases, sprite animation, tiled and nine-patch drawing
   nc_math.c         vector/matrix/color helpers
   nc_image.c        images, screen capture, screenshots
   nc_texture.c      texture upload/filtering
+platform/           native Android, iOS and direct Linux display hosts
 examples/           one small program per feature
 tests/              headless-testable checks (run with `make check`)
 docs/API.md         full API tour
 docs/CODE_STYLE.md  the code style the project follows
 docs/roadmap.md     project roadmap: phases, targets, risks
 nocturne_all.c      single-translation-unit build of the whole library
-third_party/        vendored GLFW, stb, miniaudio — see third_party/README.md
+third_party/        vendored GLFW, stb, miniaudio and cgltf — see third_party/README.md
 ```
 
 ## Dependencies
 
-Only three small, well-known libraries, all vendored in `third_party/` with
+Four libraries are vendored in `third_party/` with
 their licenses (see `third_party/README.md` for versions and links):
 
 - **GLFW** (zlib) — windowing, context and input platform layer
 - **stb** (public domain) — image decoding, font baking, OGG decoding
 - **miniaudio** (MIT-0) — audio device, decoding, mixing
+- **cgltf** (MIT) — glTF and GLB parsing
 
-OpenGL functions are loaded by Nocturne itself; no GL headers or loader
-library are needed on the build machine.
+Nocturne resolves OpenGL functions itself. Native targets also use the
+platform SDKs and display libraries listed above.
 
 ## Roadmap
 

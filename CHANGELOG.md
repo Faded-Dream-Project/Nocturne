@@ -10,6 +10,22 @@ explicitly so FDGP games can migrate in small steps.
 
 ## [Unreleased]
 
+### Builds
+
+- Group generated files under `build/` by platform. On Linux, `make` also
+  builds Windows examples when MinGW is available.
+- Name APKs by game and ABI and preserve the Android debug key across clean builds.
+
+### Native platforms and renderer interface
+
+- Android NativeActivity host and APK packaging, an iOS UIKit host with
+  EAGL or optional ANGLE Metal, and a DRM/KMS host for direct Linux output.
+- Touch contact queries, game-thread lifecycle callbacks, audio suspension
+  and a portable touch example.
+- Replaceable graphics dispatch for resources, targets, state and draw
+  submission. Shader uniform changes flush pending draws, and the 3D grid
+  contributes to render statistics.
+
 ### Added (Phases 4 and 6)
 
 - Editable particle presets, with save and reload controls in example 17.

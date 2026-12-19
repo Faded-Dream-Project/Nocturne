@@ -1,5 +1,6 @@
-# build outputs (build/, build-cmake/, build-amalg/, build-asan/, ...)
+# Generated output and local signing keys
 build*/
+*.keystore
 
 # sandbox-only local prefixes
 tools/

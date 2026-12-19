@@ -1,100 +1,385 @@
-/*
-    nc_gfx.c - graphics context selection and lifetime. Keep platform
-    hints and profile-specific state out of the main loop.
-*/
-
+/* Backend-independent entry points and CPU-side draw helpers. */
 #include "nc_internal.h"
+#include "nc_gfx.h"
 
-#ifdef NC_GL33
-static GLuint vertex_array;
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+// Select a complete driver at link time. No mutable dispatch during a frame.
+#ifndef NC_GFX_DRIVER
+#define NC_GFX_DRIVER nc__opengl
 #endif
+extern const NcGfxDriver NC_GFX_DRIVER;
 
-void nc__gfx_window_hints(void)
-{
-#if defined(NC_GLES3) && !defined(__EMSCRIPTEN__)
-    glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
-    glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_ES_API);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
-#elif defined(NC_GL33)
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
-#endif
-}
+#define NC_CMD(field, name, params, args) void name params { NC_GFX_DRIVER.field args; }
+#define NC_QUERY(type, field, name, params, args) type name params { return NC_GFX_DRIVER.field args; }
+#include "nc_gfx_api.h"
+#undef NC_QUERY
+#undef NC_CMD
 
-bool nc__gfx_init(void)
+NcModel nc_load_model(const char *path)
 {
-    if (!nc__gl_load())
-        return false;
-#ifdef NC_GL33
-    // Core GL requires a VAO even when every draw specifies its own layout.
-    nc_gl.GenVertexArrays(1, &vertex_array);
-    if (!vertex_array)
-        return false;
-    nc_gl.BindVertexArray(vertex_array);
-#endif
-    if (!nc__draw2d_init() || !nc__draw3d_init())
-        return false;
-    nc__shader_init();
-    return true;
-}
+    NcModel model = {0};
+    if (!nc.ready || !path)
+        return model;
+    const char *ext = strrchr(path, '.');
+    if (ext && (!strcmp(ext, ".gltf") || !strcmp(ext, ".glb") ||
+                !strcmp(ext, ".GLTF") || !strcmp(ext, ".GLB")))
+        return nc__load_gltf(path);
+    model = nc__load_obj_model(path);
+    if (!model.mesh_count || model.mesh_textures)
+        return model;
 
-void nc__gfx_shutdown(void)
-{
-    nc__flush_batch();
-    nc__shader_shutdown();
-    nc__draw3d_shutdown();
-    nc__draw2d_shutdown();
-    nc__stats_reset();
-#ifdef NC_GL33
-    if (vertex_array)
-        nc_gl.DeleteVertexArrays(1, &vertex_array);
-    vertex_array = 0;
-#endif
-}
+    // Same name with .png next to the obj becomes the material, if present.
+    char png[1024];
+    snprintf(png, sizeof(png), "%s", path);
+    size_t len = strlen(png);
+    const char *dot = strrchr(png, '.');
+    if (dot != NULL && (size_t)(dot - png) + 4 < sizeof(png))
+        snprintf((char *)dot, sizeof(png) - (size_t)(dot - png), ".png");
+    else if (len + 4 < sizeof(png))
+        snprintf(png + len, sizeof(png) - len, ".png");
 
-// Window masks use the default framebuffer's stencil attachment. Keep
-// every draw ordered relative to mask changes, including batched 2D.
-static bool nc__has_stencil(void)
-{
-    if (!nc.ready || nc__texture_mode_active())
-        return false;
-    GLint bits = 0;
-#ifdef NC_GL33
-    nc_gl.GetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_STENCIL,
-                                              GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE, &bits);
-#else
-    nc_gl.GetIntegerv(GL_STENCIL_BITS, &bits);
-#endif
-    return bits >= 8;
-}
-
-bool nc_clear_stencil(void)
-{
-    if (!nc__has_stencil())
-        return false;
-    nc__flush_batch();
-    nc_gl.StencilMask(0xff);
-    nc_gl.Clear(GL_STENCIL_BUFFER_BIT);
-    return true;
-}
-
-bool nc_set_stencil_mode(NcStencilMode mode, unsigned char reference)
-{
-    if ((unsigned)mode > NC_STENCIL_NOT_EQUAL || !nc__has_stencil())
-        return false;
-    nc__flush_batch();
-    if (mode == NC_STENCIL_OFF)
+    FILE *f = fopen(png, "rb");
+    if (f != NULL)
     {
-        nc_gl.Disable(GL_STENCIL_TEST);
-        return true;
+        fclose(f);
+        model.material = nc_load_texture(png);
     }
-    nc_gl.Enable(GL_STENCIL_TEST);
-    bool write = mode == NC_STENCIL_WRITE;
-    GLenum test = mode == NC_STENCIL_EQUAL ? GL_EQUAL : GL_NOTEQUAL;
-    nc_gl.StencilFunc(write ? GL_ALWAYS : test, reference, 0xff);
-    nc_gl.StencilOp(GL_KEEP, GL_KEEP, write ? GL_REPLACE : GL_KEEP);
-    return true;
+
+    return model;
+}
+
+void nc_unload_model(NcModel model)
+{
+    if (model.scene)
+        nc__free_gltf(model);
+    for (int i = 0; i < model.mesh_count; i++)
+    {
+        if (model.mesh_textures)
+            nc_unload_texture(model.mesh_textures[i]);
+        if (model.meshes)
+            nc_unload_mesh(model.meshes[i]);
+    }
+    free(model.mesh_textures);
+    free(model.meshes);
+    if (model.material.id != 0)
+        nc_unload_texture(model.material);
+}
+
+void nc_draw_model(NcModel model, NcVec3 position, float scale, NcColor tint)
+{
+    NcMat4 m = nc_mat4_translate(position.x, position.y, position.z);
+    m = nc_mat4_multiply(m, nc_mat4_scale(scale, scale, scale));
+    if (model.scene)
+        nc__draw_gltf(model, m, tint);
+    else if (model.meshes)
+        for (int i = 0; i < model.mesh_count; i++)
+        {
+            NcTexture texture = model.mesh_textures ? model.mesh_textures[i] : model.material;
+            nc__draw_mesh(&model.meshes[i], m, texture.id, tint, false);
+        }
+}
+
+void nc_draw_model_ex(NcModel model, NcVec3 position, NcVec3 rotation_deg,
+                      float scale, NcColor tint)
+{
+    NcMat4 m = nc_mat4_translate(position.x, position.y, position.z);
+    m = nc_mat4_multiply(m, nc_mat4_rotate_x(rotation_deg.x));
+    m = nc_mat4_multiply(m, nc_mat4_rotate_y(rotation_deg.y));
+    m = nc_mat4_multiply(m, nc_mat4_rotate_z(rotation_deg.z));
+    m = nc_mat4_multiply(m, nc_mat4_scale(scale, scale, scale));
+    if (model.scene)
+        nc__draw_gltf(model, m, tint);
+    else if (model.meshes)
+        for (int i = 0; i < model.mesh_count; i++)
+        {
+            NcTexture texture = model.mesh_textures ? model.mesh_textures[i] : model.material;
+            nc__draw_mesh(&model.meshes[i], m, texture.id, tint, false);
+        }
+}
+
+
+NcTexture nc_load_texture(const char *path)
+{
+    NcTexture tex = {0};
+    if (!nc.ready)
+    {
+        nc_log(NC_LOG_ERROR, "nc_load_texture: no window is open");
+        return tex;
+    }
+
+    NcImage img = nc_load_image(path);
+    if (img.pixels == NULL)
+        return tex;
+
+    tex = nc_load_texture_from_image(img);
+    nc_unload_image(img);
+    return tex;
+}
+
+NcTexture nc_load_texture_from_image(NcImage image)
+{
+    NcTexture tex = {0};
+    if (!nc.ready || image.pixels == NULL || image.width <= 0 || image.height <= 0)
+        return tex;
+
+    tex.id = nc__upload_texture_rgba(image.pixels, image.width, image.height, NC_FILTER_LINEAR);
+    tex.width = image.width;
+    tex.height = image.height;
+    tex.mipmaps = 1;
+    tex.format = NC_PIXELFORMAT_RGBA8;
+    return tex;
+}
+
+
+NcVertex2D nc__vert(float x, float y, NcColor color, float u, float v)
+{
+    NcVertex2D out;
+    out.x = x;
+    out.y = y;
+    out.r = color.r / 255.0f;
+    out.g = color.g / 255.0f;
+    out.b = color.b / 255.0f;
+    out.a = color.a / 255.0f;
+    out.u = u;
+    out.v = v;
+    return out;
+}
+
+
+static void nc__draw_tex_quad(NcTexture texture, NcRect src, NcRect dest,
+                              NcVec2 pivot, float rotation_deg, NcColor tint)
+{
+    if (texture.id == 0)
+        return;
+
+    if (src.width <= 0.0f || src.height <= 0.0f)
+    {
+        src.x = 0.0f;
+        src.y = 0.0f;
+        src.width = (float)texture.width;
+        src.height = (float)texture.height;
+    }
+
+    float tw = (float)texture.width;
+    float th = (float)texture.height;
+    float u0 = src.x / tw;
+    float v0 = src.y / th;
+    float u1 = (src.x + src.width) / tw;
+    float v1 = (src.y + src.height) / th;
+    if (dest.width < 0.0f)
+    {
+        float t = u0; u0 = u1; u1 = t; // horizontal flip
+    }
+    if (dest.height < 0.0f)
+    {
+        float t = v0; v0 = v1; v1 = t; // vertical flip
+    }
+
+    float rad = rotation_deg * ((float)NC_PI_INTERNAL / 180.0f);
+    float c = cosf(rad), s = sinf(rad);
+
+    // Rotate each destination corner around the pivot, then translate.
+    NcVertex2D v[4];
+    const float corners[4][2] = {
+        { 0.0f, 0.0f },
+        { dest.width, 0.0f },
+        { dest.width, dest.height },
+        { 0.0f, dest.height },
+    };
+    const float uvs[4][2] = {
+        { u0, v0 }, { u1, v0 }, { u1, v1 }, { u0, v1 },
+    };
+    for (int i = 0; i < 4; i++)
+    {
+        float lx = corners[i][0] - pivot.x;
+        float ly = corners[i][1] - pivot.y;
+        v[i] = nc__vert(dest.x + pivot.x + lx * c - ly * s,
+                        dest.y + pivot.y + lx * s + ly * c,
+                        tint, uvs[i][0], uvs[i][1]);
+    }
+    nc__batch_quad(texture.id, v);
+}
+
+
+void nc_draw_texture(NcTexture texture, float x, float y, NcColor tint)
+{
+    NcRect src = { 0.0f, 0.0f, 0.0f, 0.0f };
+    NcRect dest = { x, y, (float)texture.width, (float)texture.height };
+    NcVec2 pivot = { 0.0f, 0.0f };
+    nc__draw_tex_quad(texture, src, dest, pivot, 0.0f, tint);
+}
+
+void nc_draw_texture_rec(NcTexture texture, NcRect source, float x, float y, NcColor tint)
+{
+    NcRect dest;
+    if (source.width <= 0.0f || source.height <= 0.0f)
+    {
+        // Whole texture at its natural size.
+        dest.x = x;
+        dest.y = y;
+        dest.width = (float)texture.width;
+        dest.height = (float)texture.height;
+    }
+    else
+    {
+        dest.x = x;
+        dest.y = y;
+        dest.width = source.width;
+        dest.height = source.height;
+    }
+    NcVec2 pivot = { 0.0f, 0.0f };
+    nc__draw_tex_quad(texture, source, dest, pivot, 0.0f, tint);
+}
+
+void nc_draw_texture_pro(NcTexture texture, NcRect source, NcRect dest,
+                         NcVec2 pivot, float rotation_deg, NcColor tint)
+{
+    nc__draw_tex_quad(texture, source, dest, pivot, rotation_deg, tint);
+}
+
+NcSprite nc_make_sprite(NcTexture texture, NcRect source, NcVec2 pivot)
+{
+    NcSprite sprite;
+    sprite.texture = texture;
+    sprite.source = source;
+    sprite.pivot = pivot;
+    return sprite;
+}
+
+NcSprite nc_load_sprite(const char *path)
+{
+    NcSprite sprite;
+    sprite.texture = nc_load_texture(path);
+    sprite.source.x = 0.0f;
+    sprite.source.y = 0.0f;
+    sprite.source.width = (float)sprite.texture.width;
+    sprite.source.height = (float)sprite.texture.height;
+    sprite.pivot.x = sprite.source.width * 0.5f;
+    sprite.pivot.y = sprite.source.height * 0.5f;
+    return sprite;
+}
+
+void nc_draw_sprite(NcSprite sprite, float x, float y,
+                    float rotation_deg, float scale, NcColor tint)
+{
+    if (sprite.texture.id == 0)
+        return;
+    if (scale == 0.0f)
+        scale = 1.0f;
+
+    // A zeroed source means "the whole texture"; resolve it first so the
+    // destination size is correct.
+    NcRect src = sprite.source;
+    if (src.width <= 0.0f || src.height <= 0.0f)
+    {
+        src.x = 0.0f;
+        src.y = 0.0f;
+        src.width = (float)sprite.texture.width;
+        src.height = (float)sprite.texture.height;
+    }
+
+    NcRect dest;
+    dest.x = x - sprite.pivot.x * scale;
+    dest.y = y - sprite.pivot.y * scale;
+    dest.width = src.width * scale;
+    dest.height = src.height * scale;
+
+    NcVec2 pivot = { sprite.pivot.x * scale, sprite.pivot.y * scale };
+    nc__draw_tex_quad(sprite.texture, src, dest, pivot, rotation_deg, tint);
+}
+
+void nc_draw_mesh(NcMesh mesh, NcMat4 transform, NcTexture texture, NcColor tint)
+{
+    if (mesh.ibo && mesh.index_count > 0)
+        nc__draw_mesh(&mesh, transform, texture.id, tint, false);
+}
+
+NcLight nc_make_directional_light(NcVec3 direction, NcColor color)
+{
+    NcLight light;
+    memset(&light, 0, sizeof(light));
+    light.enabled = true;
+    light.type = NC_LIGHT_DIRECTIONAL;
+    light.direction = direction;
+    light.color = color;
+    return light;
+}
+
+NcLight nc_make_point_light(NcVec3 position, NcColor color, float range)
+{
+    NcLight light;
+    memset(&light, 0, sizeof(light));
+    light.enabled = true;
+    light.type = NC_LIGHT_POINT;
+    light.position = position;
+    light.color = color;
+    light.range = range;
+    return light;
+}
+
+NcVec2 nc_screen_to_world2d(NcCamera2D camera, NcVec2 screen)
+{
+    if (!isfinite(camera.zoom) || camera.zoom == 0)
+        return camera.target;
+    // Inverse of the transform nc_begin_mode2d sets up.
+    NcVec2 d = { (screen.x - camera.offset.x) / camera.zoom,
+                 (screen.y - camera.offset.y) / camera.zoom };
+
+    float rad = camera.rotation * ((float)NC_PI_INTERNAL / 180.0f);
+    float c = cosf(rad), s = sinf(rad);
+
+    NcVec2 world;
+    world.x = camera.target.x + d.x * c - d.y * s;
+    world.y = camera.target.y + d.x * s + d.y * c;
+    return world;
+}
+
+NcMat4 nc__projection3d(NcCamera3D camera, float aspect)
+{
+    NcMat4 proj;
+    if (camera.projection == NC_CAMERA_ORTHOGRAPHIC)
+    {
+        float dist = nc_vec3_length(nc_vec3_sub(camera.position, camera.target));
+        if (dist < 0.0001f)
+            dist = 1.0f;
+        proj = nc_mat4_ortho(-dist * aspect, dist * aspect, -dist, dist, 0.1f, 1000.0f);
+    }
+    else
+    {
+        if (camera.fov_y <= 0.0f)
+            camera.fov_y = 60.0f;
+        proj = nc_mat4_perspective(camera.fov_y, aspect, 0.1f, 1000.0f);
+    }
+    return proj;
+}
+
+NcVec2 nc_world_to_screen3d(NcCamera3D camera, NcVec3 world)
+{
+    NcVec2 out = { -1.0f, -1.0f };
+    if (!nc.ready)
+        return out;
+
+    int target_w = nc.window_width;
+    int target_h = nc.window_height;
+    if (nc__texture_mode_active())
+        nc__target_size(&target_w, &target_h);
+    float aspect = (target_h > 0) ? (float)target_w / (float)target_h : 1.0f;
+    NcMat4 proj = nc__projection3d(camera, aspect);
+    NcMat4 view = nc_mat4_look_at(camera.position, camera.target, camera.up);
+    NcMat4 viewproj = nc_mat4_multiply(proj, view);
+    // Projection and screen conversion cancel the render target's Y flip.
+
+    // Project with an explicit w division.
+    float x = viewproj.m[0] * world.x + viewproj.m[4] * world.y + viewproj.m[8] * world.z + viewproj.m[12];
+    float y = viewproj.m[1] * world.x + viewproj.m[5] * world.y + viewproj.m[9] * world.z + viewproj.m[13];
+    float w = viewproj.m[3] * world.x + viewproj.m[7] * world.y + viewproj.m[11] * world.z + viewproj.m[15];
+    if (w <= 0.0f)
+        return out;
+
+    out.x = (x / w * 0.5f + 0.5f) * (float)target_w;
+    out.y = (0.5f - y / w * 0.5f) * (float)target_h;
+    return out;
 }

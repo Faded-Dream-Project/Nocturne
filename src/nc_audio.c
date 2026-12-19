@@ -14,7 +14,6 @@
 */
 
 #include "nc_internal.h"
-#include "nc_gl.h"
 
 #include <miniaudio.h>
 
@@ -675,3 +674,15 @@ void nc_seek_music(NcMusic music, float seconds)
     data->pos_at_start = (double)seconds;
     data->clock_at_start = nc__audio_clock();
 }
+
+#ifdef NC_NATIVE
+void nc__native_audio(bool paused)
+{
+    if (!nc_audio_ready)
+        return;
+    if (paused)
+        ma_engine_stop(&nc_audio_engine);
+    else
+        ma_engine_start(&nc_audio_engine);
+}
+#endif

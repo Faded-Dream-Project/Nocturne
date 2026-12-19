@@ -1,7 +1,7 @@
 # Nocturne - CMake build (alternative to the Makefile, portable to other OSes)
 #
-#   cmake -B build
-#   cmake --build build -j
+#   cmake -S . -B build/cmake
+#   cmake --build build/cmake -j
 #
 # Options (default):
 #   NOCTURNE_BUILD_EXAMPLES (ON)   build examples/
@@ -35,6 +35,24 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type (default Release)" FORCE)
 endif()
 
+file(GLOB NC_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c")
+set(NOCTURNE_RENDERER_SOURCE "" CACHE FILEPATH "Optional C source defining nc__custom_driver")
+if(NOCTURNE_RENDERER_SOURCE)
+    foreach(module gl gl_device draw2d draw3d shader texture)
+        list(REMOVE_ITEM NC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/nc_${module}.c")
+    endforeach()
+    list(APPEND NC_SOURCES "${NOCTURNE_RENDERER_SOURCE}")
+    set_source_files_properties(src/nc_gfx.c PROPERTIES COMPILE_DEFINITIONS "NC_GFX_DRIVER=nc__custom_driver")
+    set_source_files_properties("${NOCTURNE_RENDERER_SOURCE}" PROPERTIES
+        INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/src")
+endif()
+
+option(NOCTURNE_KMS "Use a Linux DRM/GBM display instead of a desktop window" OFF)
+if(ANDROID OR IOS OR NOCTURNE_KMS)
+    include(platform/native.cmake)
+    return()
+endif()
+
 if(NOT WIN32 AND NOT (UNIX AND NOT APPLE))
     message(FATAL_ERROR "This build currently supports Linux/X11 and Windows. See the Makefile for the platform selection.")
 endif()
@@ -62,7 +80,6 @@ target_include_directories(nc_miniaudio_vendored PRIVATE
 target_compile_options(nc_miniaudio_vendored PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
 
 # --- Nocturne itself ---
-file(GLOB NC_SOURCES ${CMAKE_SOURCE_DIR}/src/*.c)
 add_library(nocturne STATIC ${NC_SOURCES}
     $<TARGET_OBJECTS:nc_glfw_vendored>
     $<TARGET_OBJECTS:nc_miniaudio_vendored>)

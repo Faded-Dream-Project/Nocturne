@@ -9,7 +9,6 @@
 */
 
 #include "nc_internal.h"
-#include "nc_gl.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -81,15 +80,13 @@ NcMesh nc__mesh_upload(const NcMeshBuilder *b)
     mesh.vertex_count = b->vertex_count;
     mesh.index_count = b->index_count;
 
-    nc_gl.GenBuffers(1, &mesh.vbo);
-    nc_gl.BindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
-    nc_gl.BufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(b->vertex_count * sizeof(NcVertex3D)),
-                     b->vertices, GL_STATIC_DRAW);
-
-    nc_gl.GenBuffers(1, &mesh.ibo);
-    nc_gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.ibo);
-    nc_gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(b->index_count * sizeof(unsigned int)),
-                     b->indices, GL_STATIC_DRAW);
+    mesh.vbo = nc__gfx_buffer(b->vertices, (size_t)b->vertex_count * sizeof(NcVertex3D), false);
+    mesh.ibo = nc__gfx_buffer(b->indices, (size_t)b->index_count * sizeof(unsigned int), true);
+    if (!mesh.vbo || !mesh.ibo)
+    {
+        nc_unload_mesh(mesh);
+        return (NcMesh){0};
+    }
     return mesh;
 }
 
@@ -329,10 +326,8 @@ void nc_unload_mesh(NcMesh mesh)
     if (nc.window && (mesh.vbo != 0 || mesh.ibo != 0))
     {
         nc__flush_batch();
-        if (mesh.vbo != 0)
-            nc_gl.DeleteBuffers(1, &mesh.vbo);
-        if (mesh.ibo != 0)
-            nc_gl.DeleteBuffers(1, &mesh.ibo);
+        nc__gfx_free_buffer(mesh.vbo);
+        nc__gfx_free_buffer(mesh.ibo);
     }
 }
 

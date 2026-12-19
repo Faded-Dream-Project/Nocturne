@@ -56,8 +56,8 @@ jobs:
           TAG="${GITHUB_REF#refs/tags/}"
           DIST="dist/nocturne-$TAG-linux-x64"
           mkdir -p "$DIST/include" "$DIST"
-          cp build/libnocturne.a "$DIST/"
-          cp build/libnocturne_all.a "$DIST/"
+          cp build/linux/libnocturne.a "$DIST/"
+          cp build/linux/libnocturne_all.a "$DIST/"
           cp nocturne.h "$DIST/"
           cp nocturne_all.c "$DIST/"
           cp LICENSE README.md CHANGELOG.md "$DIST/"
@@ -99,9 +99,9 @@ jobs:
           TAG="${GITHUB_REF#refs/tags/}"
           DIST="dist/nocturne-$TAG-windows-x64"
           mkdir -p "$DIST/include"
-          cp build-windows/libnocturne.a "$DIST/"
+          cp build/windows/libnocturne.a "$DIST/"
           cp nocturne.h "$DIST/"
-          cp -r build-windows/examples "$DIST/examples"
+          cp -r build/windows/examples "$DIST/examples"
           cp LICENSE README.md CHANGELOG.md "$DIST/"
           tar -C dist -czf "dist/nocturne-$TAG-windows-x64.tar.gz" "nocturne-$TAG-windows-x64"
 
@@ -140,9 +140,9 @@ jobs:
           TAG="${GITHUB_REF#refs/tags/}"
           DIST="dist/nocturne-$TAG-macos-universal"
           mkdir -p "$DIST/include"
-          cp build/libnocturne.a "$DIST/"
+          cp build/macos/libnocturne.a "$DIST/"
           cp nocturne.h "$DIST/"
-          cp -r build/examples "$DIST/examples"
+          cp -r build/macos/examples "$DIST/examples"
           cp LICENSE README.md CHANGELOG.md "$DIST/"
           tar -C dist -czf "dist/nocturne-$TAG-macos-universal.tar.gz" "nocturne-$TAG-macos-universal"
 
@@ -186,7 +186,7 @@ jobs:
           TAG="${GITHUB_REF#refs/tags/}"
           DIST="dist/nocturne-$TAG-web"
           mkdir -p "$DIST"
-          cp -r build-web "$DIST/playground"
+          cp -r build/web "$DIST/playground"
           printf 'Nocturne %s web build.\n\nUnzip, then serve with any static file server\n(e.g. python3 -m http.server -d playground) and open\nhttp://localhost:8000\n' "$TAG" > "$DIST/README.txt"
           (cd dist && zip -rq "nocturne-$TAG-web.zip" "nocturne-$TAG-web")
 

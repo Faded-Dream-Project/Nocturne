@@ -14,7 +14,6 @@
 */
 
 #include "nc_internal.h"
-#include "nc_gl.h"
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"

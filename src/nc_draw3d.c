@@ -9,6 +9,7 @@
 
 #include "nc_internal.h"
 #include "nc_gl.h"
+#include "nc_gfx.h"
 
 #include <limits.h>
 #include <math.h>
@@ -158,7 +159,7 @@ typedef struct NcDraw3D {
 
 static NcDraw3D renderer3d = {0};
 
-bool nc__mode3d_active(void)
+bool nc__glop_mode3d_active(void)
 {
     return renderer3d.active;
 }
@@ -237,7 +238,7 @@ void nc__draw3d_shutdown(void)
 // Mode3d
 //----------------------------------------------------------------------------------
 
-void nc_set_fog(NcColor color, float start, float end)
+void nc__glop_set_fog(NcColor color, float start, float end)
 {
     if (!nc.ready)
         return;
@@ -252,7 +253,13 @@ void nc_set_fog(NcColor color, float start, float end)
     }
 }
 
-void nc_begin_mode3d(NcCamera3D camera)
+void nc__gl_resume_3d(void)
+{
+    if (renderer3d.active)
+        nc_gl.UseProgram(renderer3d.shader);
+}
+
+void nc__glop_begin_mode3d(NcCamera3D camera)
 {
     if (!nc.ready || renderer3d.active)
         return;
@@ -271,21 +278,7 @@ void nc_begin_mode3d(NcCamera3D camera)
         nc__target_size(&target_w, &target_h);
     float aspect = (target_h > 0) ? (float)target_w / (float)target_h : 1.0f;
 
-    NcMat4 proj;
-    if (camera.projection == NC_CAMERA_ORTHOGRAPHIC)
-    {
-        float dist = nc_vec3_length(nc_vec3_sub(camera.position, camera.target));
-        if (dist < 0.0001f)
-            dist = 1.0f;
-        proj = nc_mat4_ortho(-dist * aspect, dist * aspect, -dist, dist, 0.1f, 1000.0f);
-    }
-    else
-    {
-        if (camera.fov_y <= 0.0f)
-            camera.fov_y = 60.0f;
-        proj = nc_mat4_perspective(camera.fov_y, aspect, 0.1f, 1000.0f);
-    }
-
+    NcMat4 proj = nc__projection3d(camera, aspect);
     NcMat4 view = nc_mat4_look_at(camera.position, camera.target, camera.up);
     if (nc__texture_mode_active())
         proj.m[5] = -proj.m[5];
@@ -335,7 +328,7 @@ void nc_begin_mode3d(NcCamera3D camera)
     nc_gl.Uniform1fv(renderer3d.loc_light_enabled, NC_MAX_LIGHTS, enabled);
 }
 
-void nc_end_mode3d(void)
+void nc__glop_end_mode3d(void)
 {
     if (!nc.ready || !renderer3d.active)
         return;
@@ -349,7 +342,7 @@ void nc_end_mode3d(void)
     nc__bind_2d_attributes(); // back to the 2D pipeline layout
 }
 
-void nc_set_depth_test(bool enabled)
+void nc__glop_set_depth_test(bool enabled)
 {
     if (!renderer3d.active)
         return;
@@ -360,7 +353,7 @@ void nc_set_depth_test(bool enabled)
         nc_gl.Disable(GL_DEPTH_TEST);
 }
 
-void nc_set_depth_write(bool enabled)
+void nc__glop_set_depth_write(bool enabled)
 {
     if (renderer3d.active)
     {
@@ -369,7 +362,7 @@ void nc_set_depth_write(bool enabled)
     }
 }
 
-void nc_set_cull_mode(NcCullMode mode)
+void nc__glop_set_cull_mode(NcCullMode mode)
 {
     if (!renderer3d.active || (unsigned)mode > NC_CULL_FRONT)
         return;
@@ -385,7 +378,7 @@ void nc_set_cull_mode(NcCullMode mode)
     }
 }
 
-void nc_set_wireframe(bool enabled)
+void nc__glop_set_wireframe(bool enabled)
 {
     if (renderer3d.active)
     {
@@ -394,47 +387,12 @@ void nc_set_wireframe(bool enabled)
     }
 }
 
-NcVec2 nc_world_to_screen3d(NcCamera3D camera, NcVec3 world)
-{
-    NcVec2 out = { -1.0f, -1.0f };
-    if (!nc.ready)
-        return out;
-
-    int target_w = nc.window_width;
-    int target_h = nc.window_height;
-    if (nc__texture_mode_active())
-        nc__target_size(&target_w, &target_h);
-    float aspect = (target_h > 0) ? (float)target_w / (float)target_h : 1.0f;
-    NcMat4 proj = nc_mat4_perspective(camera.fov_y > 0.0f ? camera.fov_y : 60.0f,
-                                      aspect, 0.1f, 1000.0f);
-    NcMat4 view = nc_mat4_look_at(camera.position, camera.target, camera.up);
-    NcMat4 viewproj = nc_mat4_multiply(proj, view);
-    bool offscreen = nc__texture_mode_active();
-    if (offscreen)
-        viewproj.m[5] = -viewproj.m[5]; // see nc_world_to_screen3d
-
-    // Project with an explicit w division.
-    float x = viewproj.m[0] * world.x + viewproj.m[4] * world.y + viewproj.m[8] * world.z + viewproj.m[12];
-    float y = viewproj.m[1] * world.x + viewproj.m[5] * world.y + viewproj.m[9] * world.z + viewproj.m[13];
-    float w = viewproj.m[3] * world.x + viewproj.m[7] * world.y + viewproj.m[11] * world.z + viewproj.m[15];
-    if (w <= 0.0f)
-        return out;
-
-    out.x = (x / w * 0.5f + 0.5f) * (float)target_w;
-    // Offscreen targets render with NDC y negated (so their textures keep
-    // the v=0-at-top convention); undo that for the screen-space answer.
-    if (offscreen)
-        out.y = (y / w * 0.5f + 0.5f) * (float)target_h;
-    else
-        out.y = (0.5f - y / w * 0.5f) * (float)target_h;
-    return out;
-}
 
 //----------------------------------------------------------------------------------
 // Mesh drawing
 //----------------------------------------------------------------------------------
 
-void nc__set_skin(unsigned int buffer, const NcMat4 *palette, int count)
+void nc__glop_set_skin(unsigned int buffer, const NcMat4 *palette, int count)
 {
     if (!renderer3d.active)
         return;
@@ -515,13 +473,8 @@ static void nc__draw_single(const NcMesh *mesh, NcMat4 model, unsigned int textu
 // Primitives
 //----------------------------------------------------------------------------------
 
-void nc_draw_mesh(NcMesh mesh, NcMat4 transform, NcTexture texture, NcColor tint)
-{
-    if (mesh.ibo && mesh.index_count > 0)
-        nc__draw_mesh(&mesh, transform, texture.id, tint, false);
-}
 
-bool nc_is_instancing_supported(void)
+bool nc__glop_is_instancing_supported(void)
 {
     return nc.ready && renderer3d.instance_vbo != 0;
 }
@@ -602,13 +555,13 @@ static void nc__submit_mesh(const NcMesh *mesh, NcMat4 model, unsigned int textu
         nc__flush_mesh_batch();
 }
 
-void nc__draw_mesh(const NcMesh *mesh, NcMat4 model, unsigned int texture,
+void nc__glop_draw_mesh(const NcMesh *mesh, NcMat4 model, unsigned int texture,
                    NcColor tint, bool unlit)
 {
     nc__submit_mesh(mesh, model, texture, tint, unlit, false);
 }
 
-void nc_draw_mesh_instanced(NcMesh mesh, NcTexture texture, const NcMat4 *transforms,
+void nc__glop_draw_mesh_instanced(NcMesh mesh, NcTexture texture, const NcMat4 *transforms,
                             int count, NcColor tint)
 {
     if (!renderer3d.active || !transforms || count <= 0 || !mesh.vbo || !mesh.ibo ||
@@ -626,28 +579,28 @@ void nc_draw_mesh_instanced(NcMesh mesh, NcTexture texture, const NcMat4 *transf
     nc__draw_instances(mesh, texture.id, transforms, count, tint, false);
 }
 
-void nc_draw_cube(NcVec3 center, NcVec3 size, NcColor color)
+void nc__glop_draw_cube(NcVec3 center, NcVec3 size, NcColor color)
 {
     NcMat4 model = nc_mat4_multiply(nc_mat4_translate(center.x, center.y, center.z),
                                     nc_mat4_scale(size.x, size.y, size.z));
     nc__draw_mesh(&renderer3d.cube, model, 0, color, false);
 }
 
-void nc_draw_sphere(NcVec3 center, float radius, NcColor color)
+void nc__glop_draw_sphere(NcVec3 center, float radius, NcColor color)
 {
     NcMat4 model = nc_mat4_multiply(nc_mat4_translate(center.x, center.y, center.z),
                                     nc_mat4_scale(radius, radius, radius));
     nc__draw_mesh(&renderer3d.sphere, model, 0, color, false);
 }
 
-void nc_draw_cylinder(NcVec3 center, float radius, float height, NcColor color)
+void nc__glop_draw_cylinder(NcVec3 center, float radius, float height, NcColor color)
 {
     NcMat4 model = nc_mat4_multiply(nc_mat4_translate(center.x, center.y, center.z),
                                     nc_mat4_scale(radius, height, radius));
     nc__draw_mesh(&renderer3d.cylinder, model, 0, color, false);
 }
 
-void nc_draw_plane(NcVec3 center, NcVec2 size, NcColor color)
+void nc__glop_draw_plane(NcVec3 center, NcVec2 size, NcColor color)
 {
     NcMat4 model = nc_mat4_multiply(nc_mat4_translate(center.x, center.y, center.z),
                                     nc_mat4_scale(size.x, 1.0f, size.y));
@@ -678,7 +631,7 @@ static NcMat4 nc__mat4_rotate_axis(NcVec3 axis, float degrees)
     return m;
 }
 
-void nc_draw_line3d(NcVec3 start, NcVec3 end, float thickness, NcColor color)
+void nc__glop_draw_line3d(NcVec3 start, NcVec3 end, float thickness, NcColor color)
 {
     NcVec3 delta = nc_vec3_sub(end, start);
     float length = nc_vec3_length(delta);
@@ -699,9 +652,11 @@ void nc_draw_line3d(NcVec3 start, NcVec3 end, float thickness, NcColor color)
     nc__draw_mesh(&renderer3d.cube, model, 0, color, true); // lines are unlit
 }
 
-void nc_draw_grid(int slices, float spacing)
+void nc__glop_draw_grid(int slices, float spacing)
 {
-    if (!renderer3d.active || slices <= 0 || spacing <= 0.0f)
+    if (!renderer3d.active || slices <= 0 || slices >= INT_MAX / 4 ||
+        (size_t)slices + 1 > (size_t)PTRDIFF_MAX / (4 * sizeof(NcVertex3D)) ||
+        !(spacing > 0) || !isfinite(spacing))
         return;
 
     nc__flush_mesh_batch();
@@ -768,132 +723,27 @@ void nc_draw_grid(int slices, float spacing)
                               (void *)(8 * sizeof(float)));
 
     nc_gl.DrawArrays(GL_LINES, 0, renderer3d.grid_vertex_count);
-}
-
-//----------------------------------------------------------------------------------
-// Models
-//----------------------------------------------------------------------------------
-
-NcModel nc_load_model(const char *path)
-{
-    NcModel model = {0};
-    if (!nc.ready || !path)
-        return model;
-    const char *ext = strrchr(path, '.');
-    if (ext && (!strcmp(ext, ".gltf") || !strcmp(ext, ".glb") ||
-                !strcmp(ext, ".GLTF") || !strcmp(ext, ".GLB")))
-        return nc__load_gltf(path);
-    model = nc__load_obj_model(path);
-    if (!model.mesh_count || model.mesh_textures)
-        return model;
-
-    // Same name with .png next to the obj becomes the material, if present.
-    char png[1024];
-    snprintf(png, sizeof(png), "%s", path);
-    size_t len = strlen(png);
-    const char *dot = strrchr(png, '.');
-    if (dot != NULL && (size_t)(dot - png) + 4 < sizeof(png))
-        snprintf((char *)dot, sizeof(png) - (size_t)(dot - png), ".png");
-    else if (len + 4 < sizeof(png))
-        snprintf(png + len, sizeof(png) - len, ".png");
-
-    FILE *f = fopen(png, "rb");
-    if (f != NULL)
-    {
-        fclose(f);
-        model.material = nc_load_texture(png);
-    }
-
-    return model;
-}
-
-void nc_unload_model(NcModel model)
-{
-    if (model.scene)
-        nc__free_gltf(model);
-    for (int i = 0; i < model.mesh_count; i++)
-    {
-        if (model.mesh_textures)
-            nc_unload_texture(model.mesh_textures[i]);
-        if (model.meshes)
-            nc_unload_mesh(model.meshes[i]);
-    }
-    free(model.mesh_textures);
-    free(model.meshes);
-    if (model.material.id != 0)
-        nc_unload_texture(model.material);
-}
-
-void nc_draw_model(NcModel model, NcVec3 position, float scale, NcColor tint)
-{
-    NcMat4 m = nc_mat4_translate(position.x, position.y, position.z);
-    m = nc_mat4_multiply(m, nc_mat4_scale(scale, scale, scale));
-    if (model.scene)
-        nc__draw_gltf(model, m, tint);
-    else if (model.meshes)
-        for (int i = 0; i < model.mesh_count; i++)
-        {
-            NcTexture texture = model.mesh_textures ? model.mesh_textures[i] : model.material;
-            nc__draw_mesh(&model.meshes[i], m, texture.id, tint, false);
-        }
-}
-
-void nc_draw_model_ex(NcModel model, NcVec3 position, NcVec3 rotation_deg,
-                      float scale, NcColor tint)
-{
-    NcMat4 m = nc_mat4_translate(position.x, position.y, position.z);
-    m = nc_mat4_multiply(m, nc_mat4_rotate_x(rotation_deg.x));
-    m = nc_mat4_multiply(m, nc_mat4_rotate_y(rotation_deg.y));
-    m = nc_mat4_multiply(m, nc_mat4_rotate_z(rotation_deg.z));
-    m = nc_mat4_multiply(m, nc_mat4_scale(scale, scale, scale));
-    if (model.scene)
-        nc__draw_gltf(model, m, tint);
-    else if (model.meshes)
-        for (int i = 0; i < model.mesh_count; i++)
-        {
-            NcTexture texture = model.mesh_textures ? model.mesh_textures[i] : model.material;
-            nc__draw_mesh(&model.meshes[i], m, texture.id, tint, false);
-        }
+    nc__stats.draw_calls++;
+    nc__stats.vertices += renderer3d.grid_vertex_count;
 }
 
 //----------------------------------------------------------------------------------
 // Lights
 //----------------------------------------------------------------------------------
 
-void nc_set_ambient_light(NcColor color)
+void nc__glop_set_ambient_light(NcColor color)
 {
     renderer3d.ambient = color;
 }
 
-void nc_set_light(int index, NcLight light)
+void nc__glop_set_light(int index, NcLight light)
 {
     if (index < 0 || index >= NC_MAX_LIGHTS)
         return;
     renderer3d.lights[index] = light;
 }
 
-NcLight nc_make_directional_light(NcVec3 direction, NcColor color)
-{
-    NcLight light;
-    memset(&light, 0, sizeof(light));
-    light.enabled = true;
-    light.type = NC_LIGHT_DIRECTIONAL;
-    light.direction = direction;
-    light.color = color;
-    return light;
-}
 
-NcLight nc_make_point_light(NcVec3 position, NcColor color, float range)
-{
-    NcLight light;
-    memset(&light, 0, sizeof(light));
-    light.enabled = true;
-    light.type = NC_LIGHT_POINT;
-    light.position = position;
-    light.color = color;
-    light.range = range;
-    return light;
-}
 
 // The shared plane spans [-1,1] in XZ. Its Z direction is texture down.
 static void nc__surface_quad(NcTexture texture, NcVec3 center, NcVec3 right, NcVec3 up,
@@ -913,13 +763,13 @@ static void nc__surface_quad(NcTexture texture, NcVec3 center, NcVec3 right, NcV
     nc__submit_mesh(&renderer3d.plane, model, texture.id, tint, true, true);
 }
 
-void nc_draw_billboard(NcTexture texture, NcVec3 center, NcVec2 size, NcColor tint)
+void nc__glop_draw_billboard(NcTexture texture, NcVec3 center, NcVec2 size, NcColor tint)
 {
     nc__surface_quad(texture, center, renderer3d.billboard_right, renderer3d.billboard_up,
                      size, tint);
 }
 
-void nc_draw_decal(NcTexture texture, NcVec3 center, NcVec3 normal, NcVec2 size,
+void nc__glop_draw_decal(NcTexture texture, NcVec3 center, NcVec3 normal, NcVec2 size,
                    float rotation_deg, NcColor tint)
 {
     normal = nc_vec3_normalize(normal);

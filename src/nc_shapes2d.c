@@ -7,7 +7,6 @@
 */
 
 #include "nc_internal.h"
-#include "nc_gl.h"
 
 #include <math.h>
 

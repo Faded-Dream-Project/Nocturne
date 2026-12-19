@@ -12,6 +12,7 @@
 
 #include "nc_internal.h"
 #include "nc_gl.h"
+#include "nc_gfx.h"
 
 #include <math.h>
 #include <string.h>
@@ -132,22 +133,8 @@ void nc__bind_2d_attributes(void)
 }
 
 //----------------------------------------------------------------------------------
-// Vertex helpers
+// Blend state
 //----------------------------------------------------------------------------------
-
-NcVertex2D nc__vert(float x, float y, NcColor color, float u, float v)
-{
-    NcVertex2D out;
-    out.x = x;
-    out.y = y;
-    out.r = color.r / 255.0f;
-    out.g = color.g / 255.0f;
-    out.b = color.b / 255.0f;
-    out.a = color.a / 255.0f;
-    out.u = u;
-    out.v = v;
-    return out;
-}
 
 static void nc__apply_blend(NcBlendMode mode)
 {
@@ -213,7 +200,7 @@ void nc__set_batch_matrix(const NcMat4 *matrix)
 // Flush
 //----------------------------------------------------------------------------------
 
-void nc__flush_batch(void)
+void nc__glop_flush_batch(void)
 {
     nc__flush_mesh_batch();
     if (batch.index_count == 0)
@@ -249,7 +236,7 @@ void nc__flush_batch(void)
 // Batch primitives
 //----------------------------------------------------------------------------------
 
-void nc__batch_quad(unsigned int texture, const NcVertex2D v[4])
+void nc__glop_batch_quad(unsigned int texture, const NcVertex2D v[4])
 {
     if (!nc.ready)
         return;
@@ -282,7 +269,7 @@ void nc__batch_quad(unsigned int texture, const NcVertex2D v[4])
     batch.index_count += 6;
 }
 
-void nc__batch_triangle(unsigned int texture, const NcVertex2D v[3])
+void nc__glop_batch_triangle(unsigned int texture, const NcVertex2D v[3])
 {
     if (!nc.ready)
         return;
@@ -382,7 +369,7 @@ void nc__draw2d_shutdown(void)
     scissor_on = false;
 }
 
-void nc__draw2d_begin_frame(void)
+void nc__glop_draw2d_begin_frame(void)
 {
     // A texture mode left open by the previous frame would send every
     // later draw to a hidden target; close it like scissor below.
@@ -417,7 +404,7 @@ void nc__draw2d_begin_frame(void)
 // Blend mode + scissor (public API)
 //----------------------------------------------------------------------------------
 
-void nc_set_blend_mode(NcBlendMode mode)
+void nc__glop_set_blend_mode(NcBlendMode mode)
 {
     if (!nc.ready)
         return;
@@ -425,7 +412,7 @@ void nc_set_blend_mode(NcBlendMode mode)
     nc__apply_blend(mode);
 }
 
-void nc_set_blend_custom(NcBlendFactor source, NcBlendFactor destination, NcBlendEquation equation)
+void nc__glop_set_blend_custom(NcBlendFactor source, NcBlendFactor destination, NcBlendEquation equation)
 {
     static const GLenum factors[] = {
         GL_ZERO, GL_ONE, GL_SRC_COLOR, GL_ONE_MINUS_SRC_COLOR,
@@ -471,7 +458,7 @@ static void nc__scissor(int x, int y, int width, int height)
         nc_gl.Scissor(gx, target_height - gy - gh, gw, gh);
 }
 
-void nc_begin_scissor(int x, int y, int width, int height)
+void nc__glop_begin_scissor(int x, int y, int width, int height)
 {
     if (!nc.ready)
         return;
@@ -480,7 +467,7 @@ void nc_begin_scissor(int x, int y, int width, int height)
     nc__scissor(x, y, width, height);
 }
 
-void nc_end_scissor(void)
+void nc__glop_end_scissor(void)
 {
     if (!nc.ready || !scissor_on)
         return;
@@ -490,65 +477,8 @@ void nc_end_scissor(void)
 }
 
 //----------------------------------------------------------------------------------
-// Textures and sprites (public API)
+// Fullscreen passes
 //----------------------------------------------------------------------------------
-
-// Workhorse: draws a texture sub-rect onto a destination rect, rotated around
-// `pivot` (destination pixels, relative to dest top-left). Negative dest
-// width/height mirror the image. src with size 0 = whole texture.
-static void nc__draw_tex_quad(NcTexture texture, NcRect src, NcRect dest,
-                              NcVec2 pivot, float rotation_deg, NcColor tint)
-{
-    if (texture.id == 0)
-        return;
-
-    if (src.width <= 0.0f || src.height <= 0.0f)
-    {
-        src.x = 0.0f;
-        src.y = 0.0f;
-        src.width = (float)texture.width;
-        src.height = (float)texture.height;
-    }
-
-    float tw = (float)texture.width;
-    float th = (float)texture.height;
-    float u0 = src.x / tw;
-    float v0 = src.y / th;
-    float u1 = (src.x + src.width) / tw;
-    float v1 = (src.y + src.height) / th;
-    if (dest.width < 0.0f)
-    {
-        float t = u0; u0 = u1; u1 = t; // horizontal flip
-    }
-    if (dest.height < 0.0f)
-    {
-        float t = v0; v0 = v1; v1 = t; // vertical flip
-    }
-
-    float rad = rotation_deg * ((float)NC_PI_INTERNAL / 180.0f);
-    float c = cosf(rad), s = sinf(rad);
-
-    // Rotate each destination corner around the pivot, then translate.
-    NcVertex2D v[4];
-    const float corners[4][2] = {
-        { 0.0f, 0.0f },
-        { dest.width, 0.0f },
-        { dest.width, dest.height },
-        { 0.0f, dest.height },
-    };
-    const float uvs[4][2] = {
-        { u0, v0 }, { u1, v0 }, { u1, v1 }, { u0, v1 },
-    };
-    for (int i = 0; i < 4; i++)
-    {
-        float lx = corners[i][0] - pivot.x;
-        float ly = corners[i][1] - pivot.y;
-        v[i] = nc__vert(dest.x + pivot.x + lx * c - ly * s,
-                        dest.y + pivot.y + lx * s + ly * c,
-                        tint, uvs[i][0], uvs[i][1]);
-    }
-    nc__batch_quad(texture.id, v);
-}
 
 void nc__draw_fullscreen_quad(NcTexture source, int width, int height)
 {
@@ -560,98 +490,11 @@ void nc__draw_fullscreen_quad(NcTexture source, int width, int height)
     nc__set_batch_matrix(&saved);
 }
 
-void nc_draw_texture(NcTexture texture, float x, float y, NcColor tint)
-{
-    NcRect src = { 0.0f, 0.0f, 0.0f, 0.0f };
-    NcRect dest = { x, y, (float)texture.width, (float)texture.height };
-    NcVec2 pivot = { 0.0f, 0.0f };
-    nc__draw_tex_quad(texture, src, dest, pivot, 0.0f, tint);
-}
-
-void nc_draw_texture_rec(NcTexture texture, NcRect source, float x, float y, NcColor tint)
-{
-    NcRect dest;
-    if (source.width <= 0.0f || source.height <= 0.0f)
-    {
-        // Whole texture at its natural size.
-        dest.x = x;
-        dest.y = y;
-        dest.width = (float)texture.width;
-        dest.height = (float)texture.height;
-    }
-    else
-    {
-        dest.x = x;
-        dest.y = y;
-        dest.width = source.width;
-        dest.height = source.height;
-    }
-    NcVec2 pivot = { 0.0f, 0.0f };
-    nc__draw_tex_quad(texture, source, dest, pivot, 0.0f, tint);
-}
-
-void nc_draw_texture_pro(NcTexture texture, NcRect source, NcRect dest,
-                         NcVec2 pivot, float rotation_deg, NcColor tint)
-{
-    nc__draw_tex_quad(texture, source, dest, pivot, rotation_deg, tint);
-}
-
-NcSprite nc_make_sprite(NcTexture texture, NcRect source, NcVec2 pivot)
-{
-    NcSprite sprite;
-    sprite.texture = texture;
-    sprite.source = source;
-    sprite.pivot = pivot;
-    return sprite;
-}
-
-NcSprite nc_load_sprite(const char *path)
-{
-    NcSprite sprite;
-    sprite.texture = nc_load_texture(path);
-    sprite.source.x = 0.0f;
-    sprite.source.y = 0.0f;
-    sprite.source.width = (float)sprite.texture.width;
-    sprite.source.height = (float)sprite.texture.height;
-    sprite.pivot.x = sprite.source.width * 0.5f;
-    sprite.pivot.y = sprite.source.height * 0.5f;
-    return sprite;
-}
-
-void nc_draw_sprite(NcSprite sprite, float x, float y,
-                    float rotation_deg, float scale, NcColor tint)
-{
-    if (sprite.texture.id == 0)
-        return;
-    if (scale == 0.0f)
-        scale = 1.0f;
-
-    // A zeroed source means "the whole texture"; resolve it first so the
-    // destination size is correct.
-    NcRect src = sprite.source;
-    if (src.width <= 0.0f || src.height <= 0.0f)
-    {
-        src.x = 0.0f;
-        src.y = 0.0f;
-        src.width = (float)sprite.texture.width;
-        src.height = (float)sprite.texture.height;
-    }
-
-    NcRect dest;
-    dest.x = x - sprite.pivot.x * scale;
-    dest.y = y - sprite.pivot.y * scale;
-    dest.width = src.width * scale;
-    dest.height = src.height * scale;
-
-    NcVec2 pivot = { sprite.pivot.x * scale, sprite.pivot.y * scale };
-    nc__draw_tex_quad(sprite.texture, src, dest, pivot, rotation_deg, tint);
-}
-
 //----------------------------------------------------------------------------------
 // Camera2D (public API)
 //----------------------------------------------------------------------------------
 
-void nc_begin_mode2d(NcCamera2D camera)
+void nc__glop_begin_mode2d(NcCamera2D camera)
 {
     if (!nc.ready)
         return;
@@ -667,26 +510,9 @@ void nc_begin_mode2d(NcCamera2D camera)
     nc__set_batch_matrix(&m);
 }
 
-void nc_end_mode2d(void)
+void nc__glop_end_mode2d(void)
 {
     if (!nc.ready)
         return;
     nc__set_batch_matrix(&default_matrix);
-}
-
-NcVec2 nc_screen_to_world2d(NcCamera2D camera, NcVec2 screen)
-{
-    if (!isfinite(camera.zoom) || camera.zoom == 0)
-        return camera.target;
-    // Inverse of the transform nc_begin_mode2d sets up.
-    NcVec2 d = { (screen.x - camera.offset.x) / camera.zoom,
-                 (screen.y - camera.offset.y) / camera.zoom };
-
-    float rad = camera.rotation * ((float)NC_PI_INTERNAL / 180.0f);
-    float c = cosf(rad), s = sinf(rad);
-
-    NcVec2 world;
-    world.x = camera.target.x + d.x * c - d.y * s;
-    world.y = camera.target.y + d.x * s + d.y * c;
-    return world;
 }

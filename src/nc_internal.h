@@ -23,9 +23,12 @@
 #define NC_GLES3
 #endif
 
-#include "nc_gl.h" // GL declarations + the nc_gl function table
+#include <stddef.h>
 
 #include "nocturne.h"
+#ifdef NC_NATIVE
+#include "nc_native.h"
+#endif
 
 //----------------------------------------------------------------------------------
 // Global state
@@ -33,15 +36,25 @@
 
 typedef struct NcState {
     // Window / context
+#ifdef NC_NATIVE
+    bool window;
+#else
     GLFWwindow *window;
+#endif
+    NcLifecycleCallback lifecycle;
+    void *lifecycle_user;
+    NcTouch touches[NC_MAX_TOUCHES];
+    int touch_count;
+
     int window_width;             // client-area size in screen coordinates
     int window_height;
+    unsigned int screen_fbo; // native drawable, zero on platforms with a default framebuffer
     int fb_width;                 // framebuffer size (differs on HiDPI)
     int fb_height;
     int saved_x, saved_y;        // windowed bounds while fullscreen
     int saved_width, saved_height;
     bool should_close;
-    bool initialized;             // glfwInit succeeded
+    bool initialized;             // platform initialized
     bool ready;                   // window + GL context ready
 
     // Timing
@@ -108,17 +121,20 @@ void nc__glfw_joystick_callback(int jid, int event);
 //----------------------------------------------------------------------------------
 
 // Select a context before creating the window, then initialize the renderer.
+NcMat4 nc__projection3d(NcCamera3D camera, float aspect);
 void nc__gfx_window_hints(void);
 bool nc__gfx_init(void);
 void nc__gfx_shutdown(void);
 
-// Load OpenGL functions through GLFW with a current context.
-bool nc__gl_load(void);
+// Shared GPU resources for generated meshes, imported skins and materials.
+unsigned int nc__gfx_buffer(const void *data, size_t bytes, bool indices);
+bool nc__gfx_update_buffer(unsigned int buffer, const void *data, size_t bytes);
+void nc__gfx_free_buffer(unsigned int buffer);
+void nc__gfx_sampler(NcTexture texture, int wrap_s, int wrap_t, int min_filter, int mag_filter);
 
-// GL accessors for other modules (implemented in nc_gl.c).
+// Copy pixels from the active target.
 void nc__read_pixels_rgba(int x, int y, int width, int height, void *out);
-unsigned int nc__gl_compile_shaders(const char *vertex_src, const char *fragment_src,
-                                    const char *name);
+
 
 //----------------------------------------------------------------------------------
 // nc_draw2d.c / nc_draw3d.c

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Generate the playground manifest from the built web pages.
 
-make web builds every example into build-web/<NN_name>.html; this script
+make web builds every example into build/web/<NN_name>.html; this script
 lists them (in file order) as JSON for web/playground.html to fetch:
 
-    python3 web/make_manifest.py build-web > build-web/manifest.json
+    python3 web/make_manifest.py build/web > build/web/manifest.json
 """
 
 import json

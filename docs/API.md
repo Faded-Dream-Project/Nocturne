@@ -6,7 +6,7 @@ setters `nc_set_xxx`), constants/enums `NC_XXX`. All functions are safe to
 call before a window exists or with invalid handles: they log and become
 no-ops instead of crashing.
 
-**Contents:** [Core](#core) · [Input](#input) · [2D drawing](#2d-drawing) ·
+**Contents:** [Core](#core) · [Native hosts](#native-hosts) · [Input](#input) · [2D drawing](#2d-drawing) ·
 [Fonts & text](#fonts--text) · [Camera2D](#camera2d) · [Audio](#audio) ·
 [Timing](#timing) · [Particles](#particles) · [3D](#3d) · [Images](#images) · [Math](#math)
 
@@ -76,6 +76,62 @@ while (!nc_window_should_close())
 }
 nc_close_window();
 ```
+
+## Native hosts
+
+The [build instructions](../README.md#direct-linux-display) cover Android,
+iOS and Linux DRM/KMS. The default application is
+[example 19](../examples/19_touch.c). Mobile hosts call your
+`int main(void)` on the game thread. Keep the standard
+`while (!nc_window_should_close())` loop. That call pumps native events
+and waits when the application is suspended. The operating system or
+display mode owns the window dimensions. Query them each frame.
+
+```c
+static void lifecycle(bool paused, void *user)
+{
+    bool *save_requested = user;
+    if (paused)
+        *save_requested = true;
+}
+
+// After opening the window
+bool save_requested = false;
+nc_set_lifecycle_callback(lifecycle, &save_requested);
+
+// Inside a frame
+for (int i = 0; i < nc_get_touch_count(); ++i)
+{
+    NcTouch touch;
+    if (nc_get_touch(i, &touch))
+        nc_draw_circle(touch.position.x, touch.position.y, 24, NC_ORANGE);
+}
+```
+
+- A touch ID follows the contact until release. Indices can move when
+  another finger lifts. The engine tracks up to `NC_MAX_TOUCHES` (16).
+  Positions use window coordinates with the origin at top left. An
+  invalid index or null destination returns false.
+- The first active touch also drives the mouse position and left button.
+  Desktop mouse events do not synthesize touch contacts.
+- The optional callback runs on the game thread. Keep it short and
+  avoid drawing while suspended. Clear it with
+  `nc_set_lifecycle_callback(NULL, NULL)` before releasing its user data.
+  The host stops audio during suspension and resets frame timing on resume.
+- Android keeps its EGL context while replacing a lost window surface.
+  It uses the activity's internal data directory for relative file access.
+  The APK helper packages the native library and manifest. Game assets
+  must be supplied separately or embedded in the game.
+- UIKit delivers input to the game thread and tracks logical points
+  separately from drawable pixels. The EAGL path uses its own screen
+  framebuffer. Returning from a render texture rebinds that framebuffer.
+  The optional ANGLE build uses a Metal layer and requires an iOS ANGLE
+  distribution matching the target architecture. The EAGL window uses
+  single-sample rendering. Multisampled offscreen targets remain available.
+- KMS drives one connector and uses page flips for presentation. The
+  evdev path supports basic keyboard controls, relative pointer motion,
+  the primary button and vertical scrolling. SIGINT and SIGTERM ask
+  the loop to exit so `nc_close_window()` can restore the display.
 
 ## Input
 
@@ -470,7 +526,7 @@ Platform-conditional game code:
 Notes for the web build:
 
 - `make web` writes the library, every example and a playground index
-  into `build-web/`; serve it with any static file server.
+  into `build/web/`; serve it with any static file server.
 - The blocking main loop (`while (!nc_window_should_close())`) works
   unchanged in the browser; the frame limiter yields to the browser's
   event loop instead of sleeping.
@@ -553,3 +609,24 @@ scissor/camera related works in target coordinates, and
 NcRenderStats s = nc_get_render_stats();
 printf("%d draw calls, %d triangles\n", s.draw_calls, s.triangles);
 ```
+
+
+## Renderer integration
+
+`src/nc_gfx.c` dispatches rendering through a link-time `NcGfxDriver`.
+The operation list in `src/nc_gfx_api.h` generates the table layout and
+the entry points. It uses Nocturne types, numeric handles and byte sizes.
+The GL implementation is registered in `src/nc_gl_device.c`. Desktop GL,
+GLES and WebGL2 use the same implementation with different context setup
+and shader translation.
+
+For an internal driver build, configure CMake with
+`-DNOCTURNE_RENDERER_SOURCE=/absolute/path/to/driver.c`. Include
+`nc_internal.h` followed by `nc_gfx.h` and define
+`const NcGfxDriver nc__custom_driver` with every operation populated.
+CMake removes the six default driver modules from this target. The
+driver owns graphics objects, batching, render state, frame statistics,
+target switching and readback. Keep queued draws ordered across state
+changes and resource destruction. Handle a zero texture as white for
+shape and mesh submissions. The host still owns presentation. This is
+an internal C interface and can change between releases.

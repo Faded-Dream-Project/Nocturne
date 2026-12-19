@@ -1,50 +1,26 @@
-# Nocturne - build the library, examples and tests on Linux.
-#
-#   make            build libnocturne.a + all examples
-#   make lib        build the library only
-#   make examples   build the examples (implies lib)
-#   make tests      build the test programs
-#   make check      run the tests (uses $DISPLAY, falls back to xvfb)
-#   make amalgamation   build build/libnocturne_all.a (single-TU Nocturne)
-#   make check-amalg   run the test suite against the amalgamation build
-#   make windows    cross-compile everything for Windows (MinGW-w64)
-#   make web        build the library, all examples and a playground page
-#                   as browser pages (Emscripten/WebGL2) into build-web/
-#   make install    install to PREFIX (default /usr/local) + pkg-config file
-#   make clean      remove build/
-#
-# Everything is built with one command: `make`. Override CC or CFLAGS if
-# needed; NC flags always include -Wall -Wextra for Nocturne's own code.
-# STRICT=1 adds -Wpedantic -Werror (what CI enforces). AMALG=1 swaps the
-# per-module objects for the single-TU nocturne_all.c build. PLATFORM
-# selects the target: linux (default on Linux), macos (default on macOS),
-# windows or web; `make windows` and `make web` pass it for you.
-#
-# On Debian/Ubuntu the cross compiler comes from:
-#   sudo apt install gcc-mingw-w64-x86-64
-
+# Nocturne | make help lists the common targets.
+# STRICT=1 enables pedantic warnings as errors. V=1 shows compiler commands.
+# BUILD overrides the output directory for a single platform.
 CC      ?= cc
 AR      ?= ar
 PREFIX  ?= /usr/local
-BUILD   ?= build
-
-# Platform selection. GLFW compiles the sources for every platform and
-# keeps only the one named by the define, so the same file list builds
-# the X11, Win32 or Cocoa backend. Linux and macOS are auto-detected;
-# windows and web are cross builds passed in by `make windows`/`make web`.
-# (No parens in the $(shell ...): the `)` in `Darwin)` would end make's
-# own parse of the expression.)
-PLATFORM ?= $(shell uname -s | grep -q Darwin && echo macos || echo linux)
+CROSS   ?= x86_64-w64-mingw32
+HOST    := $(shell uname -s | grep -q Darwin && echo macos || echo linux)
+CUSTOM_BUILD := $(strip $(PLATFORM) $(BUILD) $(AMALG))
+PLATFORM ?= $(HOST)
+GRAPHICS ?= default
+PROFILE := $(if $(filter-out default,$(GRAPHICS)),/$(GRAPHICS))
+BUILD ?= build/$(PLATFORM)$(PROFILE)$(if $(filter 1,$(AMALG)),/amalg)
+OBJ := $(BUILD)/objects
+Q := $(if $(filter 1,$(V)),,@)
 
 # Each platform block below is self-contained (no `else ifeq` chains:
 # Apple still ships GNU make 3.81), and a typo in PLATFORM is an error
 # instead of silently building Linux.
 
 ifeq ($(PLATFORM),windows)
-CROSS   ?= x86_64-w64-mingw32
 CC       = $(CROSS)-gcc
 AR       = $(CROSS)-ar
-BUILD    = build-windows
 GLFW_PLATFORM_DEF = -D_GLFW_WIN32
 # Windows system libraries: OpenGL (WGL), GDI/user32 (windows), shell32,
 # IMM/OLE (GLFW clipboard), winmm (joystick/time), WASAPI (miniaudio).
@@ -57,7 +33,6 @@ endif
 ifeq ($(PLATFORM),web)
 CC = emcc
 AR = emar
-BUILD := build-web
 GLFW_PLATFORM_DEF = # no GLFW sources: src/nc_webg.c is the web backend
 LIBS =
 EXE =
@@ -106,14 +81,11 @@ endif
 NC_FLAGS   = -std=c99 -Wall -Wextra -Wshadow -O2 -I. -Ithird_party/glfw/include -Ithird_party/stb -Ithird_party/miniaudio
 
 # Separate outputs prevent reusing objects from a different GL profile.
-GRAPHICS ?= default
 ifeq ($(GRAPHICS),gles3)
 NC_FLAGS += -DNC_GLES3
-BUILD := $(BUILD)-gles3
 endif
 ifeq ($(GRAPHICS),gl33)
 NC_FLAGS += -DNC_GL33
-BUILD := $(BUILD)-gl33
 endif
 ifeq ($(filter $(GRAPHICS),default gles3 gl33),)
 $(error expected GRAPHICS=default, gles3 or gl33)
@@ -140,8 +112,8 @@ GLFW_SRC :=
 else
 NC_SRC := $(filter-out src/nc_webg.c,$(NC_SRC))
 endif
-NC_OBJ   := $(NC_SRC:src/%.c=$(BUILD)/nc/%.o)
-GLFW_OBJ := $(GLFW_SRC:third_party/glfw/src/%.c=$(BUILD)/glfw/%.o)
+NC_OBJ   := $(NC_SRC:src/%.c=$(OBJ)/nc/%.o)
+GLFW_OBJ := $(GLFW_SRC:third_party/glfw/src/%.c=$(OBJ)/glfw/%.o)
 
 # GLFW's Cocoa backend is written in Objective-C (cocoa_*.m,
 # nsgl_context.m); only macOS compiles them, with the same muted flags.
@@ -150,39 +122,71 @@ GLFW_M_SRC := $(wildcard third_party/glfw/src/*.m)
 else
 GLFW_M_SRC :=
 endif
-GLFW_MOBJ := $(GLFW_M_SRC:third_party/glfw/src/%.m=$(BUILD)/glfw/%.o)
+GLFW_MOBJ := $(GLFW_M_SRC:third_party/glfw/src/%.m=$(OBJ)/glfw/%.o)
 
 # Amalgamation: all of Nocturne compiled as one translation unit
 # (nocturne_all.c). With AMALG=1 the library archive is built from that
 # single object instead of the per-module objects, so `make check AMALG=1`
 # runs the full test suite against the single-TU build.
-AMALG_OBJ := $(BUILD)/nc/nocturne_all.o
+AMALG_OBJ := $(OBJ)/nc/nocturne_all.o
 ifeq ($(AMALG),1)
 NC_OBJ    := $(AMALG_OBJ)
 endif
 
 # miniaudio implementation TU (includes stb_vorbis for OGG support).
-MA_OBJ := $(BUILD)/miniaudio/miniaudio.o
+MA_OBJ := $(OBJ)/miniaudio/miniaudio.o
 MA_FLAGS = -w -O2 -Ithird_party/stb -Ithird_party/miniaudio
 
 EXAMPLE_SRC := $(wildcard examples/*.c)
 EXAMPLE_BIN := $(EXAMPLE_SRC:examples/%.c=$(BUILD)/examples/%$(EXE))
 
 ifeq ($(PLATFORM),web)
-# Web pages sit flat in build-web/, next to the playground index.
+# Web pages sit flat in build/web/, next to the playground index.
 EXAMPLE_BIN := $(EXAMPLE_SRC:examples/%.c=$(BUILD)/%.html)
 endif
 
 TEST_SRC := $(wildcard tests/test_*.c)
 TEST_BIN := $(TEST_SRC:tests/%.c=$(BUILD)/tests/%$(EXE))
 
-# `make` builds the library and the examples, nothing else (the web
-# rules below must never become the default goal).
+# Only the default Linux build fans out. Cross-builds, custom directories
+# and explicitly selected graphics profiles stay on their selected platform.
 .DEFAULT_GOAL := all
-
-.PHONY: all lib examples tests check amalgamation check-amalg windows web install clean
+.PHONY: all help linux windows web android lib examples tests check amalgamation check-amalg install clean
 
 all: lib examples
+ifeq ($(PLATFORM),linux)
+ifeq ($(CUSTOM_BUILD)$(GRAPHICS),default)
+ifneq ($(shell command -v $(CROSS)-gcc 2>/dev/null),)
+all: windows
+else
+all:
+	@echo "Linux built. For Windows examples install gcc-mingw-w64-x86-64 and run make windows."
+endif
+endif
+endif
+
+help:
+	@printf '%s\n' \
+	  'make           Linux and Windows on Linux with MinGW, native elsewhere' \
+	  'make linux     Linux library and examples' \
+	  'make windows   Windows library and .exe examples via MinGW' \
+	  'make android   One debug APK (GAME=examples/19_touch.c ABI=arm64-v8a)' \
+	  'make web       WebAssembly examples and playground' \
+	  'make lib       Native static library only' \
+	  'make check     Build and run native tests' \
+	  'make clean     Remove the generated build/ directory' \
+	  'V=1            Show compiler and linker commands'
+
+ifeq ($(PLATFORM),linux)
+linux: lib examples
+else
+linux:
+	$(MAKE) PLATFORM=linux lib examples
+endif
+
+windows:
+	@command -v $(CROSS)-gcc >/dev/null || { echo "Install gcc-mingw-w64-x86-64 to build Windows examples."; exit 1; }
+	$(Q)$(MAKE) --no-print-directory PLATFORM=windows CC=$(CROSS)-gcc AR=$(CROSS)-ar lib examples
 
 lib: $(BUILD)/libnocturne.a
 
@@ -193,29 +197,22 @@ tests: $(TEST_BIN)
 check: tests
 	bash tests/run_tests.sh $(BUILD)
 
-# Cross-compile the library, every example and the test programs for
-# Windows with MinGW-w64. This proves everything compiles and links for
-# the Win32/WGL platform; the test binaries themselves can only run on
-# a Windows machine.
-windows:
-	$(MAKE) PLATFORM=windows STRICT=$(STRICT) all tests
+# Package one game. The Python helper discovers system-installed Android tools.
+GAME ?= examples/19_touch.c
+ABI ?= arm64-v8a
+android:
+	@python3 platform/android/build.py --debug-sign --game "$(GAME)" --abi "$(ABI)"
 
-# Build the library, all examples and the playground index as browser
-# pages (Emscripten/WebGL2); serve them with any static file server,
-# e.g.  python3 -m http.server -d build-web
+WEB_DIR := build/web
 web:
-	$(MAKE) PLATFORM=web STRICT=$(STRICT) $(WEB_DIR)/index.html
-
-# The web build needs the output directory and flags from the web
-# branch of the platform section at the top of this file.
-WEB_DIR := build-web
+	$(Q)$(MAKE) --no-print-directory PLATFORM=web CC=emcc AR=emar BUILD=$(WEB_DIR) $(WEB_DIR)/index.html
 
 # Link one example as a browser page: library + ASYNCIFY/WebGL2 flags
 # (the LDFLAGS in the web branch above) + the Nocturne canvas shell.
 ifeq ($(PLATFORM),web)
 $(WEB_DIR)/%.html: examples/%.c $(BUILD)/libnocturne.a web/shell.html src/nc_webg.js
 	@mkdir -p $(WEB_DIR)
-	$(CC) $(NC_FLAGS) $< $(BUILD)/libnocturne.a $(LDFLAGS) $(LIBS) \
+	$(Q)$(CC) $(NC_FLAGS) $< $(BUILD)/libnocturne.a $(LDFLAGS) $(LIBS) \
 	      --shell-file web/shell.html -o $@
 endif
 
@@ -225,7 +222,7 @@ $(WEB_DIR)/index.html: $(EXAMPLE_BIN) web/playground.html web/make_manifest.py
 	@mkdir -p $(WEB_DIR)
 	cp web/playground.html $@
 	python3 web/make_manifest.py $(WEB_DIR) > $(WEB_DIR)/manifest.json
-	@echo "web playground + $(words $(EXAMPLE_BIN)) example pages in $(WEB_DIR)/" 
+	@echo "web playground + $(words $(EXAMPLE_BIN)) example pages in $(WEB_DIR)/"
 
 # Build the single-translation-unit archive (nocturne_all.c + vendored
 # GLFW + miniaudio). A game links against it exactly like libnocturne.a.
@@ -233,46 +230,50 @@ amalgamation: $(BUILD)/libnocturne_all.a
 
 # Run the whole test suite against the amalgamation build.
 check-amalg: amalgamation
-	$(MAKE) AMALG=1 STRICT=$(STRICT) BUILD=$(BUILD)-amalg check
+	$(MAKE) AMALG=1 STRICT=$(STRICT) BUILD=$(BUILD)/amalg check
 
 # The single archive bundles Nocturne + the vendored GLFW objects, so games
 # only ever link -lnocturne (plus the system libraries above).
 $(BUILD)/libnocturne.a: $(NC_OBJ) $(GLFW_OBJ) $(GLFW_MOBJ) $(MA_OBJ)
 	@mkdir -p $(BUILD)
-	$(AR) rcs $@ $(NC_OBJ) $(GLFW_OBJ) $(GLFW_MOBJ) $(MA_OBJ)
+	@echo "  AR  $@"
+	$(Q)$(AR) rcs $@ $(NC_OBJ) $(GLFW_OBJ) $(GLFW_MOBJ) $(MA_OBJ)
 
 # Same, but Nocturne's code comes from the one-TU object.
 $(BUILD)/libnocturne_all.a: $(AMALG_OBJ) $(GLFW_OBJ) $(GLFW_MOBJ) $(MA_OBJ)
 	@mkdir -p $(BUILD)
-	$(AR) rcs $@ $(AMALG_OBJ) $(GLFW_OBJ) $(GLFW_MOBJ) $(MA_OBJ)
+	@echo "  AR  $@"
+	$(Q)$(AR) rcs $@ $(AMALG_OBJ) $(GLFW_OBJ) $(GLFW_MOBJ) $(MA_OBJ)
 
-$(BUILD)/nc/%.o: src/%.c nocturne.h $(wildcard src/*.h)
-	@mkdir -p $(BUILD)/nc
-	$(CC) $(NC_FLAGS) $(CFLAGS) -c $< -o $@
+$(OBJ)/nc/%.o: src/%.c nocturne.h
+	@mkdir -p $(OBJ)/nc
+	$(Q)$(CC) $(NC_FLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
-$(BUILD)/nc/nocturne_all.o: nocturne_all.c nocturne.h $(NC_SRC) $(wildcard src/*.h)
-	@mkdir -p $(BUILD)/nc
-	$(CC) $(NC_FLAGS) $(CFLAGS) -c $< -o $@
+$(OBJ)/nc/nocturne_all.o: nocturne_all.c nocturne.h $(NC_SRC) $(wildcard src/*.h)
+	@mkdir -p $(OBJ)/nc
+	$(Q)$(CC) $(NC_FLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
-$(BUILD)/glfw/%.o: third_party/glfw/src/%.c
-	@mkdir -p $(BUILD)/glfw
-	$(CC) $(GLFW_FLAGS) $(CFLAGS) -c $< -o $@
+$(OBJ)/glfw/%.o: third_party/glfw/src/%.c
+	@mkdir -p $(OBJ)/glfw
+	$(Q)$(CC) $(GLFW_FLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
-$(BUILD)/glfw/%.o: third_party/glfw/src/%.m
-	@mkdir -p $(BUILD)/glfw
-	$(CC) $(GLFW_FLAGS) $(CFLAGS) -c $< -o $@
+$(OBJ)/glfw/%.o: third_party/glfw/src/%.m
+	@mkdir -p $(OBJ)/glfw
+	$(Q)$(CC) $(GLFW_FLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
-$(BUILD)/miniaudio/miniaudio.o: third_party/miniaudio/miniaudio.c
-	@mkdir -p $(BUILD)/miniaudio
-	$(CC) $(MA_FLAGS) $(CFLAGS) -c $< -o $@
+$(OBJ)/miniaudio/miniaudio.o: third_party/miniaudio/miniaudio.c
+	@mkdir -p $(OBJ)/miniaudio
+	$(Q)$(CC) $(MA_FLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD)/examples/%$(EXE): examples/%.c $(BUILD)/libnocturne.a
 	@mkdir -p $(BUILD)/examples
-	$(CC) $(NC_FLAGS) $(CFLAGS) $< $(BUILD)/libnocturne.a $(LDFLAGS) $(LIBS) -o $@
+	@echo "  LD  $@"
+	$(Q)$(CC) $(NC_FLAGS) $(CFLAGS) $< $(BUILD)/libnocturne.a $(LDFLAGS) $(LIBS) -o $@
 
 $(BUILD)/tests/%$(EXE): tests/%.c $(BUILD)/libnocturne.a
 	@mkdir -p $(BUILD)/tests
-	$(CC) $(NC_FLAGS) $(CFLAGS) $< $(BUILD)/libnocturne.a $(LDFLAGS) $(LIBS) -o $@
+	@echo "  LD  $@"
+	$(Q)$(CC) $(NC_FLAGS) $(CFLAGS) $< $(BUILD)/libnocturne.a $(LDFLAGS) $(LIBS) -o $@
 
 # Version read from nocturne.h, so the installed .pc can never drift.
 # (No "#" and no parens in the $(shell ...) command: Apple still ships
@@ -289,5 +290,8 @@ install: lib
 	    nocturne.pc.in > $(DESTDIR)$(PREFIX)/lib/pkgconfig/nocturne.pc
 	@echo "installed to $(DESTDIR)$(PREFIX) (version $(NC_VERSION))"
 
+# Clean the project tree only. A custom BUILD may point outside the checkout.
 clean:
-	rm -rf $(BUILD)
+	$(RM) -r build
+
+-include $(wildcard $(OBJ)/*/*.d)

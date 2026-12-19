@@ -4,6 +4,12 @@
 
 #include "nc_internal.h"
 
+#ifdef NC_NATIVE
+// A native fullscreen drawable is sized by its owner.
+void nc_set_window_title(const char *title) { (void)title; }
+void nc_set_window_size(int w, int h) { (void)w; (void)h; }
+void nc_set_window_position(int x, int y) { (void)x; (void)y; }
+#else
 void nc_set_window_title(const char *title)
 {
     if (nc.ready && title)
@@ -24,6 +30,8 @@ void nc_set_window_position(int x, int y)
     if (nc.ready)
         glfwSetWindowPos(nc.window, x, y);
 }
+
+#endif
 
 int nc_get_window_width(void)
 {
@@ -50,7 +58,7 @@ NcVec2 nc_get_window_scale(void)
     NcVec2 scale = {0};
     if (!nc.ready)
         return scale;
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(NC_NATIVE)
     if (nc.window_width > 0 && nc.window_height > 0)
         scale = nc_vec2((float)nc.fb_width / nc.window_width, (float)nc.fb_height / nc.window_height);
 #else
@@ -84,7 +92,7 @@ NcVec2 nc_window_to_virtual(NcVec2 point, int width, int height, bool integer_sc
 }
 
 // Monitor lists can change on hotplug. Never cache GLFWmonitor pointers.
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) && !defined(NC_NATIVE)
 static GLFWmonitor *nc__monitor_at(int index)
 {
     if (!nc.ready || index < 0)
@@ -98,7 +106,7 @@ static GLFWmonitor *nc__monitor_at(int index)
 int nc_get_monitor_count(void)
 {
     int count = 0;
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) && !defined(NC_NATIVE)
     if (nc.ready)
         glfwGetMonitors(&count);
 #endif
@@ -108,7 +116,7 @@ int nc_get_monitor_count(void)
 NcMonitorInfo nc_get_monitor_info(int index)
 {
     NcMonitorInfo info = {0};
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) && !defined(NC_NATIVE)
     GLFWmonitor *monitor = nc__monitor_at(index);
     const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : NULL;
     if (mode)
@@ -126,8 +134,10 @@ NcMonitorInfo nc_get_monitor_info(int index)
 
 bool nc_is_window_fullscreen(void)
 {
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) && !defined(NC_NATIVE)
     return nc.ready && glfwGetWindowMonitor(nc.window) != NULL;
+#elif defined(NC_NATIVE)
+    return nc.ready;
 #else
     return false;
 #endif
@@ -135,7 +145,7 @@ bool nc_is_window_fullscreen(void)
 
 bool nc_set_window_fullscreen(bool enabled, int monitor)
 {
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) && !defined(NC_NATIVE)
     if (!nc.ready)
         return false;
     if (enabled)
@@ -166,7 +176,7 @@ bool nc_set_window_fullscreen(bool enabled, int monitor)
 
 void nc_set_window_resizable(bool enabled)
 {
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) && !defined(NC_NATIVE)
     if (nc.ready)
         glfwSetWindowAttrib(nc.window, GLFW_RESIZABLE, enabled);
 #else
@@ -176,7 +186,7 @@ void nc_set_window_resizable(bool enabled)
 
 void nc_set_window_borderless(bool enabled)
 {
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) && !defined(NC_NATIVE)
     if (nc.ready)
         glfwSetWindowAttrib(nc.window, GLFW_DECORATED, !enabled);
 #else
@@ -186,7 +196,7 @@ void nc_set_window_borderless(bool enabled)
 
 void nc_set_window_icon(NcImage image)
 {
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) && !defined(NC_NATIVE)
     if (!nc.ready || glfwGetPlatform() == GLFW_PLATFORM_COCOA ||
         glfwGetPlatform() == GLFW_PLATFORM_WAYLAND)
         return;
@@ -206,9 +216,14 @@ bool nc_set_adaptive_vsync(void)
 {
     if (!nc.ready)
         return false;
+#ifdef NC_NATIVE
+    nc_set_vsync(true);
+    return false;
+#else
     bool adaptive = glfwExtensionSupported("WGL_EXT_swap_control_tear") ||
                     glfwExtensionSupported("GLX_EXT_swap_control_tear");
     glfwSwapInterval(adaptive ? -1 : 1);
     nc.vsync = true;
     return adaptive;
+#endif
 }

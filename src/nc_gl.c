@@ -2,11 +2,12 @@
     nc_gl.c - OpenGL loader and helpers shared by the draw modules
 
     See nc_gl.h for the declaration story. The same loader works on
-    Windows/macOS later: glfwGetProcAddress covers every platform.
+    GLFW resolves desktop symbols. Native hosts provide their own resolver.
 */
 
 #include "nc_internal.h"
 #include "nc_gl.h"
+#include "nc_gfx.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,13 +19,19 @@ NcGl nc_gl = {0};
 // Loading
 //----------------------------------------------------------------------------------
 
+#ifdef NC_NATIVE
+#define nc__proc nc__native_proc
+#else
+#define nc__proc glfwGetProcAddress
+#endif
+
 // The GL function name must be passed as a separate string: some drivers
 // (Mesa) return a non-NULL error stub for ANY unknown name, so a wrong
 // name would silently load a function that returns garbage.
 #define NC_GL_LOAD(field, type, glname)                                          \
     do                                                                           \
     {                                                                            \
-        nc_gl.field = (nc_PFNGL##type##PROC)(size_t)glfwGetProcAddress(glname);  \
+        nc_gl.field = (nc_PFNGL##type##PROC)(size_t)nc__proc(glname);  \
         if (nc_gl.field == NULL)                                                 \
             missing++;                                                           \
     } while (0)
@@ -33,9 +40,9 @@ NcGl nc_gl = {0};
 #define NC_GL_LOAD2(field, type, glname1, glname2)                                 \
     do                                                                            \
     {                                                                             \
-        nc_gl.field = (nc_PFNGL##type##PROC)(size_t)glfwGetProcAddress(glname1);   \
+        nc_gl.field = (nc_PFNGL##type##PROC)(size_t)nc__proc(glname1);   \
         if (nc_gl.field == NULL)                                                  \
-            nc_gl.field = (nc_PFNGL##type##PROC)(size_t)glfwGetProcAddress(glname2); \
+            nc_gl.field = (nc_PFNGL##type##PROC)(size_t)nc__proc(glname2); \
         if (nc_gl.field == NULL)                                                 \
             missing++;                                                            \
     } while (0)
@@ -400,7 +407,7 @@ fail:
 // (Nocturne's screen-space convention; GL reads bottom-up, so rows flip).
 // Works against whatever render target is currently bound: the window or
 // an nc_begin_texture_mode() offscreen target.
-void nc__read_pixels_rgba(int x, int y, int width, int height, void *out)
+void nc__glop_read_pixels_rgba(int x, int y, int width, int height, void *out)
 {
     unsigned char *pixels = (unsigned char *)malloc((size_t)width * height * 4);
     if (pixels == NULL)
@@ -434,7 +441,7 @@ void nc__read_pixels_rgba(int x, int y, int width, int height, void *out)
 // Public helpers implemented on top of the loader
 //----------------------------------------------------------------------------------
 
-void nc_clear(NcColor color)
+void nc__glop_clear(NcColor color)
 {
     if (!nc.ready)
         return;

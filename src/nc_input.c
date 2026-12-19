@@ -132,7 +132,9 @@ void nc__poll_input(void)
     if (!nc.ready)
         return;
 
+#ifndef NC_NATIVE
     glfwPollEvents();
+#endif
 
     // "Previous" is the state the game last saw - the previous frame's
     // poll - and it is committed HERE, at the start of the frame. This
@@ -144,6 +146,9 @@ void nc__poll_input(void)
     for (int i = 0; i < NC_MOUSE_BUTTON_COUNT; i++)
         nc.mouse_previous[i] = nc.mouse_current[i];
 
+#ifdef NC_NATIVE
+    nc__native_input();
+#else
     nc__poll_gamepads();
 
     // Keyboard: ask the platform for the logical state of every key.
@@ -171,6 +176,7 @@ void nc__poll_input(void)
     nc.mouse_x = (float)x;
     nc.mouse_y = (float)y;
 
+#endif
     // Wheel deltas accumulated since the previous poll become "this frame's"
     // movement; the accumulators restart from zero.
     nc.wheel_frame_y = nc.wheel_accum_y;
@@ -234,14 +240,23 @@ NcVec2 nc_get_mouse_position(void)
 
 void nc_set_mouse_position(float x, float y)
 {
+#ifdef NC_NATIVE
+    if (nc.ready)
+        nc__native_pointer(x, y, nc.mouse_current[NC_MOUSE_BUTTON_LEFT]);
+#else
     if (nc.ready)
         glfwSetCursorPos(nc.window, (double)x, (double)y);
+#endif
 }
 
 void nc_show_cursor(bool visible)
 {
+#ifdef NC_NATIVE
+    (void)visible;
+#else
     if (nc.ready)
         glfwSetInputMode(nc.window, GLFW_CURSOR, visible ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_HIDDEN);
+#endif
 }
 
 float nc_get_mouse_wheel(void)
@@ -278,4 +293,23 @@ bool nc_mouse_button_released(NcMouseButton button)
     if (button < 0 || button >= NC_MOUSE_BUTTON_COUNT || !nc.ready)
         return false;
     return !nc.mouse_current[button] && nc.mouse_previous[button];
+}
+
+int nc_get_touch_count(void)
+{
+    return nc.ready ? nc.touch_count : 0;
+}
+
+bool nc_get_touch(int index, NcTouch *out)
+{
+    if (!out || index < 0 || index >= nc_get_touch_count())
+        return false;
+    *out = nc.touches[index];
+    return true;
+}
+
+void nc_set_lifecycle_callback(NcLifecycleCallback callback, void *user)
+{
+    nc.lifecycle = callback;
+    nc.lifecycle_user = user;
 }

@@ -93,11 +93,8 @@ bool nc_update_mesh_vertices(NcMesh *mesh, const NcVertex3D *vertices, int count
 {
     if (!nc.ready || !mesh || !mesh->vbo || !vertices || count <= 0 ||
         count != mesh->vertex_count || (size_t)count > (size_t)PTRDIFF_MAX / sizeof(*vertices) ||
-        !nc_gl.IsBuffer(mesh->vbo))
+        !nc__gfx_update_buffer(mesh->vbo, vertices, (size_t)count * sizeof(*vertices)))
         return false;
-    nc__flush_mesh_batch();
-    nc_gl.BindBuffer(GL_ARRAY_BUFFER, mesh->vbo);
-    nc_gl.BufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)(count * sizeof(*vertices)), vertices);
     mesh->bounds = nc__mesh_bounds(vertices, count);
     return true;
 }

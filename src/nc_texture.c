@@ -3,6 +3,8 @@
 */
 
 #include "nc_internal.h"
+#include "nc_gl.h"
+#include "nc_gfx.h"
 
 #include <stdlib.h>
 
@@ -10,7 +12,7 @@
 // Upload helper shared by image/font modules
 //----------------------------------------------------------------------------------
 
-unsigned int nc__upload_texture_rgba(const void *pixels, int width, int height,
+unsigned int nc__glop_upload_texture_rgba(const void *pixels, int width, int height,
                                      NcTextureFilter filter)
 {
     if (pixels == NULL || width <= 0 || height <= 0)
@@ -34,39 +36,7 @@ unsigned int nc__upload_texture_rgba(const void *pixels, int width, int height,
 // Public texture API
 //----------------------------------------------------------------------------------
 
-NcTexture nc_load_texture(const char *path)
-{
-    NcTexture tex = {0};
-    if (!nc.ready)
-    {
-        nc_log(NC_LOG_ERROR, "nc_load_texture: no window is open");
-        return tex;
-    }
-
-    NcImage img = nc_load_image(path);
-    if (img.pixels == NULL)
-        return tex;
-
-    tex = nc_load_texture_from_image(img);
-    nc_unload_image(img);
-    return tex;
-}
-
-NcTexture nc_load_texture_from_image(NcImage image)
-{
-    NcTexture tex = {0};
-    if (!nc.ready || image.pixels == NULL || image.width <= 0 || image.height <= 0)
-        return tex;
-
-    tex.id = nc__upload_texture_rgba(image.pixels, image.width, image.height, NC_FILTER_LINEAR);
-    tex.width = image.width;
-    tex.height = image.height;
-    tex.mipmaps = 1;
-    tex.format = NC_PIXELFORMAT_RGBA8;
-    return tex;
-}
-
-void nc_unload_texture(NcTexture texture)
+void nc__glop_unload_texture(NcTexture texture)
 {
     if (texture.id != 0 && nc.ready)
     {
@@ -85,7 +55,7 @@ static bool nc__bind_sampler(NcTexture texture)
     return true;
 }
 
-void nc_set_texture_filter(NcTexture texture, NcTextureFilter filter)
+void nc__glop_set_texture_filter(NcTexture texture, NcTextureFilter filter)
 {
     if (filter < NC_FILTER_POINT || filter > NC_FILTER_TRILINEAR || !nc__bind_sampler(texture))
         return;
@@ -96,7 +66,7 @@ void nc_set_texture_filter(NcTexture texture, NcTextureFilter filter)
     nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, mag);
 }
 
-void nc_set_texture_wrap(NcTexture texture, NcTextureWrap wrap)
+void nc__glop_set_texture_wrap(NcTexture texture, NcTextureWrap wrap)
 {
     static const int modes[] = { GL_CLAMP_TO_EDGE, GL_REPEAT, GL_MIRRORED_REPEAT };
     if (wrap < NC_WRAP_CLAMP || wrap > NC_WRAP_MIRROR || !nc__bind_sampler(texture))
@@ -113,7 +83,7 @@ static void nc__clear_texture_errors(void)
             break;
 }
 
-bool nc_generate_texture_mipmaps(NcTexture *texture)
+bool nc__glop_generate_texture_mipmaps(NcTexture *texture)
 {
     if (!texture || texture->format != NC_PIXELFORMAT_RGBA8 || texture->width <= 0 || texture->height <= 0 || !nc__bind_sampler(*texture))
         return false;
@@ -130,14 +100,20 @@ bool nc_generate_texture_mipmaps(NcTexture *texture)
     return true;
 }
 
-int nc_set_texture_anisotropy(NcTexture texture, int level)
+int nc__glop_set_texture_anisotropy(NcTexture texture, int level)
 {
     if (!nc__bind_sampler(texture))
         return 0;
+#ifdef NC_NATIVE
+    const char *extensions = (const char *)nc_gl.GetString(0x1F03 /* GL_EXTENSIONS */);
+    if (!extensions || !strstr(extensions, "GL_EXT_texture_filter_anisotropic"))
+        return 1;
+#else
     if (!glfwExtensionSupported("GL_EXT_texture_filter_anisotropic") &&
         !glfwExtensionSupported("GL_ARB_texture_filter_anisotropic"))
         return 1;
 
+#endif
     GLint limit = 1;
     nc_gl.GetIntegerv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &limit);
     int actual = level < 1 ? 1 : (level > limit ? limit : level);
@@ -160,7 +136,7 @@ static GLenum nc__block_format(NcPixelFormat format)
     }
 }
 
-bool nc_is_texture_format_supported(NcPixelFormat format)
+bool nc__glop_is_texture_format_supported(NcPixelFormat format)
 {
     if (!nc.ready)
         return false;
@@ -185,7 +161,7 @@ bool nc_is_texture_format_supported(NcPixelFormat format)
     return found;
 }
 
-NcTexture nc_load_compressed_texture(const void *data, int bytes, int width, int height,
+NcTexture nc__glop_load_compressed_texture(const void *data, int bytes, int width, int height,
                                      NcPixelFormat format)
 {
     NcTexture out = {0};
@@ -225,7 +201,7 @@ NcTexture nc_load_compressed_texture(const void *data, int bytes, int width, int
     return out;
 }
 
-NcCubemap nc_load_cubemap(const NcImage faces[6])
+NcCubemap nc__glop_load_cubemap(const NcImage faces[6])
 {
     NcCubemap sky = {0};
     if (!nc.ready || !faces || faces[0].width <= 0)
@@ -263,7 +239,7 @@ NcCubemap nc_load_cubemap(const NcImage faces[6])
     return sky;
 }
 
-void nc_unload_cubemap(NcCubemap cubemap)
+void nc__glop_unload_cubemap(NcCubemap cubemap)
 {
     if (!nc.ready || !cubemap.id)
         return;

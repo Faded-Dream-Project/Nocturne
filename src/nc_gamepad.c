@@ -8,7 +8,6 @@
 */
 
 #include "nc_internal.h"
-#include "nc_gl.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -27,6 +26,7 @@ static NcGamepadState nc__pads[NC_MAX_GAMEPADS];
 static NcGamepadCallback nc__pad_callback = NULL;
 static float nc__pad_deadzone = 0.15f;
 
+#ifndef NC_NATIVE
 // NcGamepadButton -> GLFW button id (same order by design; kept explicit
 // so a reorder on either side is caught here).
 static const int nc__pad_button_glfw[NC_PAD_BUTTON_COUNT] = {
@@ -160,6 +160,8 @@ void nc__poll_gamepads(void)
         }
     }
 }
+
+#endif
 
 //----------------------------------------------------------------------------------
 // Public API

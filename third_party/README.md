@@ -1,8 +1,7 @@
 # Third-party libraries
 
 Nocturne vendors the following libraries under this directory. Each keeps its
-upstream license file. These are the only external dependencies; everything
-else is original Nocturne code.
+upstream license file. Platform SDKs and optional native display libraries are described below.
 
 | Library | Version / commit | Used for | License | Upstream |
 |---|---|---|---|---|
@@ -10,6 +9,20 @@ else is original Nocturne code.
 | stb | commit `6b5799bae8a1fe3792691ef4b72ae26434c3e799` | `stb_image.h` (image decoding), `stb_image_write.h` (PNG screenshots), `stb_truetype.h` (font baking), `stb_vorbis.c` (OGG decoding) | Public Domain / MIT | https://github.com/nothings/stb |
 | miniaudio | 0.11.26 (commit `877ea4a7c2601c7b0f2a44e83dfac42e6470fea6`) | Audio output device, mixing, WAV/MP3/FLAC decoding | MIT-0 | https://github.com/mackron/miniaudio |
 | cgltf | v1.15 | glTF and GLB parsing, buffer access, node transforms | MIT (in header) | https://github.com/jkuhlmann/cgltf |
+
+## Native display dependencies
+
+The Android host compiles the NDK's native app glue directly from the
+selected NDK. UIKit, QuartzCore and EAGL come from the Apple SDK. Linux
+direct display builds link system libdrm, GBM and EGL to allocate scanout
+buffers and present frames without a window server. These platform
+components are supplied by the selected SDK or operating system.
+
+An optional iOS build can use a developer-supplied [ANGLE](https://chromium.googlesource.com/angle/angle/)
+distribution. This lets the GLES driver present through Metal using
+[ANGLE's Metal window surface](https://chromium.googlesource.com/angle/angle/+/6d0f0d10ffda91a5839692eb935a5a3a57648af0/src/libANGLE/renderer/metal/SurfaceMtl.mm)
+and [EGL platform selection](https://chromium.googlesource.com/angle/angle/+/master/include/EGL/eglext_angle.h).
+No ANGLE binaries are bundled or fetched by the default builds.
 
 ## Notes
 
