@@ -455,22 +455,57 @@ radius, color)`, `nc_draw_cylinder(center, radius, height, color)`,
 Meshes: `nc_gen_mesh_cube/sphere/plane/cylinder(...)`,
 `nc_load_mesh_from_obj(path)`, `nc_unload_mesh(mesh)`.
 
+**Indexed meshes.** `nc_upload_mesh(vertices, count, indices, index_count)`
+uploads interleaved `NcVertex3D` data (position, normal, UV, tint) and
+returns a handle with local bounds computed. `nc_update_mesh_vertices`
+replaces the same-size vertex array and recomputes bounds;
+`nc_generate_normals` and `nc_generate_tangents` build smooth surface
+frames on the CPU (both also work before a window is open). Query with
+`nc_mesh.bounds`, or transform it with `nc_transform_bounds(bounds, mat)`
+and test visibility against a camera with
+`nc_bounds_in_frustum(bounds, view_projection)`.
+
+```c
+NcVertex3D v[4] = ...; unsigned int idx[6] = {0,1,2, 0,2,3};
+nc_generate_normals(v, 4, idx, 6);
+NcMesh mesh = nc_upload_mesh(v, 4, idx, 6);
+NcMat4 vp = nc_mat4_multiply(projection, view);
+if (nc_bounds_in_frustum(nc_transform_bounds(mesh.bounds, model_matrix), vp))
+    nc_draw_mesh(mesh, model_matrix, texture, NC_WHITE);
+```
+
 Models: `nc_load_model("thing.obj")` (picks up `thing.png` as the material
 when present), `nc_draw_model(model, pos, scale, tint)`,
 `nc_draw_model_ex(model, pos, rotation_euler_deg, scale, tint)`,
-`nc_unload_model`.
+`nc_unload_model`. The whole set is covered by `tests/test_model.c`
+(152 checks) against fixtures in `examples/assets/`.
 
 ### Animated models
 
 `nc_load_model` accepts OBJ, glTF and GLB files. For a self-contained glTF
 or GLB, `nc_load_gltf_from_memory(data, bytes)` copies the input. File-based
 models can also reference external buffers and textures. Release a model
-once with `nc_unload_model`. Copies of the handle share the pose.
+once with `nc_unload_model`; a second call on the same handle logs a
+warning and does nothing (the model registry detects stale copies).
+
+**Scene queries** (all use the current pose, before the draw-time model
+transform): `nc_get_model_node_count`, `nc_get_model_node_name`,
+`nc_get_model_node_parent`, `nc_get_model_node_transform` (world matrix),
+`nc_get_model_camera_count` / `nc_get_model_camera(index, &out)` for glTF
+cameras (perspective and orthographic). `nc_reset_model_pose` restores
+the bind pose.
 
 Inspect clips with `nc_get_model_animation_count`,
 `nc_get_model_animation_name` and `nc_get_model_animation_duration`.
+`nc_sample_model_animation(model, clip, seconds, loop)` poses the scene at
+an arbitrary time (clamped when not looping, wrapped modulo the duration
+when looping) and `nc_blend_model_animations` mixes two sampled poses.
 For manual playback, zero-initialize an `NcModelPlayer`, call
 `nc_play_model_clip` and advance it with `nc_update_model_player`.
+Set `root_node` to a node index to pull motion out of the pose into
+`player.root_delta` each update (wrapping loops included); use `-1` to
+keep root motion inside the pose. Replaying with a `fade_seconds`
+crossfades from the previous clip automatically.
 
 [Example 20](../examples/20_model_states.c) uses a state machine instead.
 The state table maps indices to clip numbers and looping behavior.

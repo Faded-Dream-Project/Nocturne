@@ -45,6 +45,52 @@ NcShader nc_load_shader_from_memory(const void *vs, int vs_bytes, const void *fs
     return result;
 }
 
+// Live model registry: unload takes NcModel by value, so a stale copy of an
+// already-unloaded model must be recognized instead of dereferenced. Both
+// loader families register their allocations here; unload retires them.
+#define NC_MODEL_REGISTRY_MAX 64
+typedef struct NcModelSlot {
+    const void *scene;   // glTF scene, or NULL for OBJ models
+    NcMesh *meshes;
+} NcModelSlot;
+static NcModelSlot model_slots[NC_MODEL_REGISTRY_MAX];
+
+void nc__register_model(NcModel model)
+{
+    if (!model.meshes)
+        return;
+    for (int i = 0; i < NC_MODEL_REGISTRY_MAX; i++)
+        if (!model_slots[i].meshes)
+        {
+            model_slots[i].scene = model.scene;
+            model_slots[i].meshes = model.meshes;
+            return;
+        }
+    nc_log(NC_LOG_WARNING, "nc_unload_model: model registry full; "
+                           "double-unload protection is off for this model");
+}
+
+static bool nc__model_live(const NcModel *model)
+{
+    for (int i = 0; i < NC_MODEL_REGISTRY_MAX; i++)
+        if (model_slots[i].meshes == model->meshes &&
+            model_slots[i].scene == model->scene)
+            return true;
+    return false;
+}
+
+static void nc__retire_model(const NcModel *model)
+{
+    for (int i = 0; i < NC_MODEL_REGISTRY_MAX; i++)
+        if (model_slots[i].meshes == model->meshes &&
+            model_slots[i].scene == model->scene)
+        {
+            model_slots[i].scene = NULL;
+            model_slots[i].meshes = NULL;
+            return;
+        }
+}
+
 NcModel nc_load_model(const char *path)
 {
     NcModel model = {0};
@@ -80,6 +126,15 @@ NcModel nc_load_model(const char *path)
 
 void nc_unload_model(NcModel model)
 {
+    // A stale handle (already unloaded, or a copy made after unload) refers
+    // to freed memory; the registry says whether the allocations are live.
+    if (model.meshes && !nc__model_live(&model))
+    {
+        nc_log(NC_LOG_WARNING, "nc_unload_model: model was already unloaded");
+        return;
+    }
+    if (model.meshes)
+        nc__retire_model(&model);
     if (model.scene)
         nc__free_gltf(model);
     for (int i = 0; i < model.mesh_count; i++)

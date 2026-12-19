@@ -639,6 +639,7 @@ static NcModel nc__parse_obj(const char *path, bool materials)
         nc_unload_model(model);
         return (NcModel){0};
     }
+    nc__register_model(model);
     return model;
 }
 

@@ -113,7 +113,7 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 - [ ] Mesh level-of-detail generation and selection.
 - [x] Frustum intersection queries for bounding boxes via `nc_bounds_in_frustum`.
 - [ ] Optional scene graph helper with automatic visibility culling.
-- [ ] Add usage documentation, example assets and dedicated coverage for the model loader, animation and geometry APIs.
+- [x] Add usage documentation, example assets and dedicated coverage for the model loader, animation and geometry APIs. (Done: tests/test_model.c with 152 checks, examples/assets fixtures, expanded 3D sections in docs/API.md.)
 
 - [ ] Dynamic lights in 2D (normal-mapped sprites) for 2.5D games.
 

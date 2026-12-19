@@ -10,6 +10,25 @@ explicitly so FDGP games can migrate in small steps.
 
 ## [Unreleased]
 
+### Model coverage (Phase 5)
+
+- New test suite `tests/test_model.c` (152 checks): glTF and GLB loading
+  from memory and from files (structure, cameras, bind poses, sampling,
+  looping, clamping, NaN/garbage rejection), the OBJ/MTL loader (material
+  groups, Kd colors, per-mesh textures), the animation player (advance,
+  loop wrap, one-shot finish, crossfades, root-motion extraction) and the
+  state machine (required/forbidden bits, minimum times, on_finish), plus
+  mesh upload/update/bounds/frustum and normal/tangent generation.
+  Rendering is verified by pixel readback, pose math by node transforms.
+- Fix a crash when `nc_unload_model` is called twice on the same glTF or
+  OBJ model (a stale handle re-dereferenced freed scene and mesh arrays).
+  Loaded models are now tracked in a small live-model registry; a repeat
+  unload logs a warning and does nothing. This restores the documented
+  "safe to call twice" rule for real models, not just empty ones.
+- Example assets `examples/assets/` (quad_strip.gltf/.glb, pyramid.obj
+  plus pyramid.mtl) with a README; the test suite loads each of them.
+
+
 ### Native graphics and animation
 
 - Select Vulkan, Metal or D3D11 with CMake. Ship generated native shaders

@@ -207,6 +207,8 @@ unsigned char *nc__read_file(const char *path, int *out_size);
 NcModel nc__load_obj_model(const char *path);
 NcModel nc__load_gltf(const char *path);
 void nc__free_gltf(NcModel model);
+// Records a loaded model so a stale handle can be detected at unload.
+void nc__register_model(NcModel model);
 void nc__draw_gltf(NcModel model, NcMat4 transform, NcColor tint);
 #define NC_SKIN_JOINTS 48
 void nc__set_skin(unsigned int buffer, const NcMat4 *palette, int count);
