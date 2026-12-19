@@ -152,6 +152,19 @@ void nc__res_shutdown(void)
 {
     if (!table.initialized)
         return;
+    // Free the owner records of any resource the user never unloaded. All
+    // three mint helpers (mesh, texture, model) malloc their records, so
+    // dropping them here is the safety net for engine lifetime leaks; the
+    // GPU-side objects were already released by the module shutdowns.
+    int leaked = 0;
+    for (int i = 0; i < table.capacity; i++)
+        if (table.slots[i].owner)
+        {
+            leaked++;
+            free(table.slots[i].owner);
+        }
+    if (leaked)
+        nc_log(NC_LOG_WARNING, "nc__res_shutdown: %d owner records freed (resources never unloaded)", leaked);
     free(table.slots);
     memset(&table, 0, sizeof(table));
 }
@@ -192,6 +205,7 @@ unsigned int nc__res_register(NcResKindTag kind, void *owner)
     table.in_use++;
     table.next_hint = (index + 1) % table.capacity;
     unsigned int handle = pack(index, slot->generation);
+
     nc__res_unlock();
     return handle;
 }
@@ -242,6 +256,7 @@ void *nc__res_rebind(unsigned int handle, NcResKindTag kind, void *owner)
 // then logs the "already unloaded" warning).
 void *nc__res_release(unsigned int handle, NcResKindTag kind)
 {
+
     if (!table.initialized || !handle)
         return NULL;
     NcResHandle h = unpack(handle);
@@ -259,7 +274,9 @@ void *nc__res_release(unsigned int handle, NcResKindTag kind)
         // The next registration on this slot gets the next odd generation,
         // so the stale handle's (old, even) generation can never match.
         table.in_use--;
+
     }
+
     nc__res_unlock();
     return owner;
 }

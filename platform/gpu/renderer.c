@@ -74,6 +74,10 @@ static struct
     int scissor[4];
     NcMat4 projection, base, view;
     lighting_t lights;
+    // PBR/IBL state (see native_set_material / native_set_ibl).
+    float material_metallic, material_roughness, material_specular;
+    NcCubemap ibl;
+    float ibl_strength;
     bones_t bones;
     NcRenderStats stats;
     NcVertex3D vertices[BATCH];
@@ -86,6 +90,7 @@ static struct
 } gpu;
 
 static void native_flush_batch(void);
+static sg_buffer stream(const void *data, size_t bytes, bool staging);
 static void finish_pass(void)
 {
     native_flush_batch();
@@ -280,7 +285,7 @@ static NcTexture native_load_compressed_texture(const void *data, int bytes, int
         (sg_image_desc){
             .width = w, .height = h, .pixel_format = formats[format], .data = {data, (size_t)bytes}},
         NC_FILTER_LINEAR);
-    return (NcTexture){id, w, h, 1, format};
+    return (NcTexture){id, w, h, 1, format, 0};
 }
 static NcCubemap native_load_cubemap(const NcImage faces[6])
 {
@@ -479,6 +484,37 @@ static void release_edges(EdgeList **entry)
     sg_destroy_buffer(list->lines);
     free(list->triangles);
     free(list);
+}
+// Resizable-mesh storage: allocate `capacity` bytes and fill the first
+// `bytes` (the caller uploads further data through native_update_buffer
+// while it fits). Mirrors nc__glop_buffer_storage in the GL path.
+static unsigned native_buffer_storage(const void *data, size_t bytes, size_t capacity, bool indices)
+{
+    if (!sg_isvalid() || capacity > SIZE_MAX || bytes > capacity ||
+        (!data && bytes) || (data && !bytes) || !capacity)
+        return 0;
+    if (bytes == capacity)
+        return native_buffer(data, bytes, indices);
+    // Allocate the full capacity, then upload the initial slice through the
+    // staging stream: the same copy path native_update_buffer uses.
+    sg_buffer b = sg_make_buffer(&(sg_buffer_desc){.size = capacity,
+                                                   .usage.index_buffer = indices,
+                                                   .usage.vertex_buffer = !indices,
+                                                   .usage.copy_dst = true});
+    if (sg_query_buffer_state(b) != SG_RESOURCESTATE_VALID)
+    {
+        sg_destroy_buffer(b);
+        return 0;
+    }
+    if (data && bytes)
+    {
+        finish_pass();
+        sg_buffer src = stream(data, bytes, true);
+        if (src.id)
+            sg_copy_buffer_to_buffer(
+                &(sg_copy_buffer_to_buffer_desc){.src.buffer = src, .dst.buffer = b, .size = bytes});
+    }
+    return b.id;
 }
 static void native_free_buffer(unsigned id)
 {
@@ -898,6 +934,48 @@ static void native_set_light(int index, NcLight light)
     source[3] = point ? fmaxf(light.range, 0) : -1;
     rgba(gpu.lights.colors[index], light.color);
     gpu.lights.colors[index][3] = light.enabled;
+}
+// PBR material parameters for subsequent 3D draws. The sokol shader does
+// not sample them yet (regenerating draw.glsl needs sokol-shdc), so the
+// values are validated and stored; the GL backend renders with them.
+static void native_set_material(float metallic, float roughness, float specular)
+{
+    if (!isfinite(metallic) || !isfinite(roughness) || !isfinite(specular))
+        return;
+    gpu.material_metallic = nc_clamp(metallic, 0.f, 1.f);
+    gpu.material_roughness = nc_clamp(roughness, 0.f, 1.f);
+    gpu.material_specular = nc_clamp(specular, 0.f, 1.f);
+}
+// IBL environment: accepted and recorded (sampling awaits the same shader
+// regeneration); strength < 0 or non-finite disables.
+static void native_set_ibl(NcCubemap environment, float strength)
+{
+    if (!isfinite(strength) || strength <= 0.f || !environment.id)
+        strength = 0.f;
+    gpu.ibl = environment;
+    gpu.ibl_strength = strength;
+}
+// Shadow cascade: honest stub. Recording a depth-only pass needs a second
+// sokol pass with a depth-only pipeline and a shader that samples the map;
+// until draw.glsl is regenerated, decline with one warning per session and
+// keep rendering unshadowed.
+static bool native_begin_shadow_pass(NcVec3 direction, NcVec3 center, float extents)
+{
+    (void)direction;
+    (void)center;
+    (void)extents;
+    static bool warned;
+    if (!warned)
+    {
+        warned = true;
+        nc_log(NC_LOG_WARNING,
+               "nc_begin_shadow_pass: shadows are not implemented on the native GPU backends yet; draws continue unshadowed");
+    }
+    return false;
+}
+static void native_end_shadow_pass(float strength)
+{
+    (void)strength; // paired with a begin that returned false: nothing to restore
 }
 static bool native_mode3d_active(void)
 {
@@ -1356,6 +1434,35 @@ static bool native_draw_fullscreen_pass(NcTexture tex, NcShader s)
     gpu.state.blend = blend;
     return true;
 }
+// Completeness guard: every operation in nc_gfx_api.h gets an extern
+// declaration here, and nc__native_ops[] references each native_* symbol.
+// An op added without a native implementation then fails either here
+// (undeclared identifier - a typo'd or renamed stub) or at link time of ANY
+// binary (missing native_##field definition), instead of passing silently
+// through a static-library archive. New ops come with a real
+// implementation or an explicit stub (see native_begin_shadow_pass) in the
+// same commit that adds them.
+#define NC_QUERY(type, field, name, params, args) extern type native_##field params;
+#define NC_CMD(field, name, params, args) NC_QUERY(void, field, name, params, args)
+#include "nc_gfx_api.h"
+#undef NC_CMD
+#undef NC_QUERY
+
+// Referenced by nc__driver_complete() below so the array is emitted and
+// every symbol must resolve at link time.
+static const void *const nc__native_ops[] = {
+#define NC_QUERY(type, field, name, params, args) (const void *)native_##field,
+#define NC_CMD(field, name, params, args) NC_QUERY(void, field, name, params, args)
+#include "nc_gfx_api.h"
+#undef NC_CMD
+#undef NC_QUERY
+};
+
+bool nc__driver_complete(void)
+{
+    return nc__native_ops[0] != NULL; // every entry linked or none did
+}
+
 const NcGfxDriver nc__custom_driver = {
 #define NC_QUERY(type, field, name, params, args) .field = native_##field,
 #define NC_CMD(field, name, params, args) NC_QUERY(void, field, name, params, args)

@@ -37,6 +37,16 @@ Install `xvfb` for headless Linux tests.
    `third_party/README.md`. Vendored only, minimal footprint.
 6. **Before 1.0 the API can change**, but list every breaking change in
    `CHANGELOG.md` under `Unreleased` so FDGP games can migrate.
+7. **Driver operations are backend-facing API.** Adding an entry to
+   `src/nc_gfx_api.h` re-generates `NcGfxDriver`, and every backend must
+   fill it. `platform/gpu/renderer.c` declares each `native_*` symbol at
+   the table and references them in `nc__native_ops[]`, so a missing
+   implementation fails at compile or at link of any binary (CI builds
+   examples per backend). A new op therefore lands **in the same commit**
+   as either its native implementation or an explicit stub that logs once
+   and degrades honestly (see `native_begin_shadow_pass`). The GL backend
+   (`src/nc_gl_device.c` + the module that owns the feature) implements the
+   op the same commit as well. Never ship a null pointer or a link error.
 
 ## What a good contribution looks like
 

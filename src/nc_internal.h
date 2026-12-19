@@ -216,9 +216,13 @@ void nc__free_gltf(NcModel model);
 // mutex-guarded slot table (see src/nc_resource.c for the threading note).
 // A stale handle fails validation; callers turn that into a warning + no-op.
 typedef enum NcResKindTag {
-    NC_RES_TAG_MESH,
-    NC_RES_TAG_TEXTURE,
-    NC_RES_TAG_MODEL
+    // Values deliberately match the internal slot kinds in
+    // src/nc_resource.c (1 = mesh, 2 = texture, 3 = model). Zero means
+    // "inactive" in the slot table, so a tag of 0 would let the allocator
+    // overwrite live mesh slots; keep them aligned.
+    NC_RES_TAG_MESH = 1,
+    NC_RES_TAG_TEXTURE = 2,
+    NC_RES_TAG_MODEL = 3
 } NcResKindTag;
 
 // Owner records: what the table remembers for a live resource; the
@@ -246,6 +250,10 @@ typedef struct NcResModelOwner {
 // shutdown joins the workers at close.
 void nc__jobs_init(void);
 void nc__jobs_shutdown(void);
+
+// platform/gpu/renderer.c: link-time completeness witness for the native
+// driver table (see the guard comment there). Never returns false.
+bool nc__driver_complete(void);
 
 void nc__res_init(void);
 void nc__res_shutdown(void);
