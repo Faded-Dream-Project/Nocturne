@@ -26,6 +26,7 @@ typedef struct NcGltfPart {
 
 typedef struct NcGltfScene {
     cgltf_data *data;
+    void *source;
     NcGltfPart *parts;
     NcTexture *textures;
     cgltf_node **cameras;
@@ -273,10 +274,11 @@ void nc__free_gltf(NcModel model)
     free(scene->scratch);
     if (scene->data)
         cgltf_free(scene->data);
+    free(scene->source);
     free(scene);
 }
 
-NcModel nc__load_gltf(const char *path)
+static NcModel nc__parse_gltf(const char *path, const void *input, int bytes)
 {
     NcModel model = {0};
     cgltf_options options = {0};
@@ -284,13 +286,33 @@ NcModel nc__load_gltf(const char *path)
     if (!scene)
         return model;
     model.scene = scene;
-    if (cgltf_parse_file(&options, path, &scene->data) != cgltf_result_success)
+    if (input)
+    {
+        // cgltf leaves GLB buffer views pointing into its input.
+        scene->source = malloc((size_t)bytes);
+        if (!scene->source)
+            goto fail;
+        memcpy(scene->source, input, (size_t)bytes);
+        if (cgltf_parse(&options, scene->source, (size_t)bytes, &scene->data) != cgltf_result_success)
+            goto fail;
+        for (size_t i = 0; i < scene->data->images_count; i++)
+        {
+            const char *uri = scene->data->images[i].uri;
+            if (uri && strncmp(uri, "data:", 5))
+                goto fail;
+        }
+    }
+    else if (cgltf_parse_file(&options, path, &scene->data) != cgltf_result_success)
         goto fail;
     cgltf_data *data = scene->data;
     if (data->nodes_count > INT_MAX || data->animations_count > INT_MAX ||
         cgltf_load_buffers(&options, data, path) != cgltf_result_success ||
         cgltf_validate(data) != cgltf_result_success)
         goto fail;
+
+    for (size_t i = 0; i < data->buffers_count; i++)
+        if (!data->buffers[i].data)
+            goto fail;
 
     size_t parts = 0;
     for (size_t i = 0; i < data->nodes_count; i++)
@@ -341,7 +363,7 @@ NcModel nc__load_gltf(const char *path)
     if (model.mesh_count)
         return model;
 fail:
-    nc_log(NC_LOG_ERROR, "Could not load glTF scene %s", path);
+    nc_log(NC_LOG_ERROR, "Could not load glTF scene %s", path ? path : "from memory");
     nc_unload_model(model);
     return (NcModel){0};
 }
@@ -744,5 +766,88 @@ bool nc_update_model_player(NcModel model, NcModelPlayer *p, float dt)
                sizeof(scene->bind[root].translation));
     }
     p->finished = !p->loop && p->time >= nc_get_model_animation_duration(model, p->clip);
+    return true;
+}
+
+NcModel nc__load_gltf(const char *path)
+{
+    return nc__parse_gltf(path, NULL, 0);
+}
+
+NcModel nc_load_gltf_from_memory(const void *data, int bytes)
+{
+    if (!nc.ready || !data || bytes <= 0)
+        return (NcModel){0};
+    return nc__parse_gltf(NULL, data, bytes);
+}
+
+bool nc_start_model_machine(NcModel model, NcModelMachine *machine,
+                            const NcModelState *states, int state_count,
+                            const NcModelTransition *rules, int rule_count,
+                            int initial, int root_node)
+{
+    if (!machine || !model.scene || !states || state_count < 1 ||
+        initial < 0 || initial >= state_count || rule_count < 0 || (rule_count && !rules))
+        return false;
+    for (int i = 0; i < state_count; i++)
+        if (!nc__clip(model, states[i].clip))
+            return false;
+    for (int i = 0; i < rule_count; i++)
+    {
+        const NcModelTransition *r = rules + i;
+        if (r->from < NC_MODEL_ANY_STATE || r->from >= state_count ||
+            r->to < 0 || r->to >= state_count || r->from == r->to ||
+            (r->required & r->forbidden) || !isfinite(r->minimum_time) ||
+            r->minimum_time < 0 || !isfinite(r->fade_seconds) || r->fade_seconds < 0 ||
+            (r->on_finish && r->from >= 0 && states[r->from].loop))
+            return false;
+    }
+
+    NcModelMachine next = {0};
+    next.scene = model.scene;
+    next.states = states;
+    next.rules = rules;
+    next.state_count = state_count;
+    next.rule_count = rule_count;
+    next.state = initial;
+    if (!nc_play_model_clip(model, &next.player, states[initial].clip,
+                            states[initial].loop, 0, root_node) ||
+        !nc_update_model_player(model, &next.player, 0))
+        return false;
+    *machine = next;
+    return true;
+}
+
+bool nc_update_model_machine(NcModel model, NcModelMachine *machine,
+                             uint32_t inputs, float dt)
+{
+    if (!machine || !model.scene || machine->scene != model.scene ||
+        !machine->states || machine->state < 0 || machine->state >= machine->state_count ||
+        (machine->rule_count && !machine->rules) || !isfinite(dt) || dt < 0)
+        return false;
+
+    NcModelMachine next = *machine;
+    for (int i = 0; i < next.rule_count; i++)
+    {
+        const NcModelTransition *r = next.rules + i;
+        if ((r->from != NC_MODEL_ANY_STATE && r->from != next.state) ||
+            r->to == next.state || next.elapsed < r->minimum_time ||
+            (inputs & r->required) != r->required || (inputs & r->forbidden) ||
+            (r->on_finish && !next.player.finished))
+            continue;
+        if (r->to < 0 || r->to >= next.state_count)
+            return false;
+        const NcModelState *dest = next.states + r->to;
+        if (!nc_play_model_clip(model, &next.player, dest->clip, dest->loop,
+                                r->fade_seconds, next.player.root_node))
+            return false;
+        next.state = r->to;
+        next.elapsed = 0;
+        break;
+    }
+    next.elapsed += dt;
+    if (!isfinite(next.elapsed) || !nc_update_model_player(model, &next.player, dt))
+        return false;
+    *machine = next;
     return true;
 }

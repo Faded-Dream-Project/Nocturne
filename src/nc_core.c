@@ -152,10 +152,16 @@ bool nc_open_window_ex(int width, int height, const char *title, unsigned int fl
     glfwSetJoystickCallback(nc__glfw_joystick_callback);
     glfwSetScrollCallback(window, nc__glfw_scroll_callback); // wheel deltas
 
+#ifndef NC_GPU
     glfwMakeContextCurrent(window);
+#endif
     glfwGetWindowSize(window, &nc.window_width, &nc.window_height);
     glfwGetFramebufferSize(window, &nc.fb_width, &nc.fb_height);
 
+#endif
+#ifdef NC_GPU
+    nc.vsync = (flags & NC_FLAG_VSYNC) != 0;
+    nc.gpu_samples = (flags & NC_FLAG_MSAA_4X) ? 4 : 1;
 #endif
     if (!nc__gfx_init())
     {
@@ -168,7 +174,7 @@ bool nc_open_window_ex(int width, int height, const char *title, unsigned int fl
     nc.vsync = (flags & NC_FLAG_VSYNC) != 0;
 #ifdef NC_NATIVE
     nc__native_vsync(nc.vsync);
-#else
+#elif !defined(NC_GPU)
     glfwSwapInterval(nc.vsync ? 1 : 0);
 #endif
     nc.target_fps = 60;
@@ -306,7 +312,9 @@ void nc_end_drawing(void)
     }
 
     nc__flush_batch(); // pending draws must reach the screen before swap
-#ifdef NC_NATIVE
+#ifdef NC_GPU
+    nc__gpu_present();
+#elif defined(NC_NATIVE)
     nc__native_present();
 #else
     glfwSwapBuffers(nc.window);
@@ -370,7 +378,7 @@ void nc_set_vsync(bool on)
     nc.vsync = on;
 #ifdef NC_NATIVE
     nc__native_vsync(on);
-#else
+#elif !defined(NC_GPU)
     glfwSwapInterval(on ? 1 : 0);
 #endif
 }

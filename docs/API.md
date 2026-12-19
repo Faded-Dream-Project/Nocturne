@@ -125,6 +125,7 @@ for (int i = 0; i < nc_get_touch_count(); ++i)
 - UIKit delivers input to the game thread and tracks logical points
   separately from drawable pixels. The EAGL path uses its own screen
   framebuffer. Returning from a render texture rebinds that framebuffer.
+  The native Metal renderer presents directly to a CAMetalLayer.
   The optional ANGLE build uses a Metal layer and requires an iOS ANGLE
   distribution matching the target architecture. The EAGL window uses
   single-sample rendering. Multisampled offscreen targets remain available.
@@ -459,7 +460,45 @@ when present), `nc_draw_model(model, pos, scale, tint)`,
 `nc_draw_model_ex(model, pos, rotation_euler_deg, scale, tint)`,
 `nc_unload_model`.
 
-Lighting (Blinn-Phong):
+### Animated models
+
+`nc_load_model` accepts OBJ, glTF and GLB files. For a self-contained glTF
+or GLB, `nc_load_gltf_from_memory(data, bytes)` copies the input. File-based
+models can also reference external buffers and textures. Release a model
+once with `nc_unload_model`. Copies of the handle share the pose.
+
+Inspect clips with `nc_get_model_animation_count`,
+`nc_get_model_animation_name` and `nc_get_model_animation_duration`.
+For manual playback, zero-initialize an `NcModelPlayer`, call
+`nc_play_model_clip` and advance it with `nc_update_model_player`.
+
+[Example 20](../examples/20_model_states.c) uses a state machine instead.
+The state table maps indices to clip numbers and looping behavior.
+Transition rules are evaluated in array order at the start of an update.
+The first match changes the state and starts a crossfade.
+
+```c
+const NcModelState states[] = {{0, true}, {1, false}};
+const NcModelTransition rules[] = {
+    {.from = 0, .to = 1, .required = 1, .fade_seconds = 0.1f},
+    {.from = 1, .to = 0, .on_finish = true, .fade_seconds = 0.18f}
+};
+NcModelMachine machine;
+if (nc_start_model_machine(model, &machine, states, 2, rules, 2, 0, -1))
+{
+    // Call once per frame with the current input mask and elapsed seconds.
+    nc_update_model_machine(model, &machine, nc_key_pressed(NC_KEY_SPACE) ? 1u : 0u, dt);
+}
+```
+
+Keep both tables alive and unchanged during playback. A rule requires all
+`required` bits and no `forbidden` bits. Use `NC_MODEL_ANY_STATE` for a
+shared source, `minimum_time` for a delay in seconds across loops, and
+`on_finish` to wait for the end of a one-shot clip. A transition to the
+current state is skipped. Use root node `-1` for motion in the pose or a
+node index to consume `machine.player.root_delta` each update.
+
+### Lighting
 
 ```c
 nc_set_ambient_light(NC_COLOR(30, 30, 45, 255));
@@ -610,6 +649,33 @@ NcRenderStats s = nc_get_render_stats();
 printf("%d draw calls, %d triangles\n", s.draw_calls, s.triangles);
 ```
 
+
+### Native shader formats
+
+OpenGL uses the GLSL interface above. The native drivers use the layout in
+[`draw.glsl`](../platform/gpu/draw.glsl). Use `nc_load_shader` for files or
+`nc_load_shader_from_memory` for a pair of byte ranges. To keep the default
+vertex shader, pass `NULL, 0` for the first range as in
+[example 15](../examples/15_shaders.c).
+
+| Driver | Input | Entry |
+|---|---|---|
+| Vulkan | SPIR-V binary | `main` |
+| Metal | Metal shading language source | `main0` |
+| D3D11 | HLSL shader model 5 source | `main` |
+
+The fragment stage receives UV at location 0 and tinted RGBA at location 1.
+The primary texture and sampler use slot 0. Vulkan uses set 1, bindings 0
+and 32 respectively. Bind a cubemap at texture slot 1 via `uCube`.
+The fragment constant buffer at binding 1 holds 21 consecutive 16-byte
+slots named `u0` through `u20` in Nocturne. A matrix occupies four slots.
+`uTexelSize` aliases `u20` for fullscreen passes. Call `nc_reload_shader`
+explicitly for native file shaders. A failed reload keeps the old shader.
+
+Native targets expose resolved color, with four samples for MSAA requests
+of at least four on supported devices. Sampleable depth and automatic
+file hot reload currently require the GL family. Rendering and performance
+on physical native GPUs still need verification.
 
 ## Renderer integration
 

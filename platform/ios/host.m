@@ -3,11 +3,14 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #include "nc_internal.h"
-#include <dlfcn.h>
-#ifdef NC_ANGLE_METAL
+#ifdef NC_GPU
+#import <QuartzCore/CAMetalLayer.h>
+#include "gpu/ios.h"
+#elif defined(NC_ANGLE_METAL)
 #import <QuartzCore/CAMetalLayer.h>
 #include "egl_host.h"
 #else
+#include <dlfcn.h>
 #import <OpenGLES/ES3/gl.h>
 #import <OpenGLES/EAGL.h>
 #endif
@@ -23,7 +26,8 @@ static int pendingCount;
 static int64_t nextID;
 static NcVec2 lastPoint;
 static BOOL tapped;
-#ifndef NC_ANGLE_METAL
+#if !defined(NC_ANGLE_METAL) && !defined(NC_GPU)
+static void *symbols;
 static EAGLContext *context;
 static GLuint frame, color, depth;
 #endif
@@ -35,7 +39,7 @@ static GLuint frame, color, depth;
 @implementation NocturneView
 + (Class)layerClass
 {
-#ifdef NC_ANGLE_METAL
+#if defined(NC_ANGLE_METAL) || defined(NC_GPU)
     return [CAMetalLayer class];
 #else
     return [CAEAGLLayer class];
@@ -92,7 +96,7 @@ static GLuint frame, color, depth;
 - (void)touchesCancelled:(NSSet<UITouch *> *)t withEvent:(UIEvent *)e { [self change:t down:NO]; }
 @end
 
-#ifndef NC_ANGLE_METAL
+#if !defined(NC_ANGLE_METAL) && !defined(NC_GPU)
 static bool allocate_drawable(void)
 {
     glBindFramebuffer(GL_FRAMEBUFFER, frame);
@@ -114,9 +118,17 @@ static bool allocate_drawable(void)
 
 GLFWglproc nc__native_proc(const char *name)
 {
-    return (GLFWglproc)(uintptr_t)dlsym(RTLD_DEFAULT, name);
+    return (GLFWglproc)(uintptr_t)dlsym(symbols, name);
 }
 
+#elif defined(NC_GPU)
+CAMetalLayer *nc_ios_metal_layer(void)
+{
+    return (CAMetalLayer *)drawable;
+}
+#endif
+
+#ifndef NC_ANGLE_METAL
 void nc__native_vsync(bool enabled)
 {
     (void)enabled; // iOS controls presentation timing.
@@ -134,7 +146,9 @@ static bool next_frame(void)
             if (nc.ready)
             {
                 nc__native_pause(true);
-#ifdef NC_ANGLE_METAL
+#ifdef NC_GPU
+                nc_metal_wait_idle();
+#elif defined(NC_ANGLE_METAL)
                 eglWaitClient();
 #else
                 glFinish();
@@ -168,7 +182,7 @@ static bool next_frame(void)
     if (w != nc.window_width || h != nc.window_height || pw != nc.fb_width || ph != nc.fb_height)
     {
         nc__native_resize(w, h, pw, ph);
-#ifndef NC_ANGLE_METAL
+#if !defined(NC_ANGLE_METAL) && !defined(NC_GPU)
         if (!allocate_drawable())
             return false;
 #endif
@@ -186,12 +200,18 @@ bool nc__native_open(int width, int height, unsigned int flags)
 {
     (void)width;
     (void)height;
-#ifdef NC_ANGLE_METAL
+#ifdef NC_GPU
+    (void)flags;
+#elif defined(NC_ANGLE_METAL)
     if (!nc_egl_init(EGL_DEFAULT_DISPLAY, 0, flags) ||
         !nc_egl_attach((EGLNativeWindowType)(__bridge void *)drawable))
         return false;
 #else
     (void)flags;
+    // A process handle also works when strict POSIX headers hide Darwin extensions.
+    symbols = dlopen(NULL, RTLD_LAZY);
+    if (!symbols)
+        return false;
     context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES3];
     if (!context || ![EAGLContext setCurrentContext:context])
         return false;
@@ -202,6 +222,7 @@ bool nc__native_open(int width, int height, unsigned int flags)
     return nc__native_events();
 }
 
+#ifndef NC_GPU
 void nc__native_present(void)
 {
     @autoreleasepool
@@ -217,9 +238,13 @@ void nc__native_present(void)
     }
 }
 
+#endif
+
 void nc__native_close(void)
 {
-#ifdef NC_ANGLE_METAL
+#ifdef NC_GPU
+    // The device releases the layer before host teardown.
+#elif defined(NC_ANGLE_METAL)
     nc_egl_close();
 #else
     if (context)
@@ -231,6 +256,9 @@ void nc__native_close(void)
         [EAGLContext setCurrentContext:nil];
         context = nil;
     }
+    if (symbols)
+        dlclose(symbols);
+    symbols = NULL;
 #endif
 }
 

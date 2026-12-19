@@ -62,7 +62,7 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 - [x] Linux DRM/KMS output with GBM scanout, EGL, page flips, evdev keyboard and pointer input, and display mode restoration.
 - [x] **Android** NativeActivity, GLES 3, multitouch, pause/resume, surface replacement, and APK packaging.
 - [x] Confirm display output and touchscreen input on a physical Android device with the debug APK.
-- [x] **iOS** UIKit host, touch input, lifecycle handling and GLES 3 via EAGL or an optional ANGLE Metal build.
+- [x] **iOS** UIKit host, touch input, lifecycle handling and native Metal, GLES 3 via EAGL and an optional ANGLE Metal build.
 - [ ] Validate Raspberry Pi scanout and mobile lifecycle transitions on physical hardware. Confirm the iOS simulator and ANGLE builds on Apple tooling.
 - [x] Cross-compile recipes for Linux→Windows (MinGW) and CI-built release artifacts for all targets. (Done: the release workflow attaches Linux, Windows (MinGW), macOS universal and web-playground artifacts to every tagged release, all mirroring steps CI already runs on every push.)
 - [x] **Software renderer fallback** so games run with no GPU/driver (VMs, CI, old hardware). Also used for deterministic rendering tests. (Done: Mesa's llvmpipe software rasterizer runs the entire engine — the full test suite in CI executes under Xvfb with no GPU, the renderer is logged at window open, and the pixel-readback render tests are deterministic there; documented in `docs/API.md`. A bundled custom CPU rasterizer was judged out of scope: it would duplicate what llvmpipe already provides.)
@@ -87,7 +87,8 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 - [x] Post-processing helpers (full-screen pass API) and a few shipped effects (bloom, FXAA, vignette, CRT).
 - [x] Desktop window flags, resize and border controls, fullscreen monitor selection at native refresh, DPI queries, icons on X11/Windows, adaptive vsync and letterboxed virtual resolution.
 - [ ] Validate fullscreen switching and high-DPI behavior on multiple physical displays.
-- [ ] **Native Vulkan, Metal and D3D11 backends** (beyond raylib's scope): better performance and first-class support on Apple and Windows.
+- [x] **Native Vulkan, Metal and D3D11 backends** via `NOCTURNE_BACKEND`. Device creation, presentation, draw submission, shaders and readback live in `platform/gpu/`.
+- [ ] Verify native output, resizing, readback and GPU performance on each target. Add sampleable native depth textures and depth resolve for MSAA.
 - [x] Draw call, triangle and state-change counters (`nc_get_render_stats()`).
 
 **Exit criteria:** a shader-based example (water, CRT, outline) and a render-texture example (minimap, mirror) run on every platform.
@@ -99,7 +100,7 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 - [x] **glTF 2.0 and GLB** through `nc_load_model`. The loader handles triangle lists, strips and fans, node hierarchy and transforms, perspective and orthographic cameras, base-color factors and textures, and unlit materials. Images can be external, embedded in a buffer or encoded as base64 data URIs.
 - [x] **Skeletal animation** with GPU skinning for up to 48 joints per skin and four influences per vertex. Translation, rotation and scale clips support step, linear and cubic spline sampling.
 - [x] Clip queries, pose reset, blending, looping, crossfades and translation root motion through `NcModelPlayer`.
-- [ ] Animation state machines with configurable transition rules. Games currently choose clip transitions explicitly.
+- [x] Animation state machines with input masks, minimum state times, clip completion and crossfades. Example 20 loads an embedded glTF scene and switches between hover and leap.
 - [x] OBJ material groups and `.mtl` diffuse colors, opacity and diffuse texture maps (`Kd`, `d`, `Tr`, `map_Kd`).
 - [ ] IQM import and optional M3D support.
 

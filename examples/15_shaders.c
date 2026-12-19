@@ -1,14 +1,11 @@
-/*
-    15_shaders.c - custom shaders: load, uniforms, modes, hot reload
-
-    A pulsating tint shader runs over a textured scene. Edit the .glsl
-    files in examples/ while this runs in a debug build and the shader
-    recompiles on save (that is nc_begin_shader_mode() noticing the file
-    changed on disk). SPACE shows the same scene without the shader.
-*/
-
+// Pulse a checkerboard with a custom fragment shader. Hold space to compare.
 #include "nocturne.h"
+#include <stddef.h>
 
+#if defined(NC_BACKEND_METAL) || defined(NC_BACKEND_VULKAN) || defined(NC_BACKEND_D3D11)
+#include "tint.glsl.h"
+#define NATIVE_TINT
+#else
 // The 2D pipeline contract: attributes aPos/aColor/aUV, uniforms
 // uMvp/uTexture. Anything else is ours.
 static const char *TINT_VS =
@@ -40,16 +37,28 @@ static const char *TINT_FS =
     "    gl_FragColor = vec4(tex.rgb * vColor.rgb * tint, tex.a * vColor.a); \n"
     "}                                             \n";
 
+#endif
+
 int main(void)
 {
     nc_open_window(800, 450, "Nocturne: shaders");
     nc_set_target_fps(60);
 
+#ifdef NATIVE_TINT
+    NcShader shader = nc_load_shader_from_memory(NULL, 0, tint_fragment, sizeof tint_fragment);
+    int loc_center = nc_get_shader_location(shader, "u0");
+    int loc_time = nc_get_shader_location(shader, "u1");
+#else
     NcShader shader = nc_load_shader_from_string(TINT_VS, TINT_FS);
-    if (shader.id == 0)
-        return 1;
     int loc_center = nc_get_shader_location(shader, "uCenter");
     int loc_time = nc_get_shader_location(shader, "uTime");
+
+#endif
+    if (!shader.id)
+    {
+        nc_close_window();
+        return 1;
+    }
 
     // A generated texture: no asset files needed for this example.
     NcImage img = nc_gen_image_color(256, 256, NC_SKYBLUE);

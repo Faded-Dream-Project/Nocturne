@@ -63,6 +63,9 @@ typedef struct NcState {
     double frame_wait;           // seconds to sleep for target FPS (1/fps)
     int target_fps;               // 0 = unlimited (default 60)
     bool vsync;
+#ifdef NC_GPU
+    int gpu_samples;
+#endif
     int fps;                      // measured
     int fps_counter;              // frames since last FPS update
     double fps_time_start;
@@ -122,6 +125,10 @@ void nc__glfw_joystick_callback(int jid, int event);
 
 // Select a context before creating the window, then initialize the renderer.
 NcMat4 nc__projection3d(NcCamera3D camera, float aspect);
+#ifdef NC_GPU
+void nc__gpu_present(void);
+NcShader nc__gpu_shader(const char *vs, size_t vn, const char *fs, size_t fn);
+#endif
 void nc__gfx_window_hints(void);
 bool nc__gfx_init(void);
 void nc__gfx_shutdown(void);

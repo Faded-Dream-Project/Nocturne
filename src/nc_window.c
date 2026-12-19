@@ -216,7 +216,7 @@ bool nc_set_adaptive_vsync(void)
 {
     if (!nc.ready)
         return false;
-#ifdef NC_NATIVE
+#if defined(NC_NATIVE) || defined(NC_GPU)
     nc_set_vsync(true);
     return false;
 #else

@@ -1,0 +1,1365 @@
+// Shared native renderer. The platform supplies the device and presentation
+// surface. A sampleable color target keeps window and offscreen passes alike.
+#include "device.h"
+#include "nc_gfx.h"
+#include "draw.glsl.h"
+#include <math.h>
+#include <stdlib.h>
+#include <limits.h>
+
+enum
+{
+    TEXTURES = 2048,
+    STREAMS = 2048,
+    PIPELINES = 256,
+    BATCH = 6144,
+    INSTANCES = 1024
+};
+typedef struct
+{
+    sg_image image, depth, msaa;
+    sg_view view;
+    sg_attachments attachments;
+    sg_sampler_desc sampling;
+    sg_sampler sampler;
+    int width, height, samples, mips;
+    bool initialized, cube;
+} Texture;
+typedef struct
+{
+    sg_shader handle;
+    lighting_t values;
+    unsigned cube;
+    char vertex[1024], fragment[1024];
+} Program;
+typedef struct
+{
+    unsigned program;
+    sg_blend_state blend;
+    sg_stencil_state stencil;
+    sg_cull_mode cull;
+    bool test, write, indexed, skin, screen, sky, lines;
+    int samples;
+} Pipeline;
+typedef struct
+{
+    NcMesh cube, sphere, cylinder, plane;
+    NcVec3 billboard_right, billboard_up;
+    bool active;
+} Primitives;
+static Primitives renderer3d;
+// Keep triangle indices until a mesh first needs its diagnostic line list.
+typedef struct EdgeList
+{
+    struct EdgeList *next;
+    unsigned source;
+    size_t count;
+    unsigned *triangles;
+    sg_buffer lines;
+} EdgeList;
+static struct
+{
+    EdgeList *edges;
+    Program programs[64];
+    unsigned white_cube;
+    sg_shader draw, skinned, sky;
+    Texture textures[TEXTURES];
+    unsigned white, window, target, texture, skin, effect;
+    sg_buffer streams[STREAMS], identity;
+    int used;
+    Pipeline state, keys[PIPELINES];
+    sg_pipeline pipelines[PIPELINES];
+    int count;
+    bool pass, clip, skip, wire;
+    int scissor[4];
+    NcMat4 projection, base, view;
+    lighting_t lights;
+    bones_t bones;
+    NcRenderStats stats;
+    NcVertex3D vertices[BATCH];
+    int vertex_count;
+    NcMat4 transforms[INSTANCES];
+    NcMesh mesh;
+    NcColor tint;
+    int instances;
+    bool unlit;
+} gpu;
+
+static void native_flush_batch(void);
+static void finish_pass(void)
+{
+    native_flush_batch();
+    if (gpu.pass)
+        sg_end_pass();
+    gpu.pass = false;
+}
+static Texture *lookup(unsigned id)
+{
+    return id && id < TEXTURES && gpu.textures[id].image.id ? &gpu.textures[id] : NULL;
+}
+static void release_texture(unsigned id)
+{
+    Texture *t = lookup(id);
+    if (!t)
+        return;
+    finish_pass();
+    sg_destroy_sampler(t->sampler);
+    sg_destroy_view(t->view);
+    sg_destroy_view(t->attachments.colors[0]);
+    sg_destroy_view(t->attachments.resolves[0]);
+    sg_destroy_view(t->attachments.depth_stencil);
+    sg_destroy_image(t->msaa);
+    sg_destroy_image(t->depth);
+    sg_destroy_image(t->image);
+    *t = (Texture){0};
+}
+static void sample_texture(Texture *t)
+{
+    native_flush_batch();
+    sg_destroy_sampler(t->sampler);
+    t->sampler = sg_make_sampler(&t->sampling);
+}
+static unsigned create_texture(sg_image_desc desc, NcTextureFilter filter)
+{
+    unsigned id = 1;
+    while (id < TEXTURES && lookup(id))
+        id++;
+    if (id == TEXTURES || !sg_isvalid() || desc.width < 1 || desc.height < 1)
+        return 0;
+    Texture *t = &gpu.textures[id];
+    t->image = sg_make_image(&desc);
+    t->width = desc.width;
+    t->height = desc.height;
+    t->cube = desc.type == SG_IMAGETYPE_CUBE;
+    t->mips = desc.num_mipmaps ? desc.num_mipmaps : 1;
+    if (sg_query_image_state(t->image) == SG_RESOURCESTATE_VALID)
+    {
+        t->view = sg_make_view(&(sg_view_desc){.texture.image = t->image});
+        t->sampling.wrap_u = t->sampling.wrap_v = t->sampling.wrap_w = SG_WRAP_CLAMP_TO_EDGE;
+        t->sampling.min_filter = t->sampling.mag_filter =
+            filter == NC_FILTER_POINT ? SG_FILTER_NEAREST : SG_FILTER_LINEAR;
+        t->sampling.max_lod = 0.001f;
+        sample_texture(t);
+        if (sg_query_view_state(t->view) == SG_RESOURCESTATE_VALID &&
+            sg_query_sampler_state(t->sampler) == SG_RESOURCESTATE_VALID)
+            return id;
+    }
+    release_texture(id);
+    return 0;
+}
+static unsigned native_upload_texture_rgba(const void *pixels, int w, int h, NcTextureFilter filter)
+{
+    if (!pixels || w < 1 || h < 1 || w > 16384 || h > 16384)
+        return 0;
+    // Keep the complete immutable mip chain on the GPU. Sampling starts at level zero.
+    int levels = 1;
+    size_t size = 0;
+    for (int x = w, y = h;; x = x > 1 ? x / 2 : 1, y = y > 1 ? y / 2 : 1)
+    {
+        size += (size_t)x * y * 4;
+        if (x == 1 && y == 1)
+            break;
+        levels++;
+    }
+    unsigned char *data = malloc(size);
+    if (!data)
+        return 0;
+    memcpy(data, pixels, (size_t)w * h * 4);
+    unsigned char *src = data;
+    for (int x = w, y = h; x > 1 || y > 1;)
+    {
+        int nx = x > 1 ? x / 2 : 1, ny = y > 1 ? y / 2 : 1;
+        unsigned char *dst = src + (size_t)x * y * 4;
+        for (int j = 0; j < ny; j++)
+            for (int i = 0; i < nx; i++)
+                for (int c = 0; c < 4; c++)
+                {
+                    unsigned char *a = src + 4 * (2 * j * x + 2 * i) + c;
+                    int dx = x > 1 ? 4 : 0, dy = y > 1 ? 4 * x : 0;
+                    dst[4 * (j * nx + i) + c] = (unsigned char)((a[0] + a[dx] + a[dy] + a[dx + dy] + 2) / 4);
+                }
+        src = dst;
+        x = nx;
+        y = ny;
+    }
+    unsigned id = create_texture((sg_image_desc){.width = w,
+                                                 .height = h,
+                                                 .num_mipmaps = levels,
+                                                 .pixel_format = SG_PIXELFORMAT_RGBA8,
+                                                 .data = {data, size}},
+                                 filter);
+    free(data);
+    return id;
+}
+static void native_unload_texture(NcTexture tex)
+{
+    Texture *t = lookup(tex.id);
+    if (t && !t->samples)
+        release_texture(tex.id);
+}
+static void native_set_texture_filter(NcTexture tex, NcTextureFilter filter)
+{
+    Texture *t = lookup(tex.id);
+    if (!t)
+        return;
+    t->sampling.min_filter = t->sampling.mag_filter =
+        filter == NC_FILTER_POINT ? SG_FILTER_NEAREST : SG_FILTER_LINEAR;
+    t->sampling.mipmap_filter = filter == NC_FILTER_TRILINEAR ? SG_FILTER_LINEAR : SG_FILTER_NEAREST;
+    if (filter == NC_FILTER_POINT)
+        t->sampling.max_anisotropy = 1;
+    if (t->sampling.max_anisotropy > 1)
+        t->sampling.mipmap_filter = SG_FILTER_LINEAR;
+    sample_texture(t);
+}
+static sg_wrap wrap(int mode)
+{
+    return mode == 10497 ? SG_WRAP_REPEAT : mode == 33648 ? SG_WRAP_MIRRORED_REPEAT : SG_WRAP_CLAMP_TO_EDGE;
+}
+static void native_set_texture_wrap(NcTexture tex, NcTextureWrap mode)
+{
+    Texture *t = lookup(tex.id);
+    if (!t)
+        return;
+    t->sampling.wrap_u = t->sampling.wrap_v = mode == NC_WRAP_REPEAT   ? SG_WRAP_REPEAT
+                                              : mode == NC_WRAP_MIRROR ? SG_WRAP_MIRRORED_REPEAT
+                                                                       : SG_WRAP_CLAMP_TO_EDGE;
+    sample_texture(t);
+}
+static void native_sampler(NcTexture tex, int s, int v, int min, int mag)
+{
+    Texture *t = lookup(tex.id);
+    if (!t)
+        return;
+    t->sampling.wrap_u = wrap(s);
+    t->sampling.wrap_v = wrap(v);
+    t->sampling.min_filter = min == 9728 || min == 9984 || min == 9986 ? SG_FILTER_NEAREST : SG_FILTER_LINEAR;
+    t->sampling.mag_filter = mag == 9728 ? SG_FILTER_NEAREST : SG_FILTER_LINEAR;
+    t->sampling.mipmap_filter = min >= 9986 ? SG_FILTER_LINEAR : SG_FILTER_NEAREST;
+    if (min >= 9984)
+        t->sampling.max_lod = (float)t->mips;
+    sample_texture(t);
+}
+static bool native_generate_texture_mipmaps(NcTexture *tex)
+{
+    Texture *t = tex ? lookup(tex->id) : NULL;
+    if (!t || t->samples || t->cube || (t->mips == 1 && (t->width > 1 || t->height > 1)))
+        return false;
+    tex->mipmaps = t->mips;
+    t->sampling.max_lod = (float)t->mips;
+    sample_texture(t);
+    return true;
+}
+static int native_set_texture_anisotropy(NcTexture tex, int level)
+{
+    Texture *t = lookup(tex.id);
+    if (!t)
+        return 0;
+    level = level > 16 ? 16 : level < 1 ? 1 : level;
+    t->sampling.max_anisotropy = level;
+    if (level > 1)
+        t->sampling.min_filter = t->sampling.mag_filter = t->sampling.mipmap_filter = SG_FILTER_LINEAR;
+    sample_texture(t);
+    return level;
+}
+static const sg_pixel_format formats[] = {SG_PIXELFORMAT_RGBA8,      SG_PIXELFORMAT_BC1_RGBA,
+                                          SG_PIXELFORMAT_BC3_RGBA,   SG_PIXELFORMAT_ETC2_RGB8,
+                                          SG_PIXELFORMAT_ETC2_RGBA8, SG_PIXELFORMAT_ASTC_4x4_RGBA};
+static bool native_is_texture_format_supported(NcPixelFormat format)
+{
+    return sg_isvalid() && (unsigned)format < sizeof(formats) / sizeof(*formats) &&
+           sg_query_pixelformat(formats[format]).sample;
+}
+static NcTexture native_load_compressed_texture(const void *data, int bytes, int w, int h,
+                                                NcPixelFormat format)
+{
+    if (!data || w <= 0 || h <= 0 || w > 16384 || h > 16384 || !format ||
+        !native_is_texture_format_supported(format) ||
+        sg_query_surface_pitch(formats[format], w, h, 1) != bytes)
+        return (NcTexture){0};
+    unsigned id = create_texture(
+        (sg_image_desc){
+            .width = w, .height = h, .pixel_format = formats[format], .data = {data, (size_t)bytes}},
+        NC_FILTER_LINEAR);
+    return (NcTexture){id, w, h, 1, format};
+}
+static NcCubemap native_load_cubemap(const NcImage faces[6])
+{
+    if (!faces || faces[0].width < 1 || faces[0].width > 8192)
+        return (NcCubemap){0};
+    int n = faces[0].width;
+    size_t bytes = (size_t)n * n * 4;
+    for (int i = 0; i < 6; i++)
+        if (faces[i].width != n || faces[i].height != n || !faces[i].pixels || faces[i].channels != 4)
+            return (NcCubemap){0};
+    unsigned char *pixels = malloc(bytes * 6);
+    if (!pixels)
+        return (NcCubemap){0};
+    for (int i = 0; i < 6; i++)
+        memcpy(pixels + bytes * i, faces[i].pixels, bytes);
+    unsigned id = create_texture((sg_image_desc){.width = n,
+                                                 .height = n,
+                                                 .type = SG_IMAGETYPE_CUBE,
+                                                 .pixel_format = SG_PIXELFORMAT_RGBA8,
+                                                 .data = {pixels, bytes * 6}},
+                                 NC_FILTER_LINEAR);
+    free(pixels);
+    return (NcCubemap){id, n};
+}
+static void native_unload_cubemap(NcCubemap cube)
+{
+    release_texture(cube.id);
+}
+
+static NcRenderTexture native_load_render_texture_msaa(int w, int h, int samples)
+{
+    if (w < 1 || h < 1 || samples < 1 || w > 16384 || h > 16384 || !sg_isvalid())
+        return (NcRenderTexture){0};
+    samples = samples >= 4 && sg_query_pixelformat(SG_PIXELFORMAT_RGBA8).msaa ? 4 : 1;
+    sg_image_desc desc = {.width = w,
+                          .height = h,
+                          .pixel_format = SG_PIXELFORMAT_RGBA8,
+                          .usage.copy_src = true,
+                          .usage.color_attachment = samples == 1,
+                          .usage.resolve_attachment = samples > 1};
+    unsigned id = create_texture(desc, NC_FILTER_POINT);
+    Texture *t = lookup(id);
+    if (!t)
+        return (NcRenderTexture){0};
+    t->samples = samples;
+    desc.sample_count = samples;
+    if (samples > 1)
+    {
+        desc.usage = (sg_image_usage){.color_attachment = true};
+        t->msaa = sg_make_image(&desc);
+        if (sg_query_image_state(t->msaa) != SG_RESOURCESTATE_VALID)
+            goto fail;
+        t->attachments.resolves[0] = sg_make_view(&(sg_view_desc){.resolve_attachment.image = t->image});
+        if (sg_query_view_state(t->attachments.resolves[0]) != SG_RESOURCESTATE_VALID)
+            goto fail;
+    }
+    t->attachments.colors[0] =
+        sg_make_view(&(sg_view_desc){.color_attachment.image = samples > 1 ? t->msaa : t->image});
+    desc.usage = (sg_image_usage){.depth_stencil_attachment = true};
+    desc.pixel_format = SG_PIXELFORMAT_DEPTH_STENCIL;
+    t->depth = sg_make_image(&desc);
+    if (sg_query_image_state(t->depth) != SG_RESOURCESTATE_VALID)
+        goto fail;
+    t->attachments.depth_stencil = sg_make_view(&(sg_view_desc){.depth_stencil_attachment.image = t->depth});
+    if (sg_query_view_state(t->attachments.depth_stencil) != SG_RESOURCESTATE_VALID ||
+        sg_query_view_state(t->attachments.colors[0]) != SG_RESOURCESTATE_VALID)
+        goto fail;
+    return (NcRenderTexture){
+        .id = id, .width = w, .height = h, .texture = {id, w, h, 1, 0}, .samples = samples};
+fail:
+    release_texture(id);
+    return (NcRenderTexture){0};
+}
+static NcRenderTexture native_load_render_texture(int w, int h)
+{
+    return native_load_render_texture_msaa(w, h, 1);
+}
+static bool native_texture_mode_active(void)
+{
+    return gpu.target != 0;
+}
+static bool native_target_size(int *w, int *h)
+{
+    Texture *t = lookup(gpu.target);
+    if (w)
+        *w = t ? t->width : nc.fb_width;
+    if (h)
+        *h = t ? t->height : nc.fb_height;
+    return t != NULL;
+}
+static Texture *current(void)
+{
+    return lookup(gpu.target ? gpu.target : gpu.window);
+}
+static bool begin_pass(const NcColor *clear, bool stencil)
+{
+    if (gpu.pass)
+        return true;
+    Texture *t = current();
+    if (!t)
+        return false;
+    sg_pass pass = {.attachments = t->attachments};
+    sg_load_action load = t->initialized ? SG_LOADACTION_LOAD : SG_LOADACTION_CLEAR;
+    pass.action.colors[0].load_action = clear ? SG_LOADACTION_CLEAR : load;
+    if (clear)
+        pass.action.colors[0].clear_value =
+            (sg_color){clear->r / 255.f, clear->g / 255.f, clear->b / 255.f, clear->a / 255.f};
+    pass.action.depth.load_action = clear ? SG_LOADACTION_CLEAR : load;
+    pass.action.depth.clear_value = 1;
+    pass.action.depth.store_action = SG_STOREACTION_STORE;
+    pass.action.stencil.load_action = stencil ? SG_LOADACTION_CLEAR : load;
+    pass.action.stencil.store_action = SG_STOREACTION_STORE;
+    sg_begin_pass(&pass);
+    t->initialized = gpu.pass = true;
+    return true;
+}
+static void native_clear(NcColor color)
+{
+    finish_pass();
+    begin_pass(&color, false);
+}
+static bool native_clear_stencil(void)
+{
+    finish_pass();
+    return begin_pass(NULL, true);
+}
+
+static unsigned native_buffer(const void *data, size_t bytes, bool indices)
+{
+    if (!data || !bytes || !sg_isvalid())
+        return 0;
+    sg_buffer b = sg_make_buffer(&(sg_buffer_desc){.usage.index_buffer = indices,
+                                                   .usage.vertex_buffer = !indices,
+                                                   .usage.copy_dst = true,
+                                                   .data = {data, bytes}});
+    if (sg_query_buffer_state(b) == SG_RESOURCESTATE_VALID)
+    {
+        if (indices && bytes % 12 == 0 && bytes <= SIZE_MAX / 2)
+        {
+            EdgeList *list = calloc(1, sizeof *list);
+            if (list)
+            {
+                list->triangles = malloc(bytes);
+                if (list->triangles)
+                {
+                    memcpy(list->triangles, data, bytes);
+                    list->source = b.id;
+                    list->count = bytes / sizeof(unsigned);
+                    list->next = gpu.edges;
+                    gpu.edges = list;
+                }
+                else
+                    free(list);
+            }
+        }
+        return b.id;
+    }
+    sg_destroy_buffer(b);
+    return 0;
+}
+static sg_buffer wire_indices(unsigned id)
+{
+    for (EdgeList *list = gpu.edges; list; list = list->next)
+    {
+        if (list->source != id)
+            continue;
+        if (list->lines.id)
+            return list->lines;
+        size_t bytes = list->count * 2 * sizeof(unsigned);
+        unsigned *edges = malloc(bytes);
+        if (!edges)
+            break;
+        for (size_t i = 0; i < list->count; i++)
+        {
+            edges[2 * i] = list->triangles[i];
+            edges[2 * i + 1] = list->triangles[i % 3 == 2 ? i - 2 : i + 1];
+        }
+        sg_buffer b = sg_make_buffer(&(sg_buffer_desc){.usage.index_buffer = true, .data = {edges, bytes}});
+        free(edges);
+        if (sg_query_buffer_state(b) != SG_RESOURCESTATE_VALID)
+        {
+            sg_destroy_buffer(b);
+            break;
+        }
+        free(list->triangles);
+        list->triangles = NULL;
+        list->lines = b;
+        return b;
+    }
+    return (sg_buffer){0};
+}
+static void release_edges(EdgeList **entry)
+{
+    EdgeList *list = *entry;
+    *entry = list->next;
+    sg_destroy_buffer(list->lines);
+    free(list->triangles);
+    free(list);
+}
+static void native_free_buffer(unsigned id)
+{
+    if (!id || !sg_isvalid())
+        return;
+    native_flush_batch();
+    for (EdgeList **entry = &gpu.edges; *entry; entry = &(*entry)->next)
+    {
+        if ((*entry)->source == id)
+        {
+            release_edges(entry);
+            break;
+        }
+    }
+    sg_destroy_buffer((sg_buffer){id});
+}
+// Bind each transient buffer only after its last CPU write in a frame.
+static sg_buffer stream(const void *data, size_t bytes, bool staging)
+{
+    if (gpu.used == STREAMS)
+    {
+        nc_log(NC_LOG_ERROR, "Frame exceeded the GPU stream pool");
+        return (sg_buffer){0};
+    }
+    sg_buffer *b = &gpu.streams[gpu.used++];
+    if (b->id && (sg_query_buffer_size(*b) < bytes || sg_query_buffer_usage(*b).staging_buffer != staging))
+    {
+        sg_destroy_buffer(*b);
+        *b = (sg_buffer){0};
+    }
+    if (!b->id)
+        *b = sg_make_buffer(&(sg_buffer_desc){.size = bytes,
+                                              .usage = {.vertex_buffer = !staging,
+                                                        .write_transient = true,
+                                                        .staging_buffer = staging,
+                                                        .copy_src = staging}});
+    if (sg_query_buffer_state(*b) != SG_RESOURCESTATE_VALID)
+        return (sg_buffer){0};
+    sg_write_buffer_transient(&(sg_write_buffer_desc){.src.data = {data, bytes}, .dst.buffer = *b});
+    return *b;
+}
+static bool native_update_buffer(unsigned id, const void *data, size_t bytes)
+{
+    sg_buffer dst = {id};
+    if (!id || !data || !bytes || !sg_isvalid() || sg_query_buffer_size(dst) < bytes)
+        return false;
+    finish_pass();
+    sg_buffer src = stream(data, bytes, true);
+    if (!src.id)
+        return false;
+    sg_copy_buffer_to_buffer(
+        &(sg_copy_buffer_to_buffer_desc){.src.buffer = src, .dst.buffer = dst, .size = bytes});
+    return true;
+}
+static sg_pipeline pipeline(Pipeline key)
+{
+    for (int i = 0; i < gpu.count; i++)
+        if (!memcmp(&gpu.keys[i], &key, sizeof key))
+            return gpu.pipelines[i];
+    sg_pipeline_desc d = {0};
+    d.shader = key.program ? (sg_shader){key.program} : key.sky ? gpu.sky : key.skin ? gpu.skinned : gpu.draw;
+    d.colors[0].pixel_format = key.screen ? SG_PIXELFORMAT_BGRA8 : SG_PIXELFORMAT_RGBA8;
+    d.colors[0].blend = key.blend;
+    d.depth.pixel_format = key.screen ? SG_PIXELFORMAT_NONE : SG_PIXELFORMAT_DEPTH_STENCIL;
+    d.depth.write_enabled = key.write;
+    d.depth.compare = key.test ? SG_COMPAREFUNC_LESS_EQUAL : SG_COMPAREFUNC_ALWAYS;
+    d.sample_count = key.samples;
+    d.stencil = key.stencil;
+    d.cull_mode = key.cull;
+    d.face_winding = SG_FACEWINDING_CCW;
+    d.index_type = key.indexed ? SG_INDEXTYPE_UINT32 : SG_INDEXTYPE_NONE;
+    d.primitive_type = key.lines ? SG_PRIMITIVETYPE_LINES : SG_PRIMITIVETYPE_TRIANGLES;
+    d.layout.buffers[0].stride = sizeof(NcVertex3D);
+    d.layout.attrs[0].format = SG_VERTEXFORMAT_FLOAT3;
+    if (!key.sky)
+    {
+        d.layout.attrs[1].format = SG_VERTEXFORMAT_FLOAT3;
+        d.layout.attrs[2].format = SG_VERTEXFORMAT_FLOAT2;
+        d.layout.attrs[3].format = SG_VERTEXFORMAT_FLOAT4;
+        d.layout.buffers[1].step_func = SG_VERTEXSTEP_PER_INSTANCE;
+        for (int i = 4; i < (key.skin ? 10 : 8); i++)
+        {
+            d.layout.attrs[i].buffer_index = i < 8 ? 1 : 2;
+            d.layout.attrs[i].format = SG_VERTEXFORMAT_FLOAT4;
+        }
+    }
+    if (gpu.count >= PIPELINES)
+    {
+        sg_destroy_pipeline(gpu.pipelines[0]);
+        gpu.count--;
+        gpu.keys[0] = gpu.keys[gpu.count];
+        gpu.pipelines[0] = gpu.pipelines[gpu.count];
+    }
+    sg_pipeline p = sg_make_pipeline(&d);
+    if (sg_query_pipeline_state(p) != SG_RESOURCESTATE_VALID)
+    {
+        sg_destroy_pipeline(p);
+        return (sg_pipeline){0};
+    }
+    gpu.keys[gpu.count] = key;
+    gpu.pipelines[gpu.count++] = p;
+    return p;
+}
+static void rgba(float v[4], NcColor c)
+{
+    v[0] = c.r / 255.f;
+    v[1] = c.g / 255.f;
+    v[2] = c.b / 255.f;
+    v[3] = c.a / 255.f;
+}
+static void submit(Pipeline key, sg_bindings bindings, int count, int instances, NcMat4 matrix, NcColor tint,
+                   unsigned tex, bool unlit)
+{
+    Texture *t = lookup(tex ? tex : gpu.white);
+    if (!t || t->cube != key.sky || (!key.screen && (gpu.skip || current() == t || !begin_pass(NULL, false))))
+        return;
+    key.indexed = bindings.index_buffer.id != 0;
+    key.samples = key.screen ? 1 : current()->samples;
+    Program *custom = !key.screen && !renderer3d.active && gpu.effect >= 5 ? &gpu.programs[gpu.effect] : NULL;
+    if (custom)
+    {
+        key.program = custom->handle.id;
+        Texture *cube = lookup(custom->cube);
+        if (!cube || !cube->cube)
+            cube = lookup(gpu.white_cube);
+        if (!cube)
+            return;
+        bindings.views[1] = cube->view;
+    }
+    sg_pipeline p = pipeline(key);
+    if (!p.id)
+        return;
+    sg_apply_pipeline(p);
+    if (!key.screen)
+    {
+        int *s = gpu.scissor;
+        if (gpu.clip)
+            sg_apply_scissor_rect(s[0], s[1], s[2], s[3], true);
+        else
+            sg_apply_scissor_rect(0, 0, current()->width, current()->height, true);
+    }
+    bindings.views[0] = t->view;
+    bindings.samplers[0] = t->sampler;
+    sg_apply_bindings(&bindings);
+    camera_t camera;
+    memcpy(camera.projection, matrix.m, sizeof matrix.m);
+    rgba(camera.tint, tint);
+    sg_apply_uniforms(UB_camera, &SG_RANGE(camera));
+    if (!key.sky)
+    {
+        lighting_t light = gpu.lights;
+        light.ambient[3] = unlit ? 0 : 1;
+        if (!renderer3d.active || key.screen)
+            light.limits[0] = light.limits[1] = 0;
+        light.effect[0] = 1.f / t->width;
+        light.effect[1] = 1.f / t->height;
+        light.effect[2] = key.screen || renderer3d.active ? 0 : (float)gpu.effect;
+        if (custom)
+            light = custom->values;
+        sg_apply_uniforms(UB_lighting, &SG_RANGE(light));
+        if (key.skin)
+            sg_apply_uniforms(UB_bones, &SG_RANGE(gpu.bones));
+    }
+    sg_draw(0, count, instances);
+    if (!key.screen)
+    {
+        gpu.stats.draw_calls++;
+        if (!key.lines)
+            gpu.stats.triangles += count / 3 * instances;
+        gpu.stats.vertices += count * instances;
+    }
+}
+static void native_flush_batch(void)
+{
+    if (gpu.instances)
+    {
+        sg_bindings b = {0};
+        b.vertex_buffers[0].id = gpu.mesh.vbo;
+        b.index_buffer.id = gpu.mesh.ibo;
+        b.vertex_buffers[1] = stream(gpu.transforms, gpu.instances * sizeof(NcMat4), false);
+        b.vertex_buffers[2].id = gpu.skin;
+        Pipeline key = gpu.state;
+        key.skin = gpu.skin != 0;
+        key.lines = gpu.wire;
+        int count = gpu.mesh.index_count;
+        if (key.lines)
+        {
+            b.index_buffer = wire_indices(gpu.mesh.ibo);
+            count = count <= INT_MAX / 2 ? count * 2 : 0;
+        }
+        if (b.vertex_buffers[1].id && b.index_buffer.id && count)
+            submit(key, b, count, gpu.instances, gpu.view, gpu.tint, gpu.texture, gpu.unlit);
+        gpu.instances = 0;
+    }
+    if (gpu.vertex_count)
+    {
+        sg_bindings b = {0};
+        b.vertex_buffers[0] = stream(gpu.vertices, gpu.vertex_count * sizeof(NcVertex3D), false);
+        b.vertex_buffers[1] = gpu.identity;
+        if (b.vertex_buffers[0].id)
+            submit(gpu.state, b, gpu.vertex_count, 1, gpu.projection, NC_WHITE, gpu.texture, true);
+        gpu.vertex_count = 0;
+    }
+}
+static void native_batch_triangle(unsigned tex, const NcVertex2D v[3])
+{
+    if (!nc.ready || !v)
+        return;
+    if (gpu.instances || tex != gpu.texture || gpu.vertex_count + 3 > BATCH)
+        native_flush_batch();
+    gpu.texture = tex;
+    for (int i = 0; i < 3; i++)
+        gpu.vertices[gpu.vertex_count++] =
+            (NcVertex3D){v[i].x, v[i].y, 0, 0, 0, 1, v[i].u, v[i].v, v[i].r, v[i].g, v[i].b, v[i].a};
+}
+static void native_batch_quad(unsigned tex, const NcVertex2D v[4])
+{
+    native_batch_triangle(tex, v);
+    native_batch_triangle(tex, (NcVertex2D[]){v[0], v[2], v[3]});
+}
+static void native_draw_mesh(const NcMesh *mesh, NcMat4 model, unsigned tex, NcColor tint, bool unlit)
+{
+    if (!renderer3d.active || !mesh || !mesh->vbo || !mesh->ibo || mesh->index_count < 1)
+        return;
+    if (gpu.vertex_count || gpu.instances == INSTANCES || gpu.instances >= INT_MAX / mesh->index_count ||
+        gpu.texture != tex || gpu.mesh.vbo != mesh->vbo || gpu.mesh.ibo != mesh->ibo ||
+        gpu.mesh.index_count != mesh->index_count || memcmp(&gpu.tint, &tint, sizeof tint) ||
+        gpu.unlit != unlit)
+        native_flush_batch();
+    gpu.texture = tex;
+    gpu.mesh = *mesh;
+    gpu.unlit = unlit;
+    gpu.tint = tint;
+    gpu.transforms[gpu.instances++] = model;
+}
+static void native_draw_mesh_instanced(NcMesh mesh, NcTexture tex, const NcMat4 *matrices, int count,
+                                       NcColor tint)
+{
+    if (matrices)
+        for (int i = 0; i < count; i++)
+            native_draw_mesh(&mesh, matrices[i], tex.id, tint, false);
+}
+static bool native_is_instancing_supported(void)
+{
+    return sg_isvalid();
+}
+static void native_set_skin(unsigned buffer, const NcMat4 *palette, int count)
+{
+    native_flush_batch();
+    gpu.skin = 0;
+    if (buffer && palette && count > 0 && count <= 48)
+    {
+        memcpy(gpu.bones.palette, palette, count * sizeof(*palette));
+        gpu.skin = buffer;
+    }
+}
+static void native_set_blend_custom(NcBlendFactor src, NcBlendFactor dst, NcBlendEquation eq)
+{
+    if ((unsigned)src > NC_FACTOR_ONE_MINUS_DST_ALPHA || (unsigned)dst > NC_FACTOR_ONE_MINUS_DST_ALPHA ||
+        (unsigned)eq > NC_EQUATION_REVERSE_SUBTRACT)
+        return;
+    native_flush_batch();
+    sg_blend_state *b = &gpu.state.blend;
+    b->enabled = true;
+    b->src_factor_rgb = (sg_blend_factor)(SG_BLENDFACTOR_ZERO + src);
+    b->dst_factor_rgb = (sg_blend_factor)(SG_BLENDFACTOR_ZERO + dst);
+    b->src_factor_alpha = SG_BLENDFACTOR_ONE;
+    b->dst_factor_alpha = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    b->op_rgb = (sg_blend_op)(SG_BLENDOP_ADD + eq);
+    gpu.stats.state_changes++;
+}
+static void native_set_blend_mode(NcBlendMode mode)
+{
+    NcBlendFactor src = NC_FACTOR_SRC_ALPHA, dst = NC_FACTOR_ONE_MINUS_SRC_ALPHA;
+    if (mode == NC_BLEND_ADD || mode == NC_BLEND_SUBTRACT)
+        dst = NC_FACTOR_ONE;
+    if (mode == NC_BLEND_MULTIPLY)
+        src = NC_FACTOR_DST_COLOR;
+    if (mode == NC_BLEND_PREMULTIPLIED)
+        src = NC_FACTOR_ONE;
+    native_set_blend_custom(src, dst,
+                            mode == NC_BLEND_SUBTRACT ? NC_EQUATION_REVERSE_SUBTRACT : NC_EQUATION_ADD);
+    gpu.state.blend.enabled = mode != NC_BLEND_NONE;
+}
+static bool native_set_stencil_mode(NcStencilMode mode, unsigned char reference)
+{
+    if (!nc.ready || (unsigned)mode > NC_STENCIL_NOT_EQUAL)
+        return false;
+    native_flush_batch();
+    sg_stencil_face_state face = {.compare = mode == NC_STENCIL_EQUAL       ? SG_COMPAREFUNC_EQUAL
+                                             : mode == NC_STENCIL_NOT_EQUAL ? SG_COMPAREFUNC_NOT_EQUAL
+                                                                            : SG_COMPAREFUNC_ALWAYS,
+                                  .pass_op =
+                                      mode == NC_STENCIL_WRITE ? SG_STENCILOP_REPLACE : SG_STENCILOP_KEEP};
+    gpu.state.stencil = (sg_stencil_state){.enabled = mode != NC_STENCIL_OFF,
+                                           .front = face,
+                                           .back = face,
+                                           .ref = reference,
+                                           .read_mask = 255,
+                                           .write_mask = 255};
+    return true;
+}
+static void native_begin_scissor(int x, int y, int w, int h)
+{
+    native_flush_batch();
+    Texture *t = current();
+    if (!t)
+        return;
+    double sx = gpu.target ? 1.0 : (double)t->width / fmax(1, nc.window_width);
+    double sy = gpu.target ? 1.0 : (double)t->height / fmax(1, nc.window_height);
+    double x2 = (double)x + w, y2 = (double)y + h;
+    int *s = gpu.scissor;
+    s[0] = (int)round(fmax(0, fmin(t->width, fmin(x, x2) * sx)));
+    s[1] = (int)round(fmax(0, fmin(t->height, fmin(y, y2) * sy)));
+    s[2] = (int)round(fmax(0, fmin(t->width, fmax(x, x2) * sx))) - s[0];
+    s[3] = (int)round(fmax(0, fmin(t->height, fmax(y, y2) * sy))) - s[1];
+    gpu.skip = !s[2] || !s[3];
+    gpu.clip = true;
+}
+static void native_end_scissor(void)
+{
+    native_flush_batch();
+    gpu.skip = gpu.clip = false;
+}
+static void reset_projection(void)
+{
+    int w, h;
+    if (!native_target_size(&w, &h))
+    {
+        w = nc.window_width;
+        h = nc.window_height;
+    }
+    gpu.base = gpu.projection = nc_mat4_ortho(0, w > 0 ? w : 1, h > 0 ? h : 1, 0, -1, 1);
+    gpu.clip = gpu.skip = false;
+}
+static void native_begin_mode2d(NcCamera2D camera)
+{
+    native_flush_batch();
+    NcMat4 m = nc_mat4_multiply(gpu.base, nc_mat4_translate(camera.offset.x, camera.offset.y, 0));
+    m = nc_mat4_multiply(m, nc_mat4_rotate_z(-camera.rotation));
+    m = nc_mat4_multiply(m, nc_mat4_scale(camera.zoom, camera.zoom, 1));
+    gpu.projection = nc_mat4_multiply(m, nc_mat4_translate(-camera.target.x, -camera.target.y, 0));
+}
+static void native_end_mode2d(void)
+{
+    native_flush_batch();
+    gpu.projection = gpu.base;
+}
+static void native_begin_texture_mode(NcRenderTexture target)
+{
+    Texture *t = lookup(target.id);
+    if (!t || !t->samples || gpu.target)
+        return;
+    finish_pass();
+    gpu.target = target.id;
+    reset_projection();
+}
+static void native_end_texture_mode(void)
+{
+    finish_pass();
+    gpu.target = 0;
+    reset_projection();
+}
+static void native_unload_render_texture(NcRenderTexture target)
+{
+    if (!target.id)
+        return;
+    if (target.id == gpu.target)
+        native_end_texture_mode();
+    release_texture(target.id);
+}
+static void native_set_depth_test(bool enabled)
+{
+    native_flush_batch();
+    gpu.state.test = enabled;
+}
+static void native_set_depth_write(bool enabled)
+{
+    native_flush_batch();
+    gpu.state.write = enabled;
+}
+static void native_set_cull_mode(NcCullMode mode)
+{
+    native_flush_batch();
+    gpu.state.cull = mode == NC_CULL_BACK    ? SG_CULLMODE_BACK
+                     : mode == NC_CULL_FRONT ? SG_CULLMODE_FRONT
+                                             : SG_CULLMODE_NONE;
+}
+static void native_set_wireframe(bool enabled)
+{
+    native_flush_batch();
+    gpu.wire = enabled;
+}
+static void native_set_fog(NcColor color, float start, float end)
+{
+    native_flush_batch();
+    rgba(gpu.lights.fog, color);
+    gpu.lights.limits[0] = start;
+    gpu.lights.limits[1] = end;
+}
+static void native_set_ambient_light(NcColor color)
+{
+    native_flush_batch();
+    rgba(gpu.lights.ambient, color);
+}
+static void native_set_light(int index, NcLight light)
+{
+    if ((unsigned)index >= NC_MAX_LIGHTS)
+        return;
+    native_flush_batch();
+    float *source = gpu.lights.sources[index];
+    bool point = light.type == NC_LIGHT_POINT;
+    NcVec3 v = point ? light.position : nc_vec3_scale(light.direction, -1);
+    source[0] = v.x;
+    source[1] = v.y;
+    source[2] = v.z;
+    source[3] = point ? fmaxf(light.range, 0) : -1;
+    rgba(gpu.lights.colors[index], light.color);
+    gpu.lights.colors[index][3] = light.enabled;
+}
+static bool native_mode3d_active(void)
+{
+    return renderer3d.active;
+}
+static NcMat4 view_projection(NcCamera3D camera, bool sky)
+{
+    int w, h;
+    native_target_size(&w, &h);
+    NcMat4 view = nc_mat4_look_at(camera.position, camera.target, camera.up);
+    if (sky)
+        view.m[12] = view.m[13] = view.m[14] = 0;
+    return nc_mat4_multiply(nc__projection3d(camera, w > 0 && h > 0 ? (float)w / h : 1), view);
+}
+static void native_begin_mode3d(NcCamera3D camera)
+{
+    if (renderer3d.active)
+        return;
+    native_flush_batch();
+    renderer3d.active = true;
+    NcVec3 f = nc_vec3_normalize(nc_vec3_sub(camera.target, camera.position));
+    renderer3d.billboard_right = nc_vec3_normalize(nc_vec3_cross(f, camera.up));
+    renderer3d.billboard_up = nc_vec3_cross(renderer3d.billboard_right, f);
+    gpu.lights.eye[0] = camera.position.x;
+    gpu.lights.eye[1] = camera.position.y;
+    gpu.lights.eye[2] = camera.position.z;
+    gpu.view = view_projection(camera, false);
+    gpu.state.test = gpu.state.write = true;
+}
+static void native_end_mode3d(void)
+{
+    native_flush_batch();
+    renderer3d.active = false;
+    gpu.state.test = gpu.state.write = gpu.wire = false;
+    gpu.state.cull = SG_CULLMODE_NONE;
+}
+static bool native_draw_skybox(NcCubemap sky, NcCamera3D camera)
+{
+    Texture *t = lookup(sky.id);
+    if (!t || !t->cube)
+        return false;
+    native_flush_batch();
+    sg_bindings b = {0};
+    b.vertex_buffers[0].id = renderer3d.cube.vbo;
+    b.index_buffer.id = renderer3d.cube.ibo;
+    submit((Pipeline){.sky = true, .test = true}, b, renderer3d.cube.index_count, 1,
+           view_projection(camera, true), NC_WHITE, sky.id, true);
+    return true;
+}
+
+#define NC_PRIMITIVE(name) static void native_##name
+#define NC_SURFACE(mesh, matrix, id, tint) native_draw_mesh(mesh, matrix, id, tint, true)
+#include "nc_primitives.h"
+
+static void native_draw_grid(int slices, float spacing)
+{
+    if (!renderer3d.active || slices <= 0 || slices > 65536 || !isfinite(spacing) || spacing <= 0)
+        return;
+    native_flush_batch();
+    float half = spacing * slices * 0.5f;
+    NcVertex3D *v = calloc((size_t)(slices + 1) * 4, sizeof(*v));
+    if (!v)
+        return;
+    for (int i = 0; i <= slices; i++)
+    {
+        float p = i * spacing - half;
+        NcVertex3D *a = v + 4 * i;
+        a[0].x = a[1].x = a[2].z = a[3].z = p;
+        a[0].z = a[2].x = -half;
+        a[1].z = a[3].x = half;
+        for (int j = 0; j < 4; j++)
+            a[j].r = a[j].g = a[j].b = a[j].a = 1;
+    }
+    int count = (slices + 1) * 4;
+    sg_bindings b = {0};
+    b.vertex_buffers[0] = stream(v, count * sizeof(*v), false);
+    b.vertex_buffers[1] = gpu.identity;
+    free(v);
+    Pipeline key = gpu.state;
+    key.lines = true;
+    if (b.vertex_buffers[0].id)
+        submit(key, b, count, 1, gpu.view, NC_COLOR(90, 90, 102, 255), 0, true);
+}
+static NcRenderStats native_get_render_stats(void)
+{
+    return gpu.stats;
+}
+static void native_window_hints(void)
+{
+#ifndef NC_NATIVE
+    glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+#endif
+}
+static void log_message(const char *tag, uint32_t level, uint32_t item, const char *message, uint32_t line,
+                        const char *file, void *user)
+{
+    (void)tag;
+    (void)file;
+    (void)line;
+    (void)user;
+    if (level < 3)
+        nc_log(level < 2 ? NC_LOG_ERROR : NC_LOG_WARNING, "GPU %u: %s", item,
+               message ? message : "see sokol_gfx.h");
+}
+static bool native_init(void)
+{
+    sg_desc desc = {.buffer_pool_size = 8192,
+                    .image_pool_size = 4096,
+                    .sampler_pool_size = TEXTURES,
+                    .pipeline_pool_size = PIPELINES + 8,
+                    .view_pool_size = 8192,
+                    .uniform_buffer_size = 8 * 1024 * 1024,
+                    .logger.func = log_message};
+    desc.environment.defaults = (sg_environment_defaults){SG_PIXELFORMAT_BGRA8, SG_PIXELFORMAT_NONE, 1};
+    if (!nc_device_open(&desc.environment))
+        return false;
+    sg_setup(&desc);
+    if (!sg_isvalid())
+        return false;
+    gpu.draw = sg_make_shader(draw_shader_desc(sg_query_backend()));
+    gpu.skinned = sg_make_shader(skinned_shader_desc(sg_query_backend()));
+    gpu.sky = sg_make_shader(skybox_shader_desc(sg_query_backend()));
+    if (sg_query_shader_state(gpu.draw) != SG_RESOURCESTATE_VALID ||
+        sg_query_shader_state(gpu.skinned) != SG_RESOURCESTATE_VALID ||
+        sg_query_shader_state(gpu.sky) != SG_RESOURCESTATE_VALID)
+        return false;
+    NcColor white = NC_WHITE;
+    gpu.white = native_upload_texture_rgba(&white, 1, 1, NC_FILTER_POINT);
+    NcImage faces[6];
+    for (int i = 0; i < 6; i++)
+        faces[i] = (NcImage){.pixels = &white, .width = 1, .height = 1, .channels = 4};
+    gpu.white_cube = native_load_cubemap(faces).id;
+    NcMat4 identity = nc_mat4_identity();
+    gpu.identity.id = native_buffer(&identity, sizeof identity, false);
+    native_set_ambient_light(NC_COLOR(30, 30, 45, 255));
+    native_set_light(0, nc_make_directional_light(nc_vec3(.4f, -1, .3f), NC_WHITE));
+    renderer3d.cube = nc_gen_mesh_cube();
+    renderer3d.plane = nc_gen_mesh_plane(1);
+    renderer3d.sphere = nc_gen_mesh_sphere(24);
+    renderer3d.cylinder = nc_gen_mesh_cylinder(24);
+    return gpu.white && gpu.identity.id && renderer3d.cube.vbo && renderer3d.plane.vbo &&
+           renderer3d.sphere.vbo && renderer3d.cylinder.vbo;
+}
+static void native_draw2d_begin_frame(void)
+{
+    finish_pass();
+    Texture *t = lookup(gpu.window);
+    if ((!t || t->width != nc.fb_width || t->height != nc.fb_height) && nc.fb_width > 0 && nc.fb_height > 0)
+    {
+        release_texture(gpu.window);
+        gpu.window = native_load_render_texture_msaa(nc.fb_width, nc.fb_height, nc.gpu_samples).id;
+        if (!gpu.window)
+        {
+            nc_log(NC_LOG_ERROR, "GPU window target allocation failed");
+            nc.should_close = true;
+        }
+    }
+    gpu.state = (Pipeline){0};
+    gpu.wire = renderer3d.active = false;
+    gpu.skin = gpu.effect = 0;
+    reset_projection();
+    native_set_blend_mode(NC_BLEND_ALPHA);
+    gpu.stats = (NcRenderStats){0};
+}
+void nc__gpu_present(void)
+{
+    finish_pass();
+    sg_pass pass = {.swapchain = {.width = nc.fb_width,
+                                  .height = nc.fb_height,
+                                  .color_format = SG_PIXELFORMAT_BGRA8,
+                                  .depth_format = SG_PIXELFORMAT_NONE,
+                                  .sample_count = 1}};
+    bool acquired = gpu.window && nc.fb_width > 0 && nc.fb_height > 0 && nc_device_acquire(&pass.swapchain);
+    if (acquired)
+    {
+        sg_begin_pass(&pass);
+        sg_bindings b = {0};
+        b.vertex_buffers[0].id = renderer3d.plane.vbo;
+        b.index_buffer.id = renderer3d.plane.ibo;
+        b.vertex_buffers[1] = gpu.identity;
+        NcMat4 quad = {{1, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 1}};
+        submit((Pipeline){.screen = true}, b, renderer3d.plane.index_count, 1, quad, NC_WHITE, gpu.window,
+               true);
+        sg_end_pass();
+    }
+    sg_commit();
+    gpu.used = 0;
+    if (acquired)
+        nc_device_present();
+}
+static void native_shutdown(void)
+{
+    if (sg_isvalid())
+    {
+        finish_pass();
+        while (gpu.edges)
+            release_edges(&gpu.edges);
+        sg_shutdown();
+    }
+    nc_device_close();
+    memset(&gpu, 0, sizeof gpu);
+    renderer3d = (Primitives){0};
+}
+
+static void native_read_pixels_rgba(int x, int y, int w, int h, void *out)
+{
+    if (!out || w < 1 || h < 1)
+        return;
+    finish_pass();
+    Texture *t = current();
+    if (!t || x || y || w != t->width || h != t->height || !t->initialized ||
+        !nc_device_read(t->image, w, h, out))
+    {
+        memset(out, 0, (size_t)w * h * 4);
+        nc_log(NC_LOG_ERROR, "GPU readback failed");
+    }
+}
+
+// Native shaders use the same vertex layout and binding numbers as draw.glsl.
+// Vulkan accepts SPIR-V files, Metal and D3D11 accept native source text.
+static sg_shader compile_native(const char *vs, size_t vn, const char *fs, size_t fn)
+{
+    sg_shader_desc d = *draw_shader_desc(sg_query_backend());
+    sg_shader_function *stages[] = {&d.vertex_func, &d.fragment_func};
+    const char *code[] = {vs, fs};
+    size_t sizes[] = {vn, fn};
+    for (int i = 0; i < 2; i++)
+    {
+        if (!code[i])
+            continue;
+        if (!sizes[i])
+            return (sg_shader){0};
+        if (sg_query_backend() == SG_BACKEND_VULKAN)
+        {
+            uint32_t magic;
+            if (sizes[i] < 20 || sizes[i] % 4)
+                return (sg_shader){0};
+            memcpy(&magic, code[i], 4);
+            if (magic != 0x07230203)
+                return (sg_shader){0};
+            stages[i]->bytecode = (sg_range){code[i], sizes[i]};
+        }
+        else
+            stages[i]->source = code[i];
+    }
+    d.views[1].texture = d.views[0].texture;
+    d.views[1].texture.image_type = SG_IMAGETYPE_CUBE;
+    d.views[1].texture.hlsl_register_t_n = d.views[1].texture.msl_texture_n =
+        d.views[1].texture.spirv_set1_binding_n = 1;
+    d.texture_sampler_pairs[1] = d.texture_sampler_pairs[0];
+    d.texture_sampler_pairs[1].view_slot = 1;
+    sg_shader shader = sg_make_shader(&d);
+    if (sg_query_shader_state(shader) == SG_RESOURCESTATE_VALID)
+        return shader;
+    sg_destroy_shader(shader);
+    return (sg_shader){0};
+}
+static char *read_stage(const char *file, size_t *size)
+{
+    if (!file)
+        return NULL;
+    int n = 0;
+    unsigned char *data = nc__read_file(file, &n);
+    if (!data)
+        return NULL;
+    char *text = realloc(data, (size_t)n + 1);
+    if (!text)
+    {
+        free(data);
+        return NULL;
+    }
+    text[n] = 0;
+    *size = n;
+    return text;
+}
+static sg_shader compile_files(const char *vp, const char *fp)
+{
+    size_t vn = 0, fn = 0;
+    char *vs = read_stage(vp, &vn), *fs = read_stage(fp, &fn);
+    sg_shader result = {0};
+    if ((!vp || vs) && (!fp || fs))
+        result = compile_native(vs, vn, fs, fn);
+    free(vs);
+    free(fs);
+    return result;
+}
+static NcShader register_shader(sg_shader handle, const char *vp, const char *fp)
+{
+    if (!handle.id)
+        return (NcShader){0};
+    for (unsigned i = 5; i < 64; i++)
+    {
+        Program *p = &gpu.programs[i];
+        if (p->handle.id)
+            continue;
+        p->handle = handle;
+        if (vp)
+            strcpy(p->vertex, vp);
+        if (fp)
+            strcpy(p->fragment, fp);
+        return (NcShader){i};
+    }
+    sg_destroy_shader(handle);
+    return (NcShader){0};
+}
+static NcShader native_load_shader(const char *vp, const char *fp)
+{
+    if (!nc.ready || (!vp && !fp) || (vp && strlen(vp) >= 1024) || (fp && strlen(fp) >= 1024))
+        return (NcShader){0};
+    return register_shader(compile_files(vp, fp), vp, fp);
+}
+NcShader nc__gpu_shader(const char *vs, size_t vn, const char *fs, size_t fn)
+{
+    return register_shader(compile_native(vs, vn, fs, fn), NULL, NULL);
+}
+static NcShader native_load_shader_from_string(const char *vs, const char *fs)
+{
+    if (!nc.ready || (!vs && !fs))
+        return (NcShader){0};
+    if (sg_query_backend() == SG_BACKEND_VULKAN)
+    {
+        nc_log(NC_LOG_WARNING, "Use nc_load_shader with compiled SPIR-V on Vulkan");
+        return (NcShader){0};
+    }
+    return nc__gpu_shader(vs, vs ? strlen(vs) : 0, fs, fs ? strlen(fs) : 0);
+}
+static Program *program(NcShader s)
+{
+    return s.id >= 5 && s.id < 64 && gpu.programs[s.id].handle.id ? &gpu.programs[s.id] : NULL;
+}
+static void drop_program(Program *p)
+{
+    finish_pass();
+    for (int i = 0; i < gpu.count;)
+    {
+        if (gpu.keys[i].program != p->handle.id)
+        {
+            i++;
+            continue;
+        }
+        sg_destroy_pipeline(gpu.pipelines[i]);
+        gpu.count--;
+        gpu.pipelines[i] = gpu.pipelines[gpu.count];
+        gpu.keys[i] = gpu.keys[gpu.count];
+    }
+    sg_destroy_shader(p->handle);
+}
+static bool native_reload_shader(NcShader s)
+{
+    Program *p = program(s);
+    if (!p || (!p->vertex[0] && !p->fragment[0]))
+        return false;
+    sg_shader next = compile_files(p->vertex[0] ? p->vertex : NULL, p->fragment[0] ? p->fragment : NULL);
+    if (!next.id)
+        return false;
+    drop_program(p);
+    p->handle = next;
+    return true;
+}
+static void native_unload_shader(NcShader s)
+{
+    if (s.id == gpu.effect)
+    {
+        native_flush_batch();
+        gpu.effect = 0;
+    }
+    Program *p = program(s);
+    if (p)
+    {
+        drop_program(p);
+        *p = (Program){0};
+    }
+}
+static int native_get_shader_location(NcShader s, const char *name)
+{
+    if (!program(s) || !name)
+        return -1;
+    if (!strcmp(name, "uCube"))
+        return 21;
+    if (!strcmp(name, "uTexelSize"))
+        return 20;
+    if (name[0] != 'u' || name[1] < '0' || name[1] > '9')
+        return -1;
+    char *end;
+    long n = strtol(name + 1, &end, 10);
+    return !*end && n >= 0 && n <= 20 ? (int)n : -1;
+}
+static void uniform_data(NcShader s, int loc, const void *data, int count)
+{
+    Program *p = program(s);
+    if (!p || !data || loc < 0 || loc > 20 || count <= 0 || count > 4 * (21 - loc))
+        return;
+    if (gpu.effect == s.id)
+        native_flush_batch();
+    memcpy((unsigned char *)&p->values + 16 * loc, data, 4 * count);
+}
+static void native_set_shader_value(NcShader s, int loc, const float *v, int n)
+{
+    if (n <= 4)
+        uniform_data(s, loc, v, n);
+}
+static void native_set_shader_value_int(NcShader s, int loc, const int *v, int n)
+{
+    if (n <= 4)
+        uniform_data(s, loc, v, n);
+}
+static void native_set_shader_value_matrix(NcShader s, int loc, NcMat4 m)
+{
+    uniform_data(s, loc, m.m, 16);
+}
+static bool native_set_shader_cubemap(NcShader s, int loc, NcCubemap cube)
+{
+    Program *p = program(s);
+    Texture *t = lookup(cube.id);
+    if (!p || loc != 21 || !t || !t->cube)
+        return false;
+    native_flush_batch();
+    p->cube = cube.id;
+    return true;
+}
+static void native_begin_shader_mode(NcShader s)
+{
+    if (!s.id || gpu.effect || (s.id > 4 && !program(s)))
+        return;
+    native_flush_batch();
+    gpu.effect = s.id;
+}
+static void native_end_shader_mode(void)
+{
+    native_flush_batch();
+    gpu.effect = 0;
+}
+static bool native_draw_fullscreen_pass(NcTexture tex, NcShader s)
+{
+    if (!nc.ready || renderer3d.active || gpu.effect || !lookup(tex.id) || tex.id == gpu.target)
+        return false;
+    native_begin_shader_mode(s);
+    if (!gpu.effect)
+        return false;
+    NcMat4 saved = gpu.projection;
+    sg_blend_state blend = gpu.state.blend;
+    gpu.state.blend.enabled = false;
+    gpu.projection = gpu.base;
+    int w, h;
+    if (!native_target_size(&w, &h))
+    {
+        w = nc.window_width;
+        h = nc.window_height;
+    }
+    float step[2] = {1.f / tex.width, 1.f / tex.height};
+    native_set_shader_value(s, 20, step, 2);
+    nc_draw_texture_pro(tex, (NcRect){0, 0, tex.width, tex.height}, (NcRect){0, 0, w, h}, nc_vec2(0, 0), 0,
+                        NC_WHITE);
+    native_end_shader_mode();
+    gpu.projection = saved;
+    gpu.state.blend = blend;
+    return true;
+}
+const NcGfxDriver nc__custom_driver = {
+#define NC_QUERY(type, field, name, params, args) .field = native_##field,
+#define NC_CMD(field, name, params, args) NC_QUERY(void, field, name, params, args)
+#include "nc_gfx_api.h"
+#undef NC_CMD
+#undef NC_QUERY
+};

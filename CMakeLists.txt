@@ -37,6 +37,15 @@ endif()
 
 file(GLOB NC_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c")
 set(NOCTURNE_RENDERER_SOURCE "" CACHE FILEPATH "Optional C source defining nc__custom_driver")
+set(NOCTURNE_BACKEND "opengl" CACHE STRING "Rendering backend")
+set_property(CACHE NOCTURNE_BACKEND PROPERTY STRINGS opengl vulkan d3d11 metal)
+option(NOCTURNE_KMS "Use a Linux DRM/GBM display instead of a desktop window" OFF)
+if(NOT NOCTURNE_BACKEND STREQUAL "opengl")
+    if(NOCTURNE_RENDERER_SOURCE OR NOCTURNE_KMS OR ANDROID OR NOCTURNE_ANGLE_ROOT)
+        message(FATAL_ERROR "Conflicting renderer or display options")
+    endif()
+    include(platform/gpu/backends.cmake)
+endif()
 if(NOCTURNE_RENDERER_SOURCE)
     foreach(module gl gl_device draw2d draw3d shader texture)
         list(REMOVE_ITEM NC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/nc_${module}.c")
@@ -47,24 +56,30 @@ if(NOCTURNE_RENDERER_SOURCE)
         INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/src")
 endif()
 
-option(NOCTURNE_KMS "Use a Linux DRM/GBM display instead of a desktop window" OFF)
 if(ANDROID OR IOS OR NOCTURNE_KMS)
     include(platform/native.cmake)
     return()
 endif()
 
-if(NOT WIN32 AND NOT (UNIX AND NOT APPLE))
-    message(FATAL_ERROR "This build currently supports Linux/X11 and Windows. See the Makefile for the platform selection.")
+if(NOT WIN32 AND NOT UNIX)
+    message(FATAL_ERROR "Select a supported desktop platform or native host.")
 endif()
 
 # --- Vendored GLFW, compiled directly (sources are self-guarded per platform) ---
 file(GLOB NC_GLFW_SOURCES ${CMAKE_SOURCE_DIR}/third_party/glfw/src/*.c)
+if(APPLE)
+    enable_language(OBJC)
+    file(GLOB NC_COCOA_SOURCES third_party/glfw/src/*.m)
+    list(APPEND NC_GLFW_SOURCES ${NC_COCOA_SOURCES})
+endif()
 add_library(nc_glfw_vendored OBJECT ${NC_GLFW_SOURCES})
 target_include_directories(nc_glfw_vendored PRIVATE
     ${CMAKE_SOURCE_DIR}/third_party/glfw/include
     ${CMAKE_SOURCE_DIR}/third_party/glfw/src)
 if(WIN32)
     target_compile_definitions(nc_glfw_vendored PRIVATE _GLFW_WIN32)
+elseif(APPLE)
+    target_compile_definitions(nc_glfw_vendored PRIVATE _GLFW_COCOA)
 else()
     target_compile_definitions(nc_glfw_vendored PRIVATE _GLFW_X11)
 endif()
@@ -83,6 +98,9 @@ target_compile_options(nc_miniaudio_vendored PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,
 add_library(nocturne STATIC ${NC_SOURCES}
     $<TARGET_OBJECTS:nc_glfw_vendored>
     $<TARGET_OBJECTS:nc_miniaudio_vendored>)
+if(NC_DEVICE)
+    nc_enable_device()
+endif()
 target_include_directories(nocturne
     PUBLIC $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}>
     PRIVATE ${CMAKE_SOURCE_DIR}/third_party/glfw/include # nc_internal.h -> GLFW/glfw3.h
@@ -90,7 +108,9 @@ target_include_directories(nocturne
     PRIVATE ${CMAKE_SOURCE_DIR}/third_party/miniaudio)
 set(NOCTURNE_GRAPHICS "default" CACHE STRING "Graphics profile")
 set_property(CACHE NOCTURNE_GRAPHICS PROPERTY STRINGS default gles3 gl33)
-if(NOCTURNE_GRAPHICS STREQUAL "gles3")
+if(NC_DEVICE AND NOT NOCTURNE_GRAPHICS STREQUAL "default")
+    message(FATAL_ERROR "NOCTURNE_GRAPHICS selects an OpenGL profile only")
+elseif(NOCTURNE_GRAPHICS STREQUAL "gles3")
     target_compile_definitions(nocturne PRIVATE NC_GLES3)
 elseif(NOCTURNE_GRAPHICS STREQUAL "gl33")
     target_compile_definitions(nocturne PRIVATE NC_GL33)
@@ -107,6 +127,10 @@ endif()
 if(WIN32)
     target_link_libraries(nocturne PUBLIC
         opengl32 gdi32 user32 shell32 imm32 ole32 oleaut32 uuid winmm)
+elseif(APPLE)
+    target_link_libraries(nocturne PUBLIC "-framework Cocoa" "-framework IOKit"
+        "-framework CoreVideo" "-framework CoreAudio" "-framework AudioToolbox"
+        "-framework AudioUnit" "-framework CoreFoundation")
 else()
     set(THREADS_PREFER_PTHREAD_FLAG ON)
     find_package(Threads REQUIRED)

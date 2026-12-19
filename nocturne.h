@@ -474,7 +474,7 @@ void nc_take_screenshot(const char *path);
 //----------------------------------------------------------------------------------
 
 typedef struct NcTexture {
-    unsigned int id; // GL name; 0 = invalid
+    unsigned int id; // renderer handle, zero if invalid
     int width;
     int height;
     int mipmaps;    // number of mip levels (1 = no mipmapping yet)
@@ -842,6 +842,9 @@ NcShader nc_load_shader(const char *vs_path, const char *fs_path);
 
 // Same, from NUL-terminated source strings.
 NcShader nc_load_shader_from_string(const char *vs_src, const char *fs_src);
+// Source bytes for GL, Metal and D3D11. Vulkan accepts binary SPIR-V.
+// Native backends allow NULL with length zero to reuse a built-in stage.
+NcShader nc_load_shader_from_memory(const void *vs, int vs_bytes, const void *fs, int fs_bytes);
 
 // Release the shader (safe to call twice; a shader mode still using it is
 // closed first).
@@ -929,7 +932,7 @@ void nc_end_texture_mode(void);
 // What the GPU actually saw since the last nc_begin_drawing(): useful for
 // performance work. Read it after nc_end_drawing() for a whole frame.
 typedef struct NcRenderStats {
-    int draw_calls;    // GL draw calls (batch flushes + 3D mesh draws)
+    int draw_calls;    // GPU draw calls (batch flushes + 3D mesh draws)
     int triangles;     // triangles submitted
     int vertices;      // vertices submitted
     int state_changes; // batch state changes that forced a flush
@@ -1115,7 +1118,7 @@ typedef struct NcBounds3 {
 } NcBounds3;
 
 typedef struct NcMesh {
-    unsigned int vbo;   // GL buffers; 0 = invalid
+    unsigned int vbo;   // renderer buffers, zero if invalid
     unsigned int ibo;
     int vertex_count;
     int index_count;
@@ -1163,6 +1166,8 @@ void nc_draw_mesh_instanced(NcMesh mesh, NcTexture texture, const NcMat4 *transf
 // ending in .png (model.obj -> model.png) is loaded as its material if
 // present. Otherwise the model draws untextured (white).
 NcModel nc_load_model(const char *path);
+// Self-contained glTF or GLB. The caller can release the bytes after loading.
+NcModel nc_load_gltf_from_memory(const void *data, int bytes);
 void nc_unload_model(NcModel model);
 
 // Scene queries use the current pose before the draw-time model transform.
@@ -1193,6 +1198,38 @@ bool nc_play_model_clip(NcModel model, NcModelPlayer *player, int clip,
                         bool loop, float fade_seconds, int root_node);
 bool nc_update_model_player(NcModel model, NcModelPlayer *player, float dt);
 
+// The state and transition arrays are borrowed and must outlive the machine.
+typedef struct NcModelState {
+    int clip;
+    bool loop;
+} NcModelState;
+
+#define NC_MODEL_ANY_STATE (-1)
+typedef struct NcModelTransition {
+    int from, to;                 // state indices, or NC_MODEL_ANY_STATE for from
+    uint32_t required, forbidden; // input bits that must be set or clear
+    float minimum_time;           // seconds in the state, including completed loops
+    float fade_seconds;
+    bool on_finish;               // wait for the current non-looping clip to finish
+} NcModelTransition;
+
+typedef struct NcModelMachine {
+    NcModelPlayer player;
+    const NcModelState *states;
+    const NcModelTransition *rules;
+    int state_count, rule_count, state;
+    float elapsed;
+    void *scene;
+} NcModelMachine;
+
+// Use root_node = -1 to keep root motion in the pose. The first matching rule
+// wins at the start of each update. A rule never re-enters the current state.
+bool nc_start_model_machine(NcModel model, NcModelMachine *machine,
+                            const NcModelState *states, int state_count,
+                            const NcModelTransition *rules, int rule_count,
+                            int initial, int root_node);
+bool nc_update_model_machine(NcModel model, NcModelMachine *machine,
+                             uint32_t inputs, float dt);
 
 void nc_draw_model(NcModel model, NcVec3 position, float scale, NcColor tint);
 void nc_draw_model_ex(NcModel model, NcVec3 position, NcVec3 rotation_deg,

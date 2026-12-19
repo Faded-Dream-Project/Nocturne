@@ -9,6 +9,14 @@ upstream license file. Platform SDKs and optional native display libraries are d
 | stb | commit `6b5799bae8a1fe3792691ef4b72ae26434c3e799` | `stb_image.h` (image decoding), `stb_image_write.h` (PNG screenshots), `stb_truetype.h` (font baking), `stb_vorbis.c` (OGG decoding) | Public Domain / MIT | https://github.com/nothings/stb |
 | miniaudio | 0.11.26 (commit `877ea4a7c2601c7b0f2a44e83dfac42e6470fea6`) | Audio output device, mixing, WAV/MP3/FLAC decoding | MIT-0 | https://github.com/mackron/miniaudio |
 | cgltf | v1.15 | glTF and GLB parsing, buffer access, node transforms | MIT (in header) | https://github.com/jkuhlmann/cgltf |
+| sokol_gfx | commit `01538378638083c7e724b48126b5ae8f061c5616` | Native GPU resources, commands and pipelines | zlib (in header) | https://github.com/floooh/sokol |
+
+The native renderer uses the unmodified `sokol/sokol_gfx.h` header.
+Review the Vulkan readback bridge in `platform/gpu/sokol.c` when upgrading.
+Regenerate the checked-in shader headers with
+`python3 scripts/generate_gpu_shaders.py` and `sokol-shdc` on PATH
+([tool revision](https://github.com/floooh/sokol-tools-bin/tree/4f5b2796806875dcf0a5a5dfa9f9dab462726a5e)).
+Normal builds use the generated headers directly.
 
 ## Native display dependencies
 

@@ -10,6 +10,14 @@ explicitly so FDGP games can migrate in small steps.
 
 ## [Unreleased]
 
+### Native graphics and animation
+
+- Select Vulkan, Metal or D3D11 with CMake. Ship generated native shaders
+  for rendering, skinning, skyboxes, post-processing and example 15.
+- Use a process handle for GLES symbol lookup on iOS with strict POSIX headers.
+- Load self-contained glTF and GLB models from memory and drive animation
+  transitions with input flags, timing and clip completion in example 20.
+
 ### Builds
 
 - Group generated files under `build/` by platform. On Linux, `make` also

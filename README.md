@@ -16,7 +16,8 @@ Nocturne is under active development in phases (the full plan is the
 | 1 | Foundation: window/input/timing, 2D drawing, audio, gamepads, 3D, images, examples and docs | **done** |
 | 2 | Make it usable by others: zlib license, CI on every push (gcc/clang, sanitizers, valgrind, CMake), install support (pkg-config + `find_package`), amalgamation build, release pipeline | **done** |
 | 3 | Desktop, browser, Android NativeActivity, iOS UIKit, Linux DRM/KMS and Mesa software rendering | **implemented** |
-| 4 | Renderer interface, GL/GLES/WebGL2 driver, shaders, render targets, automatic mesh and particle batching, render stats | **implemented** |
+| 4 | GL/GLES/WebGL2, Vulkan, Metal, D3D11, shaders, render targets, instancing and render stats | **validation pending** |
+| 5 | glTF and GLB, skeletal animation, state machines, OBJ materials and mesh tools | **in progress** |
 
 Display and touchscreen input work on a physical Android device with the
 debug APK. The [roadmap](docs/roadmap.md) tracks remaining checks for
@@ -97,6 +98,30 @@ A CMake build is also provided for other setups:
 ```sh
 cmake -S . -B build/cmake && cmake --build build/cmake
 ```
+
+### Native graphics backends
+
+OpenGL is the default. Choose a native backend at configure time. Each build
+uses one driver and the same public drawing API.
+
+| CMake value | Targets | Requirements |
+|---|---|---|
+| `vulkan` | Linux and Windows | Vulkan 1.3 development headers and loader, GPU driver with `VK_EXT_descriptor_buffer` |
+| `d3d11` | Windows | Windows SDK or MinGW-w64, Direct3D feature level 11.0 |
+| `metal` | macOS and iOS | Apple SDK with Metal and QuartzCore |
+
+For example, on Debian install `libvulkan-dev` alongside the desktop dependencies and run
+
+```sh
+cmake -S . -B build/vulkan -DNOCTURNE_BACKEND=vulkan -DNOCTURNE_BUILD_TESTS=OFF
+cmake --build build/vulkan --parallel
+```
+
+On macOS or Windows, substitute `metal` or `d3d11` in both the directory
+and backend option. For iOS, add `-DNOCTURNE_BACKEND=metal` to the
+[simulator configuration](#building-for-ios). Built-in shaders ship with the
+source. See [native shader formats](docs/API.md#native-shader-formats)
+before porting custom GLSL.
 
 ### Choosing a graphics profile
 
@@ -186,7 +211,8 @@ cmake --build build/ios --config Release --target nocturne_game -- CODE_SIGNING_
 
 For devices, configure a separate directory with `-DCMAKE_OSX_SYSROOT=iphoneos`
 and configure signing in Xcode. UIKit manages the window and touch events.
-Native GLES 3 is the default. To use Metal through ANGLE, supply
+GLES 3 is the default. Select native Metal with `-DNOCTURNE_BACKEND=metal`.
+To keep GLES shaders and use Metal through ANGLE, supply
 `-DNOCTURNE_ANGLE_ROOT=/path/to/ios-angle` with EGL headers in `include/`
 and matching iOS libraries in `lib/`. See [native hosts](docs/API.md#native-hosts)
 for the lifecycle contract and limitations.
@@ -314,6 +340,7 @@ containers and old hardware (see `docs/API.md`).
 | `examples/17_particles.c` | automatically batched 3D fountain, bursts, presets and 2D cursor trail |
 | `examples/18_split_screen.c` | split-screen cameras, sprite animation, timers and tween sequences |
 | `examples/19_touch.c` | mobile multitouch, lifecycle callbacks and desktop mouse fallback |
+| `examples/20_model_states.c` | embedded glTF crystal with looping hover, jump input and an automatic return transition |
 
 Each is built by `make` and prints its own instructions. `docs/API.md` is the
 full API tour.

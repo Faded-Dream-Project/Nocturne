@@ -11,8 +11,11 @@
 
 @PACKAGE_INIT@
 
-if(NOT WIN32)
-    include(CMakeFindDependencyMacro)
+include(CMakeFindDependencyMacro)
+if("@NOCTURNE_BACKEND@" STREQUAL "vulkan")
+    find_dependency(Vulkan)
+endif()
+if(NOT WIN32 AND NOT APPLE)
     find_dependency(Threads)
 endif()
 

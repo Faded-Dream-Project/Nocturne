@@ -18,6 +18,33 @@ extern const NcGfxDriver NC_GFX_DRIVER;
 #undef NC_QUERY
 #undef NC_CMD
 
+NcShader nc_load_shader_from_memory(const void *vs, int vs_bytes, const void *fs, int fs_bytes)
+{
+    if (!nc.ready || (!vs && !fs) || vs_bytes < 0 || fs_bytes < 0 ||
+        (vs != NULL) != (vs_bytes > 0) || (fs != NULL) != (fs_bytes > 0))
+        return (NcShader){0};
+
+    // The aligned copies also terminate text stages supplied without a trailing NUL.
+    char *vertex = vs ? calloc((size_t)vs_bytes + 1, 1) : NULL;
+    char *fragment = fs ? calloc((size_t)fs_bytes + 1, 1) : NULL;
+    NcShader result = {0};
+    if ((!vs || vertex) && (!fs || fragment))
+    {
+        if (vertex)
+            memcpy(vertex, vs, (size_t)vs_bytes);
+        if (fragment)
+            memcpy(fragment, fs, (size_t)fs_bytes);
+#ifdef NC_GPU
+        result = nc__gpu_shader(vertex, (size_t)vs_bytes, fragment, (size_t)fs_bytes);
+#else
+        result = nc_load_shader_from_string(vertex, fragment);
+#endif
+    }
+    free(vertex);
+    free(fragment);
+    return result;
+}
+
 NcModel nc_load_model(const char *path)
 {
     NcModel model = {0};

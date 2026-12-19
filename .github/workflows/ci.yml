@@ -71,16 +71,45 @@ jobs:
       - name: Build native touch example and unsigned APK
         run: python3 platform/android/build.py --ndk "$ANDROID_HOME/ndk/27.2.12479018"
 
+  gpu:
+    name: Native graphics / ${{ matrix.backend }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, backend: vulkan }
+          - { os: windows-latest, backend: d3d11 }
+          - { os: macos-latest, backend: metal }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Vulkan and window development headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libvulkan-dev libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev libxkbcommon-dev
+      - name: Compile the library and examples
+        run: |
+          cmake -S . -B build/${{ matrix.backend }} -DNOCTURNE_BACKEND=${{ matrix.backend }} -DNOCTURNE_BUILD_TESTS=OFF
+          cmake --build build/${{ matrix.backend }} --config Release --parallel 3
+
   ios:
-    name: iOS / UIKit simulator
+    name: iOS / UIKit simulator / ${{ matrix.backend }}
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [opengl, metal]
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Build native touch example for the simulator
         run: |
-          cmake -S . -B build/ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
-          cmake --build build/ios --config Release --target nocturne_game -- CODE_SIGNING_ALLOWED=NO
+          cmake -S . -B build/ios -G Xcode -DNOCTURNE_BACKEND=${{ matrix.backend }} -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          set -o pipefail
+          cmake --build build/ios --config Release --target nocturne_game -- -quiet CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=NO 2>&1 |
+            awk '{ print; if (/error:|Undefined symbols/) print "::error::" $0 }'
 
   kms:
     name: Linux / direct DRM display

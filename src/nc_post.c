@@ -5,6 +5,12 @@
 
 #include "nc_internal.h"
 
+#ifdef NC_GPU
+NcShader nc_load_post_effect(NcPostEffect effect)
+{
+    return (NcShader){nc.ready && (unsigned)effect <= NC_POST_FXAA ? (unsigned)effect + 1 : 0};
+}
+#else
 static const char *post_vertex =
     "attribute vec2 aPos; attribute vec2 aUV; uniform mat4 uMvp;\n"
     "varying vec2 vUV;\n"
@@ -84,3 +90,4 @@ NcShader nc_load_post_effect(NcPostEffect effect)
     }
     return nc_load_shader_from_string(post_vertex, fragment);
 }
+#endif
