@@ -88,6 +88,7 @@ NC_CMD(draw_line3d, nc_draw_line3d, (NcVec3 start, NcVec3 end, float thickness, 
 NC_CMD(draw_grid, nc_draw_grid, (int slices, float spacing), (slices, spacing))
 NC_CMD(set_ambient_light, nc_set_ambient_light, (NcColor color), (color))
 NC_CMD(set_material, nc_set_material, (float metallic, float roughness, float specular), (metallic, roughness, specular))
+NC_CMD(set_material_maps, nc_set_material_maps, (const NcMaterialMaps *maps), (maps))
 NC_CMD(set_ibl, nc_set_ibl, (NcCubemap environment, float strength), (environment, strength))
 NC_QUERY(bool, begin_shadow_pass, nc_begin_shadow_pass, (NcVec3 light_direction, NcVec3 center, float extents), (light_direction, center, extents))
 NC_CMD(end_shadow_pass, nc_end_shadow_pass, (float strength), (strength))

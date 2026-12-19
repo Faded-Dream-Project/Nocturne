@@ -12,6 +12,25 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Engine (0.3.0 track)
 
+- **Native backend repair.** The five driver ops added with the PBR work
+  broke every native backend (shared `platform/gpu/renderer.c`).
+  `buffer_storage` is real (full-capacity allocation, staged initial
+  upload); `set_material`/`set_material_maps`/`set_ibl` validate and
+  store state; the shadow pair is an honest stub (begin returns false
+  with a one-time warning, end no-ops) until the sokol shader is
+  regenerated. A new completeness guard (extern decls + an
+  `nc__native_ops[]` witness) makes a missing op fail at compile or at
+  any executable link, and CONTRIBUTING.md documents the rule.
+- **Resource-table leak fix** (found by CI's ASan job): slot kinds and
+  public kind tags collided numerically, so live mesh slots read as
+  inactive and were overwritten, orphaning their owner records. Tags now
+  match the internal values; `nc__res_shutdown` frees leftover records.
+- **PBR texture maps.** `nc_set_material_maps` + `NcMaterialMaps`
+  (normal, ORM: occlusion/roughness/metallic, emissive + factor), bound
+  on texture units 3/4/5; the glTF loader imports them per material and
+  applies them per part. Example 27 loads an embedded glTF with all four
+  maps and toggles them at runtime.
+
 - **Generation-counter resource handles.** `NcMesh`, `NcTexture` and
   `NcModel` carry an index+generation token validated against a shared,
   mutex-guarded slot table (`src/nc_resource.c`, grows dynamically - the

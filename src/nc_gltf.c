@@ -23,6 +23,7 @@ typedef struct NcGltfPart {
     unsigned int weights;
     bool unlit;
     float metallic, roughness; // PBR factors from the glTF material
+    NcMaterialMaps maps;       // normal/ORM/emissive imported from the material
 } NcGltfPart;
 
 typedef struct NcGltfScene {
@@ -217,6 +218,16 @@ static NcMesh nc__gltf_primitive(NcGltfScene *scene, const char *path, NcGltfPar
             part->texture = nc__gltf_texture(scene, path, mat->base_color_texture.texture);
             part->metallic = nc_clamp(mat->metallic_factor, 0.0f, 1.0f);
             part->roughness = nc_clamp(mat->roughness_factor, 0.0f, 1.0f);
+            // Metallic-roughness texture doubles as the ORM map (glTF
+            // packs R=occlusion in a separate view; the ORM sampler reads
+            // G=roughness, B=metallic from this one).
+            part->maps.orm = nc__gltf_texture(scene, path, mat->metallic_roughness_texture.texture);
+            part->maps.normal = nc__gltf_texture(scene, path, p->material->normal_texture.texture);
+            part->maps.emissive = nc__gltf_texture(scene, path, p->material->emissive_texture.texture);
+            for (int c = 0; c < 3; c++)
+                (&part->maps.emissive_factor.r)[c] =
+                    (unsigned char)(nc_clamp(p->material->emissive_factor[c], 0.0f, 1.0f) * 255.0f);
+            part->maps.emissive_factor.a = 255;
         }
     }
     const cgltf_accessor *uv = cgltf_find_accessor(p, cgltf_attribute_type_texcoord, uv_set);
@@ -475,7 +486,9 @@ void nc__draw_gltf(NcModel model, NcMat4 transform, NcColor tint)
         }
         unsigned int texture = part->texture.id ? part->texture.id : model.material.id;
         nc_set_material(part->metallic, part->roughness, 1.0f);
+        nc_set_material_maps(&part->maps);
         nc__draw_mesh(&model.meshes[i], world, texture, tint, part->unlit);
+        nc_set_material_maps(NULL);
         nc_set_material(0.0f, 0.5f, 1.0f); // restore the classic defaults
         if (skin)
             nc__set_skin(0, NULL, 0);

@@ -76,6 +76,7 @@ static struct
     lighting_t lights;
     // PBR/IBL state (see native_set_material / native_set_ibl).
     float material_metallic, material_roughness, material_specular;
+    NcMaterialMaps maps;
     NcCubemap ibl;
     float ibl_strength;
     bones_t bones;
@@ -945,6 +946,17 @@ static void native_set_material(float metallic, float roughness, float specular)
     gpu.material_metallic = nc_clamp(metallic, 0.f, 1.f);
     gpu.material_roughness = nc_clamp(roughness, 0.f, 1.f);
     gpu.material_specular = nc_clamp(specular, 0.f, 1.f);
+}
+// Material maps: accepted and stored (the sokol shader does not sample
+// units 3/4/5 yet - see native_set_material). NULL or empty disables.
+static void native_set_material_maps(const NcMaterialMaps *maps)
+{
+    if (!maps || (!maps->normal.id && !maps->orm.id && !maps->emissive.id))
+    {
+        memset(&gpu.maps, 0, sizeof gpu.maps);
+        return;
+    }
+    gpu.maps = *maps;
 }
 // IBL environment: accepted and recorded (sampling awaits the same shader
 // regeneration); strength < 0 or non-finite disables.

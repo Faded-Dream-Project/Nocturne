@@ -1397,6 +1397,21 @@ void nc_set_ambient_light(NcColor color);
 // Defaults (0, 0.5, 1) keep the classic Blinn-Phong-like response.
 void nc_set_material(float metallic, float roughness, float specular);
 
+// PBR texture maps (glTF metallic-roughness). A map that is zero is off.
+// The normal map perturbs shading normals; the ORM map packs occlusion
+// (R), roughness (G), metallic (B) as glTF's standard packing; the
+// emissive map adds its RGB * emissive_factor on top of lit color.
+typedef struct NcMaterialMaps {
+    NcTexture normal;
+    NcTexture orm;      // R: ambient occlusion, G: roughness, B: metallic
+    NcTexture emissive;
+    NcColor emissive_factor; // multiplied with the emissive map
+} NcMaterialMaps;
+// Sets the maps used by subsequent 3D draws; NULL or all-zero disables.
+// The engine binds them on texture units 3 (normal), 4 (ORM) and
+// 5 (emissive) next to the base color on unit 0.
+void nc_set_material_maps(const NcMaterialMaps *maps);
+
 // Image-based lighting: an environment cubemap whose mipmap-blended
 // samples act as the specular environment and whose average color adds
 // diffuse ambient. strength 0 disables (default). The cubemap is sampled

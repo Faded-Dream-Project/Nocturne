@@ -567,6 +567,14 @@ flags) are pure math and work before a window exists (example 25).
 metallic-roughness parameters for subsequent 3D draws (glTF models load
 their factors per part). `nc_set_ibl(cubemap, strength)` enables
 image-based lighting from an environment cubemap.
+
+`nc_set_material_maps(&maps)` sets PBR texture maps for subsequent 3D
+draws: `NcMaterialMaps` carries a normal map, an ORM map (R = ambient
+occlusion, G = roughness, B = metallic) and an emissive map with its
+factor; pass NULL to disable. The glTF loader imports all of them
+(`normalTexture`, `occlusionTexture`/`metallicRoughnessTexture`,
+`emissiveTexture` + `emissiveFactor`) and applies them per part
+(example 27 toggles them at runtime).
 `nc_begin_shadow_pass(direction, center, extents)` re-records subsequent
 draws from the sun into a depth-only framebuffer; `nc_end_shadow_pass`
 returns to the camera and shades later draws against it. Example 26 shows

@@ -63,6 +63,13 @@ static const char *NC_SHADER_3D_FS_P1 =
     "varying vec2 vUV;        \n"
     "varying vec4 vColor;     \n"
     "uniform sampler2D uTexture; \n"
+    "uniform sampler2D uNormalMap; \n"
+    "uniform sampler2D uOrmMap; \n"
+    "uniform sampler2D uEmissiveMap; \n"
+    "uniform vec4 uEmissiveFactor; \n"
+    "uniform float uNormalMapOn; \n"
+    "uniform float uOrmMapOn; \n"
+    "uniform float uEmissiveMapOn; \n"
     "uniform vec4 uTint;      \n"
     "uniform vec4 uAmbient;   \n"
     "uniform vec3 uFogColor; uniform vec2 uFogRange; \n"
@@ -115,12 +122,32 @@ static const char *NC_SHADER_3D_FS_P2 =
     "        gl_FragColor = vec4(mix(texel.rgb, uFogColor, fog), texel.a); return; \n"
     "    } \n"
     "    vec3 normal = normalize(vNormal); \n"
+    "    // Normal map: a cheap, portable perturbation that works on GLSL\n"
+    "    // 1.20-class shaders without derivative extensions - tilt the\n"
+    "    // surface normal by the map's XY in a stable frame built from the\n"
+    "    // view direction (screen-space-ish without dFdx).\n"
+    "    if (uNormalMapOn > 0.5) { \n"
+    "        vec3 nmap = texture2D(uNormalMap, vUV).rgb * 2.0 - 1.0; \n"
+    "        vec3 ref = uCameraPos - vWorldPos; \n"
+    "        vec3 tangent = normalize(cross(normal, ref + vec3(0.001, 0.0, 0.0))); \n"
+    "        vec3 bitangent = cross(normal, tangent); \n"
+    "        normal = normalize(normal + nmap.x * tangent * 0.75 + nmap.y * bitangent * 0.75); \n"
+    "    } \n"
     "    vec3 view_dir = normalize(uCameraPos - vWorldPos); \n"
     "    // Material split: metals use the tint as F0, dielectrics ~0.04.\n"
-    "    vec3 f0 = mix(vec3(0.04), texel.rgb, uMetallic); \n"
-    "    vec3 diffuse_albedo = texel.rgb * (1.0 - uMetallic); \n"
+    "    float metallic = uMetallic; \n"
+    "    float roughness = uRoughness; \n"
+    "    float occlusion = 1.0; \n"
+    "    if (uOrmMapOn > 0.5) { \n"
+    "        vec3 orm = texture2D(uOrmMap, vUV).rgb; \n"
+    "        occlusion = orm.r; \n"
+    "        roughness = orm.g; \n"
+    "        metallic = orm.b; \n"
+    "    } \n"
+    "    vec3 f0 = mix(vec3(0.04), texel.rgb, metallic); \n"
+    "    vec3 diffuse_albedo = texel.rgb * (1.0 - metallic); \n"
     "    float ndotv = max(dot(normal, view_dir), 0.0); \n"
-    "    vec3 total = uAmbient.rgb * uAmbient.a; \n"
+    "    vec3 total = uAmbient.rgb * uAmbient.a * occlusion; \n"
     "    // IBL: roughness-filtered cubemap sample as a cheap specular term.\n"
     "    if (uIblStrength > 0.0) { \n"
     "        vec3 refl = reflect(-view_dir, normal); \n"
@@ -130,6 +157,8 @@ static const char *NC_SHADER_3D_FS_P2 =
     "        total += ibl * ks; \n"
     "        total += textureCube(uIbl, normal).rgb * uIblStrength * 0.35 * diffuse_albedo; \n"
     "    } \n"
+    ;
+static const char *NC_SHADER_3D_FS_P3 =
     "    for (int i = 0; i < 8; i++) { \n"
     "        if (uLightEnabled[i] < 0.5) continue; \n"
     "        vec3 light_dir;         \n"
@@ -171,7 +200,10 @@ static const char *NC_SHADER_3D_FS_P2 =
     "        vec3 brdf = diffuse_albedo * ndotl + specular * uSpecularStrength * 0.25; \n"
     "        total += uLightColor[i].rgb * uLightColor[i].a * atten * (1.0 - shadow) * brdf; \n"
     "    }                         \n"
-    "    gl_FragColor = vec4(mix(texel.rgb * total, uFogColor, fog), texel.a); \n"
+    "    vec3 emissive = vec3(0.0); \n"
+    "    if (uEmissiveMapOn > 0.5) \n"
+    "        emissive = texture2D(uEmissiveMap, vUV).rgb * uEmissiveFactor.rgb; \n"
+    "    gl_FragColor = vec4(mix(texel.rgb * total + emissive, uFogColor, fog), texel.a); \n"
     "}                             \n";
 
 //----------------------------------------------------------------------------------
@@ -207,6 +239,9 @@ typedef struct NcDraw3D {
     int loc_shadow_mvp, loc_shadow_map, loc_shadow_strength;
     // Per-frame PBR/IBL/shadow state.
     float material_metallic, material_roughness, material_specular;
+    NcMaterialMaps maps;          // normal/ORM/emissive (0 id = off)
+    int loc_normal_map, loc_orm_map, loc_emissive_map, loc_emissive_factor;
+    int loc_normal_on, loc_orm_on, loc_emissive_on;
     NcCubemap ibl;
     float ibl_strength;
     NcMat4 shadow_mvp;
@@ -262,8 +297,8 @@ bool nc__draw3d_init(void)
 {
     // The fragment shader exceeds the ISO C99 string limit as one literal,
     // so it is stored in two halves joined here once.
-    static char fs_joined[6144];
-    snprintf(fs_joined, sizeof(fs_joined), "%s%s", NC_SHADER_3D_FS_P1, NC_SHADER_3D_FS_P2);
+    static char fs_joined[8192];
+    snprintf(fs_joined, sizeof(fs_joined), "%s%s%s", NC_SHADER_3D_FS_P1, NC_SHADER_3D_FS_P2, NC_SHADER_3D_FS_P3);
     renderer3d.shader = nc__gl_compile_shaders(NC_SHADER_3D_VS, fs_joined, "shader3d");
     if (renderer3d.shader == 0)
     {
@@ -285,6 +320,13 @@ bool nc__draw3d_init(void)
     renderer3d.loc_metallic = nc_gl.GetUniformLocation(renderer3d.shader, "uMetallic");
     renderer3d.loc_roughness = nc_gl.GetUniformLocation(renderer3d.shader, "uRoughness");
     renderer3d.loc_specular = nc_gl.GetUniformLocation(renderer3d.shader, "uSpecularStrength");
+    renderer3d.loc_normal_map = nc_gl.GetUniformLocation(renderer3d.shader, "uNormalMap");
+    renderer3d.loc_orm_map = nc_gl.GetUniformLocation(renderer3d.shader, "uOrmMap");
+    renderer3d.loc_emissive_map = nc_gl.GetUniformLocation(renderer3d.shader, "uEmissiveMap");
+    renderer3d.loc_emissive_factor = nc_gl.GetUniformLocation(renderer3d.shader, "uEmissiveFactor");
+    renderer3d.loc_normal_on = nc_gl.GetUniformLocation(renderer3d.shader, "uNormalMapOn");
+    renderer3d.loc_orm_on = nc_gl.GetUniformLocation(renderer3d.shader, "uOrmMapOn");
+    renderer3d.loc_emissive_on = nc_gl.GetUniformLocation(renderer3d.shader, "uEmissiveMapOn");
     renderer3d.loc_ibl = nc_gl.GetUniformLocation(renderer3d.shader, "uIbl");
     renderer3d.loc_ibl_strength = nc_gl.GetUniformLocation(renderer3d.shader, "uIblStrength");
     renderer3d.loc_shadow_mvp = nc_gl.GetUniformLocation(renderer3d.shader, "uShadowMvp");
@@ -434,10 +476,30 @@ void nc__glop_begin_mode3d(NcCamera3D camera)
     nc_gl.Uniform1fv(renderer3d.loc_light_type, NC_MAX_LIGHTS, type);
     nc_gl.Uniform1fv(renderer3d.loc_light_enabled, NC_MAX_LIGHTS, enabled);
 
-    // PBR material + IBL + shadow cascade uniforms.
+    // PBR material + maps + IBL + shadow cascade uniforms.
     nc_gl.Uniform1f(renderer3d.loc_metallic, renderer3d.material_metallic);
     nc_gl.Uniform1f(renderer3d.loc_roughness, renderer3d.material_roughness);
     nc_gl.Uniform1f(renderer3d.loc_specular, renderer3d.material_specular);
+    // Normal/ORM/emissive maps on units 3/4/5; 0 id keeps the unit dark
+    // and the On flag off so the shader skips them.
+    nc_gl.ActiveTexture(GL_TEXTURE3);
+    nc_gl.BindTexture(GL_TEXTURE_2D, renderer3d.maps.normal.id);
+    nc_gl.Uniform1i(renderer3d.loc_normal_map, 3);
+    nc_gl.Uniform1f(renderer3d.loc_normal_on, renderer3d.maps.normal.id ? 1.0f : 0.0f);
+    nc_gl.ActiveTexture(GL_TEXTURE4);
+    nc_gl.BindTexture(GL_TEXTURE_2D, renderer3d.maps.orm.id);
+    nc_gl.Uniform1i(renderer3d.loc_orm_map, 4);
+    nc_gl.Uniform1f(renderer3d.loc_orm_on, renderer3d.maps.orm.id ? 1.0f : 0.0f);
+    nc_gl.ActiveTexture(GL_TEXTURE5);
+    nc_gl.BindTexture(GL_TEXTURE_2D, renderer3d.maps.emissive.id);
+    nc_gl.Uniform1i(renderer3d.loc_emissive_map, 5);
+    nc_gl.Uniform1f(renderer3d.loc_emissive_on, renderer3d.maps.emissive.id ? 1.0f : 0.0f);
+    float ef[4] = { renderer3d.maps.emissive_factor.r / 255.0f,
+                    renderer3d.maps.emissive_factor.g / 255.0f,
+                    renderer3d.maps.emissive_factor.b / 255.0f,
+                    renderer3d.maps.emissive_factor.a / 255.0f };
+    nc_gl.Uniform4fv(renderer3d.loc_emissive_factor, 1, ef);
+    nc_gl.ActiveTexture(GL_TEXTURE0);
     nc_gl.Uniform1f(renderer3d.loc_ibl_strength, renderer3d.ibl_strength);
     nc_gl.UniformMatrix4fv(renderer3d.loc_shadow_mvp, 1, GL_FALSE, renderer3d.shadow_mvp.m);
     nc_gl.Uniform1f(renderer3d.loc_shadow_strength, renderer3d.shadow_strength);
@@ -798,6 +860,16 @@ void nc__glop_set_material(float metallic, float roughness, float specular)
     renderer3d.material_metallic = nc_clamp(metallic, 0.0f, 1.0f);
     renderer3d.material_roughness = nc_clamp(roughness, 0.0f, 1.0f);
     renderer3d.material_specular = nc_clamp(specular, 0.0f, 1.0f);
+}
+
+void nc__glop_set_material_maps(const NcMaterialMaps *maps)
+{
+    if (!maps || (!maps->normal.id && !maps->orm.id && !maps->emissive.id))
+    {
+        memset(&renderer3d.maps, 0, sizeof(renderer3d.maps));
+        return;
+    }
+    renderer3d.maps = *maps;
 }
 
 void nc__glop_set_ibl(NcCubemap environment, float strength)

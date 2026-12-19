@@ -104,7 +104,7 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 - [x] OBJ material groups and `.mtl` diffuse colors, opacity and diffuse texture maps (`Kd`, `d`, `Tr`, `map_Kd`).
 - [ ] IQM import and optional M3D support.
 
-- [ ] **PBR materials** (metallic-roughness): albedo, normal, ORM, emissive maps; image-based lighting with environment maps.
+- [ ] **PBR materials** (metallic-roughness): [x] albedo, normal, ORM and emissive maps (glTF import + `nc_set_material_maps`, example 27), [x] image-based lighting with environment maps (`nc_set_ibl`, example 26); still open: native-backend sampling of maps/IBL/shadows (sokol shader regeneration).
 - [ ] **Shadows:** directional cascaded shadow maps, spot/point shadows.
 - [ ] More lights than the current fixed slots, light culling, SSAO.
 - [x] Perspective skybox using a cubemap.
