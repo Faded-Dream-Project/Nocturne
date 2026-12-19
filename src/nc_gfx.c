@@ -45,50 +45,43 @@ NcShader nc_load_shader_from_memory(const void *vs, int vs_bytes, const void *fs
     return result;
 }
 
-// Live model registry: unload takes NcModel by value, so a stale copy of an
-// already-unloaded model must be recognized instead of dereferenced. Both
-// loader families register their allocations here; unload retires them.
-#define NC_MODEL_REGISTRY_MAX 64
-typedef struct NcModelSlot {
-    const void *scene;   // glTF scene, or NULL for OBJ models
-    NcMesh *meshes;
-} NcModelSlot;
-static NcModelSlot model_slots[NC_MODEL_REGISTRY_MAX];
-
-void nc__register_model(NcModel model)
+// Model handles carry a resource-table token (index + generation, see
+// src/nc_resource.c). The loader families mint the token; unload and the
+// scene queries validate it, so a stale or double-unloaded copy of the
+// struct is detected instead of dereferenced.
+NcModel nc__model_mint_token(NcModel model)
 {
-    if (!model.meshes)
+    if (model.meshes && !model.token)
+    {
+        NcResModelOwner *record = malloc(sizeof(*record));
+        if (record)
+        {
+            record->meshes = model.meshes;
+            record->scene = model.scene;
+            record->mesh_count = model.mesh_count;
+            model.token = nc__res_register(NC_RES_TAG_MODEL, record);
+        }
+    }
+    return model;
+}
+
+bool nc__model_token_live(const NcModel *model)
+{
+    if (!model->meshes)
+        return false;
+    if (!model->token)
+        return true; // pre-token handle from an older session (tests build this)
+    NcResModelOwner *owner = nc__res_validate(model->token, NC_RES_TAG_MODEL);
+    return owner && owner->meshes == model->meshes && owner->scene == model->scene;
+}
+
+void nc__model_token_retire(NcModel *model)
+{
+    if (!model->token)
         return;
-    for (int i = 0; i < NC_MODEL_REGISTRY_MAX; i++)
-        if (!model_slots[i].meshes)
-        {
-            model_slots[i].scene = model.scene;
-            model_slots[i].meshes = model.meshes;
-            return;
-        }
-    nc_log(NC_LOG_WARNING, "nc_unload_model: model registry full; "
-                           "double-unload protection is off for this model");
-}
-
-static bool nc__model_live(const NcModel *model)
-{
-    for (int i = 0; i < NC_MODEL_REGISTRY_MAX; i++)
-        if (model_slots[i].meshes == model->meshes &&
-            model_slots[i].scene == model->scene)
-            return true;
-    return false;
-}
-
-static void nc__retire_model(const NcModel *model)
-{
-    for (int i = 0; i < NC_MODEL_REGISTRY_MAX; i++)
-        if (model_slots[i].meshes == model->meshes &&
-            model_slots[i].scene == model->scene)
-        {
-            model_slots[i].scene = NULL;
-            model_slots[i].meshes = NULL;
-            return;
-        }
+    NcResModelOwner *owner = nc__res_release(model->token, NC_RES_TAG_MODEL);
+    free(owner);
+    model->token = 0;
 }
 
 NcModel nc_load_model(const char *path)
@@ -127,14 +120,13 @@ NcModel nc_load_model(const char *path)
 void nc_unload_model(NcModel model)
 {
     // A stale handle (already unloaded, or a copy made after unload) refers
-    // to freed memory; the registry says whether the allocations are live.
-    if (model.meshes && !nc__model_live(&model))
+    // to freed memory; the token says whether the allocations are live.
+    if (model.meshes && !nc__model_token_live(&model))
     {
         nc_log(NC_LOG_WARNING, "nc_unload_model: model was already unloaded");
         return;
     }
-    if (model.meshes)
-        nc__retire_model(&model);
+    nc__model_token_retire(&model);
     if (model.scene)
         nc__free_gltf(model);
     for (int i = 0; i < model.mesh_count; i++)
@@ -212,7 +204,39 @@ NcTexture nc_load_texture_from_image(NcImage image)
     tex.height = image.height;
     tex.mipmaps = 1;
     tex.format = NC_PIXELFORMAT_RGBA8;
+    tex.token = nc__texture_mint_token(tex);
     return tex;
+}
+
+// Texture tokens (resource table, see nc_resource.c): the record mirrors
+// id/size so a stale NcTexture copy fails validation.
+unsigned int nc__texture_mint_token(NcTexture texture)
+{
+    NcResTextureOwner *record = malloc(sizeof(*record));
+    if (!record)
+        return 0;
+    record->id = texture.id;
+    record->width = texture.width;
+    record->height = texture.height;
+    return nc__res_register(NC_RES_TAG_TEXTURE, record);
+}
+
+bool nc__texture_token_live(const NcTexture *texture)
+{
+    if (texture->id == 0)
+        return false;
+    if (!texture->token)
+        return true; // engine-internal texture minted without a token
+    NcResTextureOwner *owner = nc__res_validate(texture->token, NC_RES_TAG_TEXTURE);
+    return owner && owner->id == texture->id;
+}
+
+void nc__texture_token_retire(NcTexture *texture)
+{
+    if (!texture->token)
+        return;
+    free(nc__res_release(texture->token, NC_RES_TAG_TEXTURE));
+    texture->token = 0;
 }
 
 
@@ -376,7 +400,14 @@ void nc_draw_sprite(NcSprite sprite, float x, float y,
 void nc_draw_mesh(NcMesh mesh, NcMat4 transform, NcTexture texture, NcColor tint)
 {
     if (mesh.ibo && mesh.index_count > 0)
+    {
+        if (!nc__mesh_token_live(&mesh))
+        {
+            nc_log(NC_LOG_WARNING, "nc_draw_mesh: mesh was already unloaded");
+            return;
+        }
         nc__draw_mesh(&mesh, transform, texture.id, tint, false);
+    }
 }
 
 NcLight nc_make_directional_light(NcVec3 direction, NcColor color)

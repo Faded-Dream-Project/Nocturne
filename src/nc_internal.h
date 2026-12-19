@@ -136,6 +136,9 @@ void nc__gfx_shutdown(void);
 // Shared GPU resources for generated meshes, imported skins and materials.
 unsigned int nc__gfx_buffer(const void *data, size_t bytes, bool indices);
 bool nc__gfx_update_buffer(unsigned int buffer, const void *data, size_t bytes);
+// (Re)allocate to `capacity` bytes and fill the first `bytes` (0 creates
+// an empty buffer). Used by the resizable-mesh path.
+unsigned int nc__gfx_buffer_storage(const void *data, size_t bytes, size_t capacity, bool indices);
 void nc__gfx_free_buffer(unsigned int buffer);
 void nc__gfx_sampler(NcTexture texture, int wrap_s, int wrap_t, int min_filter, int mag_filter);
 
@@ -207,8 +210,63 @@ unsigned char *nc__read_file(const char *path, int *out_size);
 NcModel nc__load_obj_model(const char *path);
 NcModel nc__load_gltf(const char *path);
 void nc__free_gltf(NcModel model);
-// Records a loaded model so a stale handle can be detected at unload.
-void nc__register_model(NcModel model);
+
+// nc_resource.c - generation-counter resource handles. Mesh, texture and
+// model handles carry an index+generation pair validated against a shared,
+// mutex-guarded slot table (see src/nc_resource.c for the threading note).
+// A stale handle fails validation; callers turn that into a warning + no-op.
+typedef enum NcResKindTag {
+    NC_RES_TAG_MESH,
+    NC_RES_TAG_TEXTURE,
+    NC_RES_TAG_MODEL
+} NcResKindTag;
+
+// Owner records: what the table remembers for a live resource; the
+// module's stale struct must still match these to validate.
+typedef struct NcResMeshOwner {
+    unsigned int vbo, ibo;      // GPU buffer ids as of registration
+    int vertex_count, index_count;
+    // Resizable-mesh capacities (bytes), 0 when the mesh was uploaded
+    // through the fixed-size path.
+    int vbo_capacity, ibo_capacity;
+} NcResMeshOwner;
+
+typedef struct NcResTextureOwner {
+    unsigned int id;
+    int width, height;
+} NcResTextureOwner;
+
+typedef struct NcResModelOwner {
+    NcMesh *meshes;
+    void *scene;
+    int mesh_count;
+} NcResModelOwner;
+
+void nc__res_init(void);
+void nc__res_shutdown(void);
+unsigned int nc__res_register(NcResKindTag kind, void *owner);
+void *nc__res_validate(unsigned int handle, NcResKindTag kind);
+void *nc__res_release(unsigned int handle, NcResKindTag kind);
+// Moves a live handle's owner record (after the owning module rewrote the
+// record in place); same handle, updated payload.
+void *nc__res_rebind(unsigned int handle, NcResKindTag kind, void *owner);
+
+// Model token minting/validation (implemented in nc_gfx.c on top of the
+// resource table). Loaders mint; unload validates then retires.
+NcModel nc__model_mint_token(NcModel model);
+bool nc__model_token_live(const NcModel *model);
+void nc__model_token_retire(NcModel *model);
+
+// Mesh tokens (implemented in nc_mesh.c, same resource table).
+unsigned int nc__mesh_mint_token(NcMesh mesh);
+bool nc__mesh_token_live(const NcMesh *mesh);
+void nc__mesh_token_retire(NcMesh *mesh);
+
+// Texture tokens (implemented in nc_gfx.c, same resource table).
+unsigned int nc__texture_mint_token(NcTexture texture);
+bool nc__texture_token_live(const NcTexture *texture);
+void nc__texture_token_retire(NcTexture *texture);
+
 void nc__draw_gltf(NcModel model, NcMat4 transform, NcColor tint);
 #define NC_SKIN_JOINTS 48
 void nc__set_skin(unsigned int buffer, const NcMat4 *palette, int count);

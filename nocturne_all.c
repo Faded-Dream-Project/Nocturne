@@ -43,6 +43,8 @@
 #include "src/nc_particle_preset.c"
 #include "src/nc_particles.c"
 #include "src/nc_post.c"
+#include "src/nc_resource.c"
+#include "src/nc_scene.c"
 #include "src/nc_shader.c"
 #include "src/nc_texture.c"
 #include "src/nc_tween.c"

@@ -87,7 +87,42 @@ NcMesh nc__mesh_upload(const NcMeshBuilder *b)
         nc_unload_mesh(mesh);
         return (NcMesh){0};
     }
+    mesh.token = nc__mesh_mint_token(mesh);
     return mesh;
+}
+
+// Mesh tokens: the resource-table record mirrors the GPU ids and counts
+// the caller will still see in a stale copy of the struct.
+unsigned int nc__mesh_mint_token(NcMesh mesh)
+{
+    NcResMeshOwner *record = malloc(sizeof(*record));
+    if (!record)
+        return 0;
+    record->vbo = mesh.vbo;
+    record->ibo = mesh.ibo;
+    record->vertex_count = mesh.vertex_count;
+    record->index_count = mesh.index_count;
+    return nc__res_register(NC_RES_TAG_MESH, record);
+}
+
+bool nc__mesh_token_live(const NcMesh *mesh)
+{
+    if (!mesh->vbo && !mesh->ibo)
+        return false;
+    if (!mesh->token)
+        return true; // hand-built mesh without a token (trusted caller)
+    NcResMeshOwner *owner = nc__res_validate(mesh->token, NC_RES_TAG_MESH);
+    return owner && owner->vbo == mesh->vbo && owner->ibo == mesh->ibo &&
+           owner->vertex_count == mesh->vertex_count &&
+           owner->index_count == mesh->index_count;
+}
+
+void nc__mesh_token_retire(NcMesh *mesh)
+{
+    if (!mesh->token)
+        return;
+    free(nc__res_release(mesh->token, NC_RES_TAG_MESH));
+    mesh->token = 0;
 }
 
 static NcVertex3D nc__vertex3d(float x, float y, float z, float nx, float ny, float nz,
@@ -323,6 +358,15 @@ NcMesh nc_gen_mesh_cylinder(int segments)
 
 void nc_unload_mesh(NcMesh mesh)
 {
+    if (mesh.vbo != 0 || mesh.ibo != 0)
+    {
+        if (!nc__mesh_token_live(&mesh))
+        {
+            nc_log(NC_LOG_WARNING, "nc_unload_mesh: mesh was already unloaded");
+            return;
+        }
+        nc__mesh_token_retire(&mesh);
+    }
     if (nc.window && (mesh.vbo != 0 || mesh.ibo != 0))
     {
         nc__flush_batch();
@@ -639,8 +683,7 @@ static NcModel nc__parse_obj(const char *path, bool materials)
         nc_unload_model(model);
         return (NcModel){0};
     }
-    nc__register_model(model);
-    return model;
+    return nc__model_mint_token(model);
 }
 
 NcModel nc__load_obj_model(const char *path)

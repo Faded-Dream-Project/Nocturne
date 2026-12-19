@@ -9,6 +9,10 @@ NC_QUERY(bool, clear_stencil, nc_clear_stencil, (void), ())
 NC_QUERY(bool, set_stencil_mode, nc_set_stencil_mode, (NcStencilMode mode, unsigned char reference), (mode, reference))
 NC_QUERY(unsigned int, buffer, nc__gfx_buffer, (const void *data, size_t bytes, bool indices), (data, bytes, indices))
 NC_QUERY(bool, update_buffer, nc__gfx_update_buffer, (unsigned int buffer, const void *data, size_t bytes), (buffer, data, bytes))
+// (Re)allocates a buffer to `capacity` bytes and uploads `bytes` of data
+// into its start. Passing buffer = 0 creates a new buffer. Used by the
+// resizable mesh path: capacity is geometric so data usually fits.
+NC_QUERY(unsigned int, buffer_storage, nc__gfx_buffer_storage, (const void *data, size_t bytes, size_t capacity, bool indices), (data, bytes, capacity, indices))
 NC_CMD(free_buffer, nc__gfx_free_buffer, (unsigned int buffer), (buffer))
 NC_CMD(sampler, nc__gfx_sampler, (NcTexture texture, int wrap_s, int wrap_t, int min_filter, int mag_filter), (texture, wrap_s, wrap_t, min_filter, mag_filter))
 

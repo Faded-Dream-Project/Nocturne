@@ -38,7 +38,15 @@ unsigned int nc__glop_upload_texture_rgba(const void *pixels, int width, int hei
 
 void nc__glop_unload_texture(NcTexture texture)
 {
-    if (texture.id != 0 && nc.ready)
+    if (texture.id == 0)
+        return;
+    if (!nc__texture_token_live(&texture))
+    {
+        nc_log(NC_LOG_WARNING, "nc_unload_texture: texture was already unloaded");
+        return;
+    }
+    nc__texture_token_retire(&texture);
+    if (nc.ready)
     {
         nc__flush_batch(); // a pending batch may still reference it
         nc_gl.DeleteTextures(1, &texture.id);
@@ -198,6 +206,7 @@ NcTexture nc__glop_load_compressed_texture(const void *data, int bytes, int widt
     out.height = height;
     out.mipmaps = 1;
     out.format = format;
+    out.token = nc__texture_mint_token(out);
     return out;
 }
 

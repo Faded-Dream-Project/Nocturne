@@ -119,6 +119,7 @@ typedef struct NcMat4 { float m[16]; } NcMat4;
 
 // Axis-aligned rectangle (x, y = top-left corner).
 typedef struct NcRect { float x, y, width, height; } NcRect;
+typedef struct NcRectF { float u0, v0, u1, v1; } NcRectF; // normalized UV rect
 
 //----------------------------------------------------------------------------------
 // Logging
@@ -479,6 +480,7 @@ typedef struct NcTexture {
     int height;
     int mipmaps;    // number of mip levels (1 = no mipmapping yet)
     int format;     // NcPixelFormat
+    unsigned int token; // resource-table handle (index + generation)
 } NcTexture;
 
 typedef enum NcPixelFormat {
@@ -1123,6 +1125,7 @@ typedef struct NcMesh {
     int vertex_count;
     int index_count;
     NcBounds3 bounds; // local-space bounds
+    unsigned int token; // resource-table handle (index + generation)
 } NcMesh;
 
 // A model: one or more meshes plus a shared material texture (white when
@@ -1133,11 +1136,19 @@ typedef struct NcModel {
     NcTexture material; // fallback for untextured models
     void *scene;        // owned scene data for glTF and GLB
     NcTexture *mesh_textures; // optional OBJ material maps, one per mesh
+    unsigned int token; // resource-table handle (index + generation)
 } NcModel;
 
 // Upload indexed triangles. Positions, normals, UVs and colors are floats.
 NcMesh nc_upload_mesh(const NcVertex3D *vertices, int count, const unsigned int *indices,
                       int index_count);
+// Replace vertex/index data with a DIFFERENT size on the same mesh handle.
+// GPU buffers grow geometrically and are reused when the new data fits, so
+// a voxel chunk rebuilt each frame keeps its handle and usually its storage.
+// Bounds are recomputed. Works on an empty (zeroed) mesh to grow it into
+// existence. Returns false (and no-ops) on stale or invalid arguments.
+bool nc_resize_mesh(NcMesh *mesh, const NcVertex3D *vertices, int vertex_count,
+                    const unsigned int *indices, int index_count);
 bool nc_update_mesh_vertices(NcMesh *mesh, const NcVertex3D *vertices, int count);
 bool nc_generate_normals(NcVertex3D *vertices, int count, const unsigned int *indices,
                          int index_count);
@@ -1161,6 +1172,46 @@ void nc_unload_mesh(NcMesh mesh);
 bool nc_is_instancing_supported(void);
 void nc_draw_mesh_instanced(NcMesh mesh, NcTexture texture, const NcMat4 *transforms,
                             int count, NcColor tint);
+
+// Many-mesh scene path. Pass an array of draws (mesh + transform + texture
+// + tint); nc_draw_scene culls against the current 3D camera (frustum, plus
+// distance from max_distance when > 0), buckets what survives by mesh and
+// texture so each bucket becomes one instanced draw call, and preserves
+// submission order inside a bucket. Bounds are taken from mesh.bounds
+// transformed by `transform` (no per-mesh bounds field needed). A NULL
+// entries pointer or a zero count is a safe no-op. Returns the number of
+// draws actually submitted (after culling).
+typedef struct NcMeshDraw {
+    NcMesh mesh;
+    NcMat4 transform;   // model matrix (bounds are transformed by it)
+    NcTexture texture;  // zero texture = white
+    NcColor tint;
+    // Optional per-draw center + radius override for culling; leave radius
+    // <= 0 to use mesh.bounds under `transform`.
+    NcVec3 bounds_center;
+    float bounds_radius;
+} NcMeshDraw;
+int nc_draw_scene(const NcMeshDraw *entries, int count, float max_distance);
+
+// Texture-atlas-friendly draw. The caller supplies CPU-side vertices and
+// indices (voxel chunks usually keep them anyway); UVs are remapped into
+// the atlas `tile` rect (0..1 units) before upload. All entries sharing the
+// atlas texture are submitted consecutively so the renderer batches them.
+typedef struct NcAtlasMesh {
+    NcVertex3D *vertices; // caller-owned CPU copy, UVs in 0..1 units
+    int vertex_count;
+    unsigned int *indices; // caller-owned CPU copy
+    int index_count;
+    NcBounds3 bounds;      // local bounds of the vertices
+} NcAtlasMesh;
+typedef struct NcAtlasDraw {
+    NcAtlasMesh mesh;
+    NcMat4 transform;
+    NcTexture texture;    // the atlas
+    NcRectF tile;         // sub-rectangle inside the atlas (0..1 units)
+    NcColor tint;
+} NcAtlasDraw;
+int nc_draw_scene_atlas(const NcAtlasDraw *entries, int count, float max_distance);
 
 // Load a .gltf, .glb or .obj. A texture named the same as the obj but
 // ending in .png (model.obj -> model.png) is loaded as its material if

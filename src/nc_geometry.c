@@ -89,11 +89,137 @@ NcMesh nc_upload_mesh(const NcVertex3D *vertices, int count, const unsigned int 
     return nc__mesh_upload(&b);
 }
 
+bool nc_resize_mesh(NcMesh *mesh, const NcVertex3D *vertices, int vertex_count,
+                    const unsigned int *indices, int index_count)
+{
+    if (!nc.ready || !mesh)
+        return false;
+    if (mesh->vbo == 0 && mesh->ibo == 0)
+    {
+        // No buffers yet: an empty mesh can be grown into existence.
+        if (vertex_count <= 0 || index_count < 3 || !vertices || !indices)
+        {
+            nc_log(NC_LOG_ERROR, "nc_resize_mesh: nothing to build from");
+            return false;
+        }
+    }
+    else if (!nc__mesh_token_live(mesh))
+    {
+        nc_log(NC_LOG_WARNING, "nc_resize_mesh: mesh was already unloaded");
+        return false;
+    }
+    if (vertex_count < 0 || index_count < 0 || (vertex_count && !vertices) ||
+        (index_count && !indices) || index_count % 3 ||
+        (size_t)vertex_count > (size_t)PTRDIFF_MAX / sizeof(*vertices) ||
+        (size_t)index_count > (size_t)PTRDIFF_MAX / sizeof(*indices))
+    {
+        nc_log(NC_LOG_ERROR, "nc_resize_mesh: invalid sizes or pointers");
+        return false;
+    }
+    for (int i = 0; i < index_count; i++)
+        if (indices[i] >= (unsigned int)vertex_count)
+        {
+            nc_log(NC_LOG_ERROR, "nc_resize_mesh: index %u out of range", indices[i]);
+            return false;
+        }
+
+    // Owner record carries the capacities; minted on first upload.
+    NcResMeshOwner *owner = NULL;
+    if (mesh->token)
+        owner = nc__res_validate(mesh->token, NC_RES_TAG_MESH);
+    if (!owner)
+    {
+        if (mesh->token)
+        {
+            nc_log(NC_LOG_WARNING, "nc_resize_mesh: mesh was already unloaded");
+            return false;
+        }
+        owner = malloc(sizeof(*owner));
+        if (!owner)
+            return false;
+        owner->vbo = mesh->vbo;
+        owner->ibo = mesh->ibo;
+        owner->vertex_count = mesh->vertex_count;
+        owner->index_count = mesh->index_count;
+        owner->vbo_capacity = 0;
+        owner->ibo_capacity = 0;
+    }
+
+    size_t vbytes = (size_t)vertex_count * sizeof(*vertices);
+    size_t ibytes = (size_t)index_count * sizeof(*indices);
+
+    // Vertex buffer: reuse when the data fits, reallocate geometrically.
+    if (mesh->vbo && (int)vbytes <= owner->vbo_capacity && vbytes)
+    {
+        nc__gfx_update_buffer(mesh->vbo, vertices, vbytes);
+    }
+    else
+    {
+        // Grow from the old capacity or start at the needed size; doubling
+        // means a voxel chunk rebuilt every frame usually reuses storage.
+        int capacity = owner->vbo_capacity ? owner->vbo_capacity : (int)vbytes;
+        while (capacity < (int)vbytes)
+            capacity *= 2;
+        unsigned int new_vbo = nc__gfx_buffer_storage(vertices, vbytes, (size_t)capacity, false);
+        if (new_vbo)
+        {
+            if (mesh->vbo)
+                nc__gfx_free_buffer(mesh->vbo);
+            mesh->vbo = new_vbo;
+            owner->vbo_capacity = capacity;
+        }
+    }
+
+    // Index buffer: same policy.
+    if (mesh->ibo && (int)ibytes <= owner->ibo_capacity && ibytes)
+    {
+        nc__gfx_update_buffer(mesh->ibo, indices, ibytes);
+    }
+    else
+    {
+        int capacity = owner->ibo_capacity ? owner->ibo_capacity : (int)ibytes;
+        while (capacity < (int)ibytes)
+            capacity *= 2;
+        unsigned int new_ibo = nc__gfx_buffer_storage(indices, ibytes, (size_t)capacity, true);
+        if (new_ibo)
+        {
+            if (mesh->ibo)
+                nc__gfx_free_buffer(mesh->ibo);
+            mesh->ibo = new_ibo;
+            owner->ibo_capacity = capacity;
+        }
+    }
+
+    // Bounds and counts from the new data.
+    if (vertex_count)
+        mesh->bounds = nc__mesh_bounds(vertices, vertex_count);
+    mesh->vertex_count = vertex_count;
+    mesh->index_count = index_count;
+    owner->vertex_count = vertex_count;
+    owner->index_count = index_count;
+
+    // The owner record must match what a stale copy of the struct would
+    // carry, so keep it in sync and rebind the same token.
+    owner->vbo = mesh->vbo;
+    owner->ibo = mesh->ibo;
+    if (!mesh->token)
+        mesh->token = nc__res_register(NC_RES_TAG_MESH, owner);
+    else
+        nc__res_rebind(mesh->token, NC_RES_TAG_MESH, owner);
+    return mesh->vbo != 0 && mesh->ibo != 0;
+}
+
 bool nc_update_mesh_vertices(NcMesh *mesh, const NcVertex3D *vertices, int count)
 {
     if (!nc.ready || !mesh || !mesh->vbo || !vertices || count <= 0 ||
-        count != mesh->vertex_count || (size_t)count > (size_t)PTRDIFF_MAX / sizeof(*vertices) ||
-        !nc__gfx_update_buffer(mesh->vbo, vertices, (size_t)count * sizeof(*vertices)))
+        count != mesh->vertex_count || (size_t)count > (size_t)PTRDIFF_MAX / sizeof(*vertices))
+        return false;
+    if (!nc__mesh_token_live(mesh))
+    {
+        nc_log(NC_LOG_WARNING, "nc_update_mesh_vertices: mesh was already unloaded");
+        return false;
+    }
+    if (!nc__gfx_update_buffer(mesh->vbo, vertices, (size_t)count * sizeof(*vertices)))
         return false;
     mesh->bounds = nc__mesh_bounds(vertices, count);
     return true;

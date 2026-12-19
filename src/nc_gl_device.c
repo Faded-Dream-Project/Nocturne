@@ -28,6 +28,7 @@ void nc__glop_window_hints(void)
 
 bool nc__glop_init(void)
 {
+    nc__res_init();
     if (!nc__gl_load())
         return false;
 #ifdef NC_GL33
@@ -49,6 +50,10 @@ void nc__glop_shutdown(void)
     nc__shader_shutdown();
     nc__draw3d_shutdown();
     nc__draw2d_shutdown();
+    // Retire the resource table last: the module shutdowns above still
+    // unload meshes/textures through the public functions, which validate
+    // against the table.
+    nc__res_shutdown();
     nc__stats_reset();
 #ifdef NC_GL33
     if (vertex_array)
@@ -113,6 +118,23 @@ unsigned int nc__glop_buffer(const void *data, size_t bytes, bool indices)
         nc_gl.BindBuffer(target, id);
         nc_gl.BufferData(target, (GLsizeiptr)bytes, data, GL_STATIC_DRAW);
     }
+    return id;
+}
+
+unsigned int nc__glop_buffer_storage(const void *data, size_t bytes, size_t capacity, bool indices)
+{
+    if (!nc.window || bytes > capacity || capacity > PTRDIFF_MAX ||
+        (!data && bytes) || (data && !bytes))
+        return 0;
+    GLuint id = 0;
+    GLenum target = indices ? GL_ELEMENT_ARRAY_BUFFER : GL_ARRAY_BUFFER;
+    nc_gl.GenBuffers(1, &id);
+    if (!id)
+        return 0;
+    nc_gl.BindBuffer(target, id);
+    // Full-capacity allocation (the tail beyond `bytes` is garbage but
+    // never read: draws only touch index_count/vertex_count elements).
+    nc_gl.BufferData(target, (GLsizeiptr)capacity, data, GL_DYNAMIC_DRAW);
     return id;
 }
 

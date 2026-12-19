@@ -142,6 +142,7 @@ typedef struct NcDraw3D {
     NcColor fog_color;
     float fog_start, fog_end;
     NcVec3 billboard_right, billboard_up;
+    NcVec3 camera;       // active 3D camera position (scene-path culling)
     NcMat4 viewproj;
 
     NcLight lights[NC_MAX_LIGHTS];
@@ -158,6 +159,18 @@ typedef struct NcDraw3D {
 } NcDraw3D;
 
 static NcDraw3D renderer3d = {0};
+
+// Scene-path accessors (nc_scene.c): the active camera's view-projection
+// and position for culling, valid only inside begin/end_mode3d.
+NcMat4 nc__viewproj(void)
+{
+    return renderer3d.viewproj;
+}
+
+NcVec3 nc__camera_position(void)
+{
+    return renderer3d.camera;
+}
 
 bool nc__glop_mode3d_active(void)
 {
@@ -266,6 +279,7 @@ void nc__glop_begin_mode3d(NcCamera3D camera)
 
     nc__flush_batch(); // 2D first: the pipelines share attribute state
     renderer3d.active = true;
+    renderer3d.camera = camera.position;
     NcVec3 forward = nc_vec3_normalize(nc_vec3_sub(camera.target, camera.position));
     renderer3d.billboard_right = nc_vec3_normalize(nc_vec3_cross(forward, camera.up));
     renderer3d.billboard_up = nc_vec3_cross(renderer3d.billboard_right, forward);

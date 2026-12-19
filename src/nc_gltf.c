@@ -362,8 +362,7 @@ static NcModel nc__parse_gltf(const char *path, const void *input, int bytes)
     }
     if (model.mesh_count)
     {
-        nc__register_model(model);
-        return model;
+        return nc__model_mint_token(model);
     }
 fail:
     nc_log(NC_LOG_ERROR, "Could not load glTF scene %s", path ? path : "from memory");
