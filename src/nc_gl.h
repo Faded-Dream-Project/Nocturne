@@ -234,6 +234,8 @@ typedef void (*nc_PFNGLUNIFORMMATRIX4FVPROC)(GLint location, GLsizei count, GLbo
                                              const GLfloat *value);
 typedef void (*nc_PFNGLREADPIXELSPROC)(GLint x, GLint y, GLsizei width, GLsizei height,
                                        GLenum format, GLenum type, void *pixels);
+typedef void (*nc_PFNGLGETTEXIMAGEPROC)(GLenum target, GLint level, GLenum format,
+                                         GLenum type, void *pixels);
 typedef void (*nc_PFNGLFINISHPROC)(void);
 typedef void (*nc_PFNGLGENRENDERBUFFERSPROC)(GLsizei n, GLuint *ids);
 typedef void (*nc_PFNGLDELETERENDERBUFFERSPROC)(GLsizei n, const GLuint *ids);
@@ -329,6 +331,7 @@ typedef struct NcGl {
     nc_PFNGLUNIFORM4FVPROC Uniform4fv;
     nc_PFNGLUNIFORMMATRIX4FVPROC UniformMatrix4fv;
     nc_PFNGLREADPIXELSPROC ReadPixels;
+    nc_PFNGLGETTEXIMAGEPROC GetTexImage;
     nc_PFNGLFINISHPROC Finish;
     nc_PFNGLGENRENDERBUFFERSPROC GenRenderbuffers;
     nc_PFNGLDELETERENDERBUFFERSPROC DeleteRenderbuffers;

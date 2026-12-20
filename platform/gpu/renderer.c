@@ -1230,6 +1230,18 @@ static NcVec3 native_camera_position(void)
     NcVec3 eye = {gpu.lights.eye[0], gpu.lights.eye[1], gpu.lights.eye[2]};
     return eye;
 }
+// Shadow-depth readback: the sokol depth attachment is a GPU-only image
+// without a CPU readback path in this renderer, so the query declines.
+static int native_read_shadow_depth(float *out, int count)
+{
+    (void)out;
+    (void)count;
+    return 0;
+}
+static int native_shadow_map_size(void)
+{
+    return 0;
+}
 static int native_light_count(void)
 {
     int count = 0;

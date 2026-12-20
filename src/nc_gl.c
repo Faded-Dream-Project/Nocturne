@@ -127,6 +127,7 @@ bool nc__gl_load(void)
     NC_GL_LOAD(Uniform4fv, UNIFORM4FV, "glUniform4fv");
     NC_GL_LOAD(UniformMatrix4fv, UNIFORMMATRIX4FV, "glUniformMatrix4fv");
     NC_GL_LOAD(ReadPixels, READPIXELS, "glReadPixels");
+    NC_GL_LOAD(GetTexImage, GETTEXIMAGE, "glGetTexImage");
     NC_GL_LOAD(Finish, FINISH, "glFinish");
     // Framebuffer objects: core since GL 3.0, exported as *EXT before that.
     // Try the core name first, then the EXT one; either resolves on every

@@ -575,6 +575,14 @@ factor; pass NULL to disable. The glTF loader imports all of them
 (`normalTexture`, `occlusionTexture`/`metallicRoughnessTexture`,
 `emissiveTexture` + `emissiveFactor`) and applies them per part
 (example 27 toggles them at runtime).
+`nc_read_shadow_depth(out, count)` reads the last shadow pass's depth map
+directly from its texture — the nearest recorded occluder per texel as
+0 (far plane) to 1 (near plane); `nc_shadow_map_size()` gives the square
+map's side. This is the reliable way to verify a shadow pass (framebuffer
+readback after mid-frame FBO rebinds is unreliable on llvmpipe); example
+30 prints occluder coverage per pass type. It cannot verify the lit
+frame's darkening — that is the shading integral, not the map.
+
 `nc_begin_shadow_pass(direction, center, extents)` re-records subsequent
 draws from the sun into a depth-only framebuffer; `nc_end_shadow_pass`
 returns to the camera and shades later draws against it. Spot and point

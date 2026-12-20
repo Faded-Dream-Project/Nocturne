@@ -1152,6 +1152,33 @@ void nc__glop_end_shadow_pass(float strength)
     nc_gl.Uniform1fv(renderer3d.loc_light_shadow, NC_LIGHT_BATCH, shadowed);
 }
 
+int nc__glop_read_shadow_depth(float *out, int count)
+{
+    if (out == NULL || count <= 0)
+        return 0;
+    if (!renderer3d.shadow_texture)
+        return 0;
+    int total = renderer3d.shadow_size * renderer3d.shadow_size;
+    if (count > total)
+        count = total;
+    // Read the depth texture directly (not the framebuffer), so this
+    // works right after a pass without depending on the current binding.
+    nc_gl.BindTexture(GL_TEXTURE_2D, renderer3d.shadow_texture);
+    if (nc_gl.GetTexImage == NULL)
+    {
+        nc_gl.BindTexture(GL_TEXTURE_2D, 0);
+        return 0;
+    }
+    nc_gl.GetTexImage(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, GL_FLOAT, out);
+    nc_gl.BindTexture(GL_TEXTURE_2D, 0);
+    return count;
+}
+
+int nc__glop_shadow_map_size(void)
+{
+    return renderer3d.shadow_size;
+}
+
 void nc__glop_set_light(int index, NcLight light)
 {
     if (index < 0 || index >= NC_MAX_LIGHTS)

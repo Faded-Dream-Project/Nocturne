@@ -1440,6 +1440,18 @@ bool nc_begin_spot_shadow_pass(NcVec3 position, NcVec3 direction, float angle, f
 bool nc_begin_point_shadow_pass(NcVec3 position, NcVec3 face, float range);
 // end_shadow_pass(strength) closes any of the three passes.
 
+// Read the last shadow pass's depth map directly from its texture: the
+// nearest recorded occluder per texel as 0 (everything at the far plane)
+// to 1 (at the near plane). Returns the number of floats written, 0 when
+// no pass has recorded (or a non-GL backend is active). `count` floats go
+// to `out` row by row from the bottom left; the map is square with
+// nc_shadow_map_size() texels per side. This exists so shadow output can
+// be verified without framebuffer readback (which is unreliable after
+// mid-frame FBO rebinds on llvmpipe): occluders recorded in a pass read
+// as depth < 1, empty texels stay at the cleared 1.
+int nc_read_shadow_depth(float *out, int count);
+int nc_shadow_map_size(void);
+
 // Set a light slot (0..NC_MAX_LIGHTS-1). Unused slots are off.
 void nc_set_light(int index, NcLight light);
 

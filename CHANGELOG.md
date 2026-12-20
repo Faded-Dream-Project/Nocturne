@@ -12,6 +12,15 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Engine (0.3.0 track)
 
+- **Shadow verification by depth readback.** `nc_read_shadow_depth()` and
+  `nc_shadow_map_size()` read the last shadow pass's depth map straight
+  from its texture, giving a readback path that does not depend on
+  framebuffer reads (unreliable after mid-frame FBO rebinds on llvmpipe).
+  Example 30 records directional, spot and point passes and prints
+  occluder coverage per pass; it proves the maps record geometry but not
+  the lit frame's darkening. Native backends decline the query (no CPU
+  readback path for the sokol depth attachment yet).
+
 - **Spot lights and spot/point shadows.** `NcLight` gains `NC_LIGHT_SPOT`
   with a half-angle cone (`nc_make_spot_light`), shaded smoothly in the
   GL pipeline. `nc_begin_spot_shadow_pass` records a perspective depth map
