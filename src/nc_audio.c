@@ -126,17 +126,52 @@ static void nc__audio_sleep_ms(int ms)
 
 // Some virtualized machines (GitHub's macOS CI runners, VDI hosts)
 // expose an audio HAL that opens a device which then never runs:
-// ma_engine_init() succeeds, but no frames are ever consumed, so every
-// sound and music cursor would sit at position 0 forever. The engine's
-// global time only advances when the device really runs, which makes
-// it a cheap liveness probe. Cost: one ~100 ms pause at audio init.
+// ma_engine_init() succeeds, but the device thread never invokes the
+// data callback, so every sound and music cursor would sit at position 0
+// forever. The engine's onProcess callback runs once per device block
+// even while the graph is idle, so counting it is a direct liveness
+// probe. (The engine's global clock is not usable here: it only advances
+// once a sound or node produces frames, which misclassifies a healthy
+// idle device.) Cost: one ~100 ms pause at audio init.
 // (Not compiled for the web; see the include block above.)
+#if defined(_WIN32)
+static volatile LONG nc__audio_probe_count = 0;
+
+static void nc__audio_process_probe(void *user, float *frames, ma_uint64 count)
+{
+    (void)user;
+    (void)frames;
+    (void)count;
+    InterlockedIncrement(&nc__audio_probe_count);
+}
+
+static LONG nc__audio_probe_read(void)
+{
+    return InterlockedCompareExchange(&nc__audio_probe_count, 0, 0);
+}
+#else
+static volatile unsigned nc__audio_probe_count = 0;
+
+static void nc__audio_process_probe(void *user, float *frames, ma_uint64 count)
+{
+    (void)user;
+    (void)frames;
+    (void)count;
+    __atomic_fetch_add(&nc__audio_probe_count, 1u, __ATOMIC_RELAXED);
+}
+
+static unsigned nc__audio_probe_read(void)
+{
+    return __atomic_load_n(&nc__audio_probe_count, __ATOMIC_RELAXED);
+}
+#endif
+
 static bool nc__audio_device_is_running(void)
 {
-    ma_uint64 before = ma_engine_get_time_in_pcm_frames(&nc_audio_engine);
+    unsigned before = nc__audio_probe_read();
     nc__audio_sleep_ms(100);
-    ma_uint64 after = ma_engine_get_time_in_pcm_frames(&nc_audio_engine);
-    return after > before;
+    unsigned after = nc__audio_probe_read();
+    return after != before;
 }
 #endif // !__EMSCRIPTEN__
 
@@ -163,7 +198,11 @@ void nc_init_audio(void)
     if (nc_audio_ready)
         return;
 
-    ma_result result = ma_engine_init(NULL, &nc_audio_engine);
+    ma_engine_config engine_config = ma_engine_config_init();
+#ifndef __EMSCRIPTEN__
+    engine_config.onProcess = nc__audio_process_probe;
+#endif
+    ma_result result = ma_engine_init(&engine_config, &nc_audio_engine);
     if (result == MA_SUCCESS)
     {
 #ifdef __EMSCRIPTEN__

@@ -32,6 +32,14 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Fixed
 
+- **Audio init could discard a healthy idle device.** The 100 ms liveness
+  probe watched the engine's global clock, which only advances once a
+  sound or bus node produces frames, so a started device with nothing
+  playing looked dead and Nocturne fell back to the silent null backend
+  even when real audio was available. Init now counts `onProcess`
+  callbacks fired by the device thread, which run even while the graph is
+  idle; zombie devices that never invoke the callback are still replaced
+  by the null backend.
 - **Overlapping sound copies shared one playback cursor.** Every voice of
   an `NcSound` read the same `ma_audio_buffer`, so starting (or seeking) one
   overlapping copy rewound the others. Each voice now owns its buffer over
