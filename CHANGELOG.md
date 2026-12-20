@@ -12,6 +12,16 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Engine (0.3.0 track)
 
+- **Native shader pipeline restored.** `platform/gpu/draw.glsl` is
+  compiled to the committed `draw.glsl.h` by sokol-shdc (built from
+  source; see docs/native-shaders.md) with new variants: PBR material
+  factors, normal/ORM/emissive maps on views 3/4/5, IBL strength and a
+  depth-only directional shadow pass. `renderer.c` now uploads the
+  material state and samples the maps/shadow, replacing the
+  accepted-but-unsampled stubs: the native backends shade PBR maps, IBL
+  (flat ambient tint) and a directional shadow (plain depth compare).
+  CONTRIBUTING gains the same-commit regeneration rule.
+
 - **Native backend repair.** The five driver ops added with the PBR work
   broke every native backend (shared `platform/gpu/renderer.c`).
   `buffer_storage` is real (full-capacity allocation, staged initial
