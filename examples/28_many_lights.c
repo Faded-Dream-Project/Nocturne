@@ -10,6 +10,7 @@
 
 #include "nocturne.h"
 
+#include <math.h>
 #include <stdio.h>
 
 int main(void)
@@ -32,8 +33,8 @@ int main(void)
     for (int i = 0; i < 9; i++)
     {
         float a = (float)i / 9.0f * 6.2831853f;
-        NcLight lamp = nc_make_point_light(nc_vec3(__builtin_cosf(a) * 3.0f, 1.2f,
-                                                   __builtin_sinf(a) * 3.0f),
+        NcLight lamp = nc_make_point_light(nc_vec3(cosf(a) * 3.0f, 1.2f,
+                                                   sinf(a) * 3.0f),
                                            hues[i], 5.0f);
         nc_set_light(1 + i, lamp);
     }
@@ -54,8 +55,8 @@ int main(void)
             angle -= 0.02f;
         if (nc_key_down(NC_KEY_D))
             angle += 0.02f;
-        camera.position.x = __builtin_sinf(angle) * 6.0f;
-        camera.position.z = __builtin_cosf(angle) * 6.0f;
+        camera.position.x = sinf(angle) * 6.0f;
+        camera.position.z = cosf(angle) * 6.0f;
 
         nc_clear(NC_NOCTURNE);
         nc_begin_mode3d(camera);

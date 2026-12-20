@@ -100,6 +100,7 @@ static struct
 
 static void native_flush_batch(void);
 static sg_buffer stream(const void *data, size_t bytes, bool staging);
+static int light_cull(lighting_t *out);
 static void finish_pass(void)
 {
     native_flush_batch();
