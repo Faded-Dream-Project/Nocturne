@@ -213,7 +213,10 @@ jobs:
 
       - name: Build library, examples and tests
         shell: msys2 {0}
-        run: make -j"$(nproc)" PLATFORM=windows STRICT=1 all tests
+        # MSYS2's mingw64 names its compiler plain 'gcc' (target
+        # x86_64-w64-mingw32); override the cross-prefix the Makefile
+        # assumes for the Debian toolchain.
+        run: make -j"$(nproc)" PLATFORM=windows STRICT=1 CC=gcc AR=ar all tests
 
       # Mesa llvmpipe for Windows: the opengl32.dll next to the binaries
       # becomes the GL driver (DLL search order: application dir first).
