@@ -50,6 +50,7 @@ NC_QUERY(bool, target_size, nc__target_size, (int *width, int *height), (width, 
 // position, used by nc_draw_scene for culling. Zeroed when mode3d is off.
 NC_QUERY(NcMat4, viewproj, nc__gfx_viewproj, (void), ())
 NC_QUERY(NcVec3, camera_position, nc__gfx_camera_position, (void), ())
+NC_QUERY(int, light_count, nc_light_count, (void), ())
 NC_QUERY(NcRenderTexture, load_render_texture, nc_load_render_texture, (int width, int height), (width, height))
 NC_QUERY(NcRenderTexture, load_render_texture_msaa, nc_load_render_texture_msaa, (int width, int height, int samples), (width, height, samples))
 NC_CMD(unload_render_texture, nc_unload_render_texture, (NcRenderTexture target), (target))

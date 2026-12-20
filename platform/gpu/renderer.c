@@ -1205,6 +1205,13 @@ static NcVec3 native_camera_position(void)
     NcVec3 eye = {gpu.lights.eye[0], gpu.lights.eye[1], gpu.lights.eye[2]};
     return eye;
 }
+static int native_light_count(void)
+{
+    int count = 0;
+    for (int i = 0; i < NC_MAX_LIGHTS; i++)
+        count += light_table[i].enabled;
+    return count;
+}
 static NcMat4 view_projection(NcCamera3D camera, bool sky)
 {
     int w, h;

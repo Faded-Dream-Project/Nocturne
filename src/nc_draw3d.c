@@ -940,7 +940,7 @@ void nc__glop_set_ibl(NcCubemap environment, float strength)
 // number of selected slots; `batch` receives slot indices. The first 8
 // enabled directionals keep their order, so with <=8 lights the response
 // is identical to the pre-culling behavior.
-int nc_light_count(void)
+int nc__glop_light_count(void)
 {
     int count = 0;
     for (int i = 0; i < NC_MAX_LIGHTS; i++)

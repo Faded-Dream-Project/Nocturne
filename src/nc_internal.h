@@ -138,6 +138,7 @@ void nc__gfx_shutdown(void);
 // and camera position; zeroed when mode3d is off.
 NcMat4 nc__gfx_viewproj(void);
 NcVec3 nc__gfx_camera_position(void);
+int nc__glop_light_count(void);
 
 unsigned int nc__gfx_buffer(const void *data, size_t bytes, bool indices);
 bool nc__gfx_update_buffer(unsigned int buffer, const void *data, size_t bytes);
