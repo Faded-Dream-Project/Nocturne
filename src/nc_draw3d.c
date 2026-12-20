@@ -272,14 +272,14 @@ typedef struct NcDraw3D {
 
 static NcDraw3D renderer3d = {0};
 
-// Scene-path accessors (nc_scene.c): the active camera's view-projection
-// and position for culling, valid only inside begin/end_mode3d.
-NcMat4 nc__viewproj(void)
+// Scene-path accessors (nc_scene.c, through the driver table): the active
+// camera's view-projection and position for culling, valid inside mode3d.
+NcMat4 nc__glop_viewproj(void)
 {
     return renderer3d.viewproj;
 }
 
-NcVec3 nc__camera_position(void)
+NcVec3 nc__glop_camera_position(void)
 {
     return renderer3d.camera;
 }

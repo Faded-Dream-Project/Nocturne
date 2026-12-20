@@ -32,11 +32,8 @@
 #include <math.h>
 #include <stdlib.h>
 
-// Internal access to the active 3D view-projection (nc_draw3d.c).
-NcMat4 nc__viewproj(void);
-NcVec3 nc__camera_position(void);
-bool nc__mode3d_active(void);
-bool nc__mesh_batch_active(void);
+// Camera queries go through the driver table (GL: nc_draw3d.c, native:
+// platform/gpu/renderer.c) so the scene path works on every backend.
 
 // Sphere vs camera distance for the optional distance culling.
 static bool nc__entry_visible(const NcMeshDraw *e, NcMat4 viewproj,
@@ -89,8 +86,8 @@ int nc_draw_scene(const NcMeshDraw *entries, int count, float max_distance)
     if (!nc__mode3d_active() || !entries || count <= 0)
         return 0;
 
-    NcMat4 viewproj = nc__viewproj();
-    NcVec3 camera = nc__camera_position();
+    NcMat4 viewproj = nc__gfx_viewproj();
+    NcVec3 camera = nc__gfx_camera_position();
 
     // Pass 1: cull, and note survivors by index.
     int *live = malloc((size_t)count * sizeof(*live));
@@ -166,8 +163,8 @@ int nc_draw_scene_atlas(const NcAtlasDraw *entries, int count, float max_distanc
     if (!nc__mode3d_active() || !entries || count <= 0)
         return 0;
 
-    NcMat4 viewproj = nc__viewproj();
-    NcVec3 camera = nc__camera_position();
+    NcMat4 viewproj = nc__gfx_viewproj();
+    NcVec3 camera = nc__gfx_camera_position();
 
     int submitted = 0;
     NcMesh scratch = {0}; // grows through nc_resize_mesh's capacity reuse

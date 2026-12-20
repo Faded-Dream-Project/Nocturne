@@ -46,6 +46,10 @@ NC_CMD(end_shader_mode, nc_end_shader_mode, (void), ())
 NC_QUERY(bool, draw_fullscreen_pass, nc_draw_fullscreen_pass, (NcTexture source, NcShader shader), (source, shader))
 NC_QUERY(bool, texture_mode_active, nc__texture_mode_active, (void), ())
 NC_QUERY(bool, target_size, nc__target_size, (int *width, int *height), (width, height))
+// Scene-path camera queries: the active 3D view-projection and camera
+// position, used by nc_draw_scene for culling. Zeroed when mode3d is off.
+NC_QUERY(NcMat4, viewproj, nc__gfx_viewproj, (void), ())
+NC_QUERY(NcVec3, camera_position, nc__gfx_camera_position, (void), ())
 NC_QUERY(NcRenderTexture, load_render_texture, nc_load_render_texture, (int width, int height), (width, height))
 NC_QUERY(NcRenderTexture, load_render_texture_msaa, nc_load_render_texture_msaa, (int width, int height, int samples), (width, height, samples))
 NC_CMD(unload_render_texture, nc_unload_render_texture, (NcRenderTexture target), (target))

@@ -993,6 +993,15 @@ static bool native_mode3d_active(void)
 {
     return renderer3d.active;
 }
+static NcMat4 native_viewproj(void)
+{
+    return gpu.view;
+}
+static NcVec3 native_camera_position(void)
+{
+    NcVec3 eye = {gpu.lights.eye[0], gpu.lights.eye[1], gpu.lights.eye[2]};
+    return eye;
+}
 static NcMat4 view_projection(NcCamera3D camera, bool sky)
 {
     int w, h;

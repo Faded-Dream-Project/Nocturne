@@ -134,6 +134,11 @@ bool nc__gfx_init(void);
 void nc__gfx_shutdown(void);
 
 // Shared GPU resources for generated meshes, imported skins and materials.
+// Scene-path camera queries (dispatch table): active 3D view-projection
+// and camera position; zeroed when mode3d is off.
+NcMat4 nc__gfx_viewproj(void);
+NcVec3 nc__gfx_camera_position(void);
+
 unsigned int nc__gfx_buffer(const void *data, size_t bytes, bool indices);
 bool nc__gfx_update_buffer(unsigned int buffer, const void *data, size_t bytes);
 // (Re)allocate to `capacity` bytes and fill the first `bytes` (0 creates
