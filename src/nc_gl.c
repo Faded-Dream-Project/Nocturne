@@ -467,6 +467,9 @@ void nc__glop_read_pixels_rgba(int x, int y, int width, int height, void *out)
     // coordinates already line up with GL storage: no height offset. The
     // row flip below still applies (GL reads bottom-up, users want
     // top-first).
+    // Screen reads run after glfwSwapBuffers, where the back buffer's
+    // content is undefined (Windows Mesa flips the pair): read the FRONT
+    // buffer, the one just presented, and restore the read buffer after.
     if (offscreen)
     {
         nc__resolve_target();
@@ -474,7 +477,34 @@ void nc__glop_read_pixels_rgba(int x, int y, int width, int height, void *out)
         nc__restore_target();
     }
     else
-        nc_gl.ReadPixels(x, target_height - y - height, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    {
+        // Screen reads run after glfwSwapBuffers. Which buffer survived
+        // the swap is driver-dependent: Windows Mesa leaves the presented
+        // image in the front buffer, X11 Mesa keeps it in the back (the
+        // swap is a no-op copy there). Read the front first and fall back
+        // to the back when the front read is entirely zero - an empty
+        // read means the buffer was cleared by the flip, the back one
+        // still holds the frame.
+        unsigned char *front = pixels;
+        unsigned char *back = malloc((size_t)width * height * 4);
+        if (nc_gl.ReadBuffer)
+            nc_gl.ReadBuffer(GL_FRONT);
+        nc_gl.ReadPixels(x, target_height - y - height, width, height,
+                         GL_RGBA, GL_UNSIGNED_BYTE, front);
+        if (nc_gl.ReadBuffer)
+            nc_gl.ReadBuffer(GL_BACK);
+        if (back != NULL)
+        {
+            nc_gl.ReadPixels(x, target_height - y - height, width, height,
+                             GL_RGBA, GL_UNSIGNED_BYTE, back);
+            long front_sum = 0;
+            for (size_t i = 0; i < (size_t)width * height * 4; i++)
+                front_sum += front[i];
+            if (front_sum == 0)
+                memcpy(front, back, (size_t)width * height * 4);
+            free(back);
+        }
+    }
 
     unsigned char *dst = (unsigned char *)out;
     for (int row = 0; row < height; row++)

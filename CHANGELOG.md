@@ -42,6 +42,12 @@ explicitly so FDGP games can migrate in small steps.
   runtime) - reproduced locally and verified fixed for both the win32
   and posix thread models. CI now runs `objdump -p` over every built
   Windows binary and fails the job if any non-system DLL appears.
+- **Portable post-swap screenshot reads.** Screen readbacks
+  (`nc_load_image_from_screen`, `nc_read_screen_pixel`) now read the
+  front buffer after the swap and fall back to the back buffer when the
+  front read comes back empty: Windows Mesa keeps the presented frame
+  in the front buffer, X11 Mesa in the back. This is what made the
+  first Windows-native CI run fail every pixel check.
 - **A real Windows test job.** `windows-native` (GitHub-hosted
   windows-latest): MSYS2 MinGW builds the suite, Mesa's llvmpipe
   `opengl32.dll` is dropped next to the binaries as the GL driver, and
