@@ -1,10 +1,12 @@
 /*
-    38_mixer.c - mixer buses: SFX, music and voice with volume, mute and a
-    user processor, plus per-bus peak meters.
+    38_mixer.c - mixer buses: SFX, music and voice with volume, mute, a
+    built-in low/high-pass filter and a user processor, plus per-bus peak
+    meters.
 
     Two sound effects and a looping music track are generated at startup, so
     the example needs no asset files. Each plays through its own bus; the SFX
-    bus runs a soft-clip processor on the audio thread.
+    bus runs a low-pass filter (F changes its type, UP/DOWN sweeps cutoff) and
+    a soft-clip processor on the audio thread.
 */
 
 #include "nocturne.h"
@@ -90,6 +92,19 @@ static void meter(int x, int y, float peak, NcColor color)
         nc_draw_rectangle(x, y, width, 12, color);
 }
 
+static const char *filter_name(NcBusFilter filter)
+{
+    switch (filter)
+    {
+    case NC_BUS_FILTER_LOWPASS:
+        return "low-pass";
+    case NC_BUS_FILTER_HIGHPASS:
+        return "high-pass";
+    default:
+        return "off";
+    }
+}
+
 int main(void)
 {
     if (!nc_open_window(720, 360, "Nocturne / Mixer"))
@@ -98,7 +113,8 @@ int main(void)
     nc_init_audio();
 
     float drive = 2.5f;
-    NcBusSettings sfx = {.volume = 0.8f, .processor = soft_clip, .user = &drive};
+    NcBusSettings sfx = {.volume = 0.8f, .processor = soft_clip, .user = &drive,
+                         .filter = NC_BUS_FILTER_LOWPASS, .cutoff = 1200.0f, .q = 0.7071f};
     NcBusSettings voice = {.volume = 1.0f};
     NcBusSettings music_bus = {.volume = 0.5f};
     nc_set_bus(NC_BUS_SFX, sfx);
@@ -167,6 +183,38 @@ int main(void)
             music_bus.volume -= 0.1f;
             nc_set_bus(NC_BUS_MUSIC, music_bus);
         }
+        if (nc_key_pressed(NC_KEY_F))
+        {
+            if (sfx.filter == NC_BUS_FILTER_LOWPASS)
+                sfx.filter = NC_BUS_FILTER_HIGHPASS;
+            else if (sfx.filter == NC_BUS_FILTER_HIGHPASS)
+                sfx.filter = NC_BUS_FILTER_NONE;
+            else
+                sfx.filter = NC_BUS_FILTER_LOWPASS;
+            nc_set_bus(NC_BUS_SFX, sfx);
+        }
+        if (sfx.filter != NC_BUS_FILTER_NONE)
+        {
+            // Hold UP/DOWN to sweep the cutoff exponentially while playing.
+            float dt = nc_get_frame_time();
+            if (dt > 0.1f)
+                dt = 0.1f;
+            float cutoff = sfx.cutoff;
+            float step = expf(dt * 4.0f);
+            if (nc_key_down(NC_KEY_UP))
+                cutoff *= step;
+            if (nc_key_down(NC_KEY_DOWN))
+                cutoff /= step;
+            if (cutoff < 20.0f)
+                cutoff = 20.0f;
+            if (cutoff > 20000.0f)
+                cutoff = 20000.0f;
+            if (cutoff != sfx.cutoff)
+            {
+                sfx.cutoff = cutoff;
+                nc_set_bus(NC_BUS_SFX, sfx);
+            }
+        }
 
         // Each call reads and resets that bus's peak since the last frame.
         float peak_sfx = nc_bus_peak(NC_BUS_SFX);
@@ -175,14 +223,20 @@ int main(void)
 
         nc_draw_text(20, 24, NC_WHITE, "mixer buses");
         nc_draw_text(20, 52, NC_GRAY, "1 blip   2 voice   SPACE music");
-        nc_draw_text(20, 74, NC_GRAY, "M mute SFX   V mute voice   B mute music   LEFT/RIGHT music volume");
-        nc_draw_text(20, 110, NC_WHITE, "SFX    %.1f%s", sfx.volume, sfx.mute ? " (muted)" : "");
-        meter(150, 108, peak_sfx, NC_ORANGE);
-        nc_draw_text(20, 146, NC_WHITE, "MUSIC  %.1f%s", music_bus.volume, music_bus.mute ? " (muted)" : "");
-        meter(150, 144, peak_music, NC_SKYBLUE);
-        nc_draw_text(20, 182, NC_WHITE, "VOICE  %.1f%s", voice.volume, voice.mute ? " (muted)" : "");
-        meter(150, 180, peak_voice, NC_LIME);
-        nc_draw_text(20, 230, NC_DARKGRAY, "%d fps - ESC quits", nc_get_fps());
+        nc_draw_text(20, 72, NC_GRAY, "M mute SFX   V mute voice   B mute music   LEFT/RIGHT music volume");
+        nc_draw_text(20, 90, NC_GRAY, "F SFX filter (off/low/high)   UP/DOWN cutoff");
+        nc_draw_text(20, 120, NC_WHITE, "SFX    %.1f%s", sfx.volume, sfx.mute ? " (muted)" : "");
+        meter(150, 118, peak_sfx, NC_ORANGE);
+        nc_draw_text(20, 156, NC_WHITE, "MUSIC  %.1f%s", music_bus.volume, music_bus.mute ? " (muted)" : "");
+        meter(150, 154, peak_music, NC_SKYBLUE);
+        nc_draw_text(20, 192, NC_WHITE, "VOICE  %.1f%s", voice.volume, voice.mute ? " (muted)" : "");
+        meter(150, 190, peak_voice, NC_LIME);
+        if (sfx.filter == NC_BUS_FILTER_NONE)
+            nc_draw_text(20, 228, NC_GRAY, "SFX filter: off");
+        else
+            nc_draw_text(20, 228, NC_GRAY, "SFX filter: %s, cutoff %.0f Hz, Q %.2f",
+                         filter_name(sfx.filter), sfx.cutoff, sfx.q);
+        nc_draw_text(20, 254, NC_DARKGRAY, "%d fps - ESC quits", nc_get_fps());
 
         nc_end_drawing();
         if (nc_key_pressed(NC_KEY_ESCAPE))

@@ -134,11 +134,138 @@ static void fill_constant(float *stereo, unsigned frames, unsigned rate, void *u
         stereo[i] = value;
 }
 
+// Play a steady sine on NC_BUS_VOICE through the given bus filter, then
+// return the steady-state post-filter peak. Four seconds of tone at 44.1 kHz
+// keep the signal in the passband well below the engine's Nyquist limit.
+static float measure_tone_peak(int freq, NcBusFilter filter, float cutoff, float q)
+{
+    const int rate = 44100;
+    const int frames = rate * 4;
+    int16_t *pcm = (int16_t *)malloc((size_t)frames * sizeof(int16_t));
+    if (pcm == NULL)
+    {
+        check(false, "tone buffer allocated");
+        return 0.0f;
+    }
+    for (int i = 0; i < frames; i++)
+        pcm[i] = (int16_t)(sine_at(i, freq, rate) * 8000.0);
+
+    NcSound tone = nc_load_sound_from_pcm(pcm, frames, 1, rate);
+    free(pcm);
+    if (tone.data == NULL)
+    {
+        check(false, "tone sound loads");
+        return 0.0f;
+    }
+
+    nc_route_sound(tone, NC_BUS_VOICE);
+    nc_set_bus(NC_BUS_VOICE, (NcBusSettings){.volume = 1.0f, .filter = filter,
+                                             .cutoff = cutoff, .q = q});
+    nc_bus_peak(NC_BUS_VOICE);
+    nc_play_sound(tone);
+    wait_s(0.3);               // steady state, past the filter transient
+    nc_bus_peak(NC_BUS_VOICE); // discard startup samples
+    wait_s(0.15);
+    float peak = nc_bus_peak(NC_BUS_VOICE);
+    nc_stop_sound(tone);
+    nc_unload_sound(tone);
+    nc_set_bus(NC_BUS_VOICE, (NcBusSettings){.volume = 1.0f});
+    nc_bus_peak(NC_BUS_VOICE);
+    return peak;
+}
+
+static void filter_checks(bool mixing)
+{
+    check(!nc_set_bus(NC_BUS_COUNT, (NcBusSettings){.volume = 1.0f,
+                                                    .filter = NC_BUS_FILTER_LOWPASS,
+                                                    .cutoff = 1000.0f, .q = 0.707f}) &&
+              !nc_set_bus(NC_BUS_SFX, (NcBusSettings){.volume = 1.0f,
+                                                     .filter = (NcBusFilter)9,
+                                                     .cutoff = 1000.0f, .q = 0.707f}),
+          "filter rejects invalid bus and type");
+    check(!nc_set_bus(NC_BUS_SFX, (NcBusSettings){.volume = 1.0f,
+                                                   .filter = NC_BUS_FILTER_LOWPASS,
+                                                   .cutoff = NAN, .q = 0.707f}) &&
+              !nc_set_bus(NC_BUS_SFX, (NcBusSettings){.volume = 1.0f,
+                                                       .filter = NC_BUS_FILTER_LOWPASS,
+                                                       .cutoff = 19.9f, .q = 0.707f}) &&
+              !nc_set_bus(NC_BUS_SFX, (NcBusSettings){.volume = 1.0f,
+                                                       .filter = NC_BUS_FILTER_LOWPASS,
+                                                       .cutoff = 20000.1f, .q = 0.707f}) &&
+              !nc_set_bus(NC_BUS_SFX, (NcBusSettings){.volume = 1.0f,
+                                                       .filter = NC_BUS_FILTER_LOWPASS,
+                                                       .cutoff = INFINITY, .q = 0.707f}) &&
+              !nc_set_bus(NC_BUS_SFX, (NcBusSettings){.volume = 1.0f,
+                                                       .filter = NC_BUS_FILTER_LOWPASS,
+                                                       .cutoff = 1000.0f, .q = NAN}) &&
+              !nc_set_bus(NC_BUS_SFX, (NcBusSettings){.volume = 1.0f,
+                                                       .filter = NC_BUS_FILTER_LOWPASS,
+                                                       .cutoff = 1000.0f, .q = 0.09f}) &&
+              !nc_set_bus(NC_BUS_SFX, (NcBusSettings){.volume = 1.0f,
+                                                       .filter = NC_BUS_FILTER_LOWPASS,
+                                                       .cutoff = 1000.0f, .q = 10.1f}),
+          "filter rejects NaN and out-of-range cutoff and q");
+    check(nc_set_bus(NC_BUS_SFX, (NcBusSettings){.volume = 0.0f,
+                                                 .filter = NC_BUS_FILTER_LOWPASS,
+                                                 .cutoff = 20.0f, .q = 0.1f}) &&
+              nc_set_bus(NC_BUS_SFX, (NcBusSettings){.volume = 4.0f,
+                                                     .filter = NC_BUS_FILTER_HIGHPASS,
+                                                     .cutoff = 20000.0f, .q = 10.0f}) &&
+              nc_set_bus(NC_BUS_SFX, (NcBusSettings){.volume = 1.0f}),
+          "filter accepts range bounds and disables cleanly");
+    check(nc_set_bus(NC_BUS_SFX, (NcBusSettings){.volume = 1.0f,
+                                                 .filter = NC_BUS_FILTER_NONE,
+                                                 .cutoff = NAN, .q = NAN}),
+          "disabled filter ignores cutoff and q");
+
+    if (!mixing)
+    {
+        printf("  bus filter attenuation not measured: audio graph is not mixing\n");
+        return;
+    }
+
+    // Measure steady-state peaks before and after each filter. With the
+    // filter off, NaN cutoff/q are ignored and both tones should pass.
+    float raw_low = measure_tone_peak(100, NC_BUS_FILTER_NONE, 0.0f, 0.0f);
+    float raw_high = measure_tone_peak(8000, NC_BUS_FILTER_NONE, NAN, NAN);
+    printf("  unfiltered peaks: 100 Hz %.3f, 8 kHz %.3f\n", raw_low, raw_high);
+    check(raw_low > 0.05f && raw_high > raw_low * 0.4f,
+          "unfiltered tones reach the bus with the effect disabled");
+
+    // 1 kHz low-pass, Butterworth Q: 100 Hz passes, 8 kHz is far below it.
+    float lp_low = measure_tone_peak(100, NC_BUS_FILTER_LOWPASS, 1000.0f, 0.70710678f);
+    float lp_high = measure_tone_peak(8000, NC_BUS_FILTER_LOWPASS, 1000.0f, 0.70710678f);
+    printf("  1 kHz low-pass peaks: 100 Hz %.3f, 8 kHz %.3f\n", lp_low, lp_high);
+    check(lp_low > 0.05f && lp_low > raw_low * 0.7f, "low-pass passes 100 Hz");
+    check(lp_high < lp_low * 0.15f, "low-pass attenuates 8 kHz at least 16 dB");
+
+    // 1 kHz high-pass, Butterworth Q: 8 kHz passes, 100 Hz is far below it.
+    float hp_low = measure_tone_peak(100, NC_BUS_FILTER_HIGHPASS, 1000.0f, 0.70710678f);
+    float hp_high = measure_tone_peak(8000, NC_BUS_FILTER_HIGHPASS, 1000.0f, 0.70710678f);
+    printf("  1 kHz high-pass peaks: 100 Hz %.3f, 8 kHz %.3f\n", hp_low, hp_high);
+    check(hp_high > 0.05f && hp_high > raw_high * 0.7f, "high-pass passes 8 kHz");
+    check(hp_low < hp_high * 0.15f, "high-pass attenuates 100 Hz at least 16 dB");
+
+    // Q controls resonance at cutoff: a 1 kHz tone through a 1 kHz low-pass
+    // is boosted by roughly Q, so Q 4 must be clearly above Q 0.5.
+    float q_low = measure_tone_peak(1000, NC_BUS_FILTER_LOWPASS, 1000.0f, 0.5f);
+    float q_high = measure_tone_peak(1000, NC_BUS_FILTER_LOWPASS, 1000.0f, 4.0f);
+    printf("  1 kHz low-pass at cutoff: Q 0.5 %.3f, Q 4 %.3f\n", q_low, q_high);
+    check(q_high > q_low * 3.0f, "Q changes resonance at cutoff");
+}
+
 static void mixer_before_init(void)
 {
     NcBusSettings s = {.volume = 1.0f};
     check(!nc_set_bus(NC_BUS_SFX, s) && !nc_set_bus(NC_BUS_COUNT, s),
           "bus setup before init is rejected");
+    check(!nc_set_bus(NC_BUS_SFX, (NcBusSettings){.volume = 1.0f,
+                                                  .filter = NC_BUS_FILTER_LOWPASS,
+                                                  .cutoff = 1000.0f, .q = 0.707f}) &&
+              !nc_set_bus(NC_BUS_SFX, (NcBusSettings){.volume = 1.0f,
+                                                      .filter = NC_BUS_FILTER_NONE,
+                                                      .cutoff = NAN, .q = NAN}),
+          "bus filter before init is rejected");
     check(nc_bus_peak(NC_BUS_SFX) == 0, "bus peak before init is zero");
     NcSound no_sound = {NULL};
     NcMusic no_music = {NULL};
@@ -146,7 +273,7 @@ static void mixer_before_init(void)
           "routing before init is rejected");
 }
 
-static void mixer_checks(void)
+static bool mixer_checks(void)
 {
     float level = 0.25f;
     NcBusSettings s = {.volume = 0.5f, .processor = fill_constant, .user = &level};
@@ -236,6 +363,7 @@ static void mixer_checks(void)
     }
     nc_unload_music(music);
     check(!nc_route_music(music, NC_BUS_MUSIC), "unloaded music routing rejected");
+    return mixing;
 }
 
 int main(void)
@@ -249,7 +377,8 @@ int main(void)
     mixer_before_init();
     nc_init_audio();
     check(nc_is_audio_ready(), "audio engine ready (null backend if no device)");
-    mixer_checks();
+    bool mixing = mixer_checks();
+    filter_checks(mixing);
 
     // --- sound effects ---
     NcSound bad = nc_load_sound(NC_TEST_DIR "does_not_exist.wav");

@@ -351,27 +351,38 @@ category shares one volume, mute or effect. Loaded sounds start on
 ```c
 nc_set_bus(NC_BUS_MUSIC, (NcBusSettings){.volume = 0.5f});
 nc_set_bus(NC_BUS_VOICE, (NcBusSettings){.mute = true});
+nc_set_bus(NC_BUS_SFX, (NcBusSettings){
+    .volume = 1.0f, .filter = NC_BUS_FILTER_LOWPASS,
+    .cutoff = 1200.0f, .q = 0.707f});
 nc_route_sound(dialogue, NC_BUS_VOICE);
 float sfx_level = nc_bus_peak(NC_BUS_SFX); // peak since the previous call
 ```
 
-Bus settings: `volume` (0..4), `mute`, and an optional `processor` callback
-with its `user` pointer. The processor runs on the audio thread with
-interleaved stereo floats (modified in place) before volume and mute; it
-must not allocate, block or call Nocturne. The settings struct itself is
+Bus settings: `volume` (0..4), `mute`, an optional built-in `filter`, and an
+optional `processor` callback with its `user` pointer. The pipeline on the
+audio thread is: mixed voices, built-in filter, user processor, then volume
+and mute. `filter` is a second-order `NC_BUS_FILTER_LOWPASS` or
+`NC_BUS_FILTER_HIGHPASS` with `cutoff` in 20..20000 Hz and `q` in 0.1..10
+(0.707 is Butterworth/flat); cutoff is clamped below the engine's Nyquist
+limit, and `NC_BUS_FILTER_NONE` disables the filter and ignores both values.
+The filters reuse miniaudio's biquads and can be changed live: changing only
+cutoff or q reinitializes coefficients while keeping the filter state. The
+processor callback runs with interleaved stereo floats (modified in place);
+it must not allocate, block or call Nocturne. The settings struct itself is
 copied by `nc_set_bus`, but the callback and `user` pointer must stay valid
 while audio runs: replacing a processor does not wait for an in-flight call,
 so keep old user data alive until after `nc_close_audio()`. `nc_bus_peak`
 returns the peak absolute output after volume and mute and resets it, so
 meters are cheap; it returns 0 for an invalid bus or before initialization.
-`nc_set_bus`
-returns false for an invalid bus, a volume outside 0..4 (or NaN) and before
-the audio engine is initialized; `nc_route_sound` / `nc_route_music` return
-false for invalid or unloaded handles.
+`nc_set_bus` returns false for an invalid bus or filter, a volume outside
+0..4, an enabled filter's cutoff outside 20..20000 Hz or q outside 0.1..10,
+any non-finite value, or before the audio engine is initialized; the bus
+keeps its previous settings. `nc_route_sound` / `nc_route_music` return false
+for invalid or unloaded handles.
 
 Example [38 Mixer](../examples/38_mixer.c) routes a blip, a looping music
-pad and a voice-like sound to the three buses, runs a soft-clip processor on
-SFX and meters them live.
+pad and a voice-like sound to the three buses, applies a live low/high-pass
+filter and a soft-clip processor to SFX, and meters them live.
 
 ## Particles
 

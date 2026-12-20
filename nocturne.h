@@ -1065,18 +1065,35 @@ typedef enum NcBus {
 // Nocturne. `user` is the pointer from NcBusSettings.
 typedef void (*NcAudioProcessor)(float *stereo, unsigned frames, unsigned rate, void *user);
 
+// Built-in filter on a bus, applied after mixing and before the user
+// processor. Low-pass keeps frequencies below cutoff, high-pass keeps
+// frequencies above it; both are second-order (12 dB/octave). `q` shapes
+// resonance near cutoff (0.707 is flat/Butterworth).
+typedef enum NcBusFilter {
+    NC_BUS_FILTER_NONE = 0, // no filter; cutoff and q are ignored
+    NC_BUS_FILTER_LOWPASS,  // cut above cutoff
+    NC_BUS_FILTER_HIGHPASS  // cut below cutoff
+} NcBusFilter;
+
 typedef struct NcBusSettings {
     float volume;            // 0..4, default 1
-    bool mute;               // silences the bus after the processor
+    bool mute;               // silences the bus after filter and processor
     NcAudioProcessor processor; // NULL for no effect
     void *user;              // passed to processor
+    NcBusFilter filter;      // built-in filter before processor; default NONE
+    float cutoff;            // Hz in 20..20000 when filter != NONE
+    float q;                 // 0.1..10 when filter != NONE; 0.707 Butterworth
 } NcBusSettings;
 
 // Set a bus. The settings are copied, so the struct may go out of scope, but
 // the processor and user pointer must stay valid for as long as audio runs:
 // replacing a processor does not wait for a call already in progress, so keep
-// old user data alive until after nc_close_audio(). Returns false before audio
-// is initialized, for an invalid bus, or when volume is outside 0..4 or is NaN.
+// old user data alive until after nc_close_audio(). Filters can be changed
+// live and preserve their state when only cutoff or q changes; cutoff is
+// clamped below the engine's Nyquist limit. Returns false before audio is
+// initialized, for an invalid bus or filter, or when volume is outside 0..4,
+// an enabled filter's cutoff is outside 20..20000 Hz, q is outside 0.1..10,
+// or any of those values is not finite.
 bool nc_set_bus(NcBus bus, NcBusSettings settings);
 
 // Peak absolute output on the bus since the previous call (0 before init or

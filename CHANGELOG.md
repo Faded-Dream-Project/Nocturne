@@ -19,6 +19,16 @@ explicitly so FDGP games can migrate in small steps.
   `nc_route_music` move loaded handles between buses. Sounds start on SFX
   and music streams on MUSIC. All calls are safe before `nc_init_audio()`
   and for invalid handles. Example 38 and `tests/test_audio.c` cover the API.
+- **Built-in bus filters.** `NcBusSettings.filter` adds a second-order
+  `NC_BUS_FILTER_LOWPASS` or `NC_BUS_FILTER_HIGHPASS` with `cutoff`
+  (20..20000 Hz) and `q` (0.1..10) to any mixer bus, using miniaudio's
+  biquads. Cutoff and q are validated by `nc_set_bus` (`NC_BUS_FILTER_NONE`
+  disables the filter and ignores them), cutoff is clamped below the engine
+  Nyquist limit, and live changes reinitialize coefficients without
+  reallocating. The filter runs before the user processor and feeds the
+  existing volume, mute and peak stage. Example 38 sweeps SFX cutoff live;
+  `tests/test_audio.c` measures 100 Hz vs 8 kHz through 1 kHz low-pass and
+  high-pass filters plus Q resonance.
 
 ### Fixed
 

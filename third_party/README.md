@@ -7,7 +7,7 @@ upstream license file. Platform SDKs and optional native display libraries are d
 |---|---|---|---|---|
 | GLFW | 3.4 (commit `7b6aead9fb88b3623e3b3725ebb42670cbe4c579`) | Window creation, OpenGL context, keyboard/mouse/gamepad input, timing | zlib | https://github.com/glfw/glfw |
 | stb | commit `6b5799bae8a1fe3792691ef4b72ae26434c3e799` | `stb_image.h` (image decoding), `stb_image_write.h` (PNG screenshots), `stb_truetype.h` (font baking), `stb_vorbis.c` (OGG decoding) | Public Domain / MIT | https://github.com/nothings/stb |
-| miniaudio | 0.11.26 (commit `877ea4a7c2601c7b0f2a44e83dfac42e6470fea6`) | Audio output device, mixing, WAV/MP3/FLAC decoding | MIT-0 | https://github.com/mackron/miniaudio |
+| miniaudio | 0.11.26 (commit `877ea4a7c2601c7b0f2a44e83dfac42e6470fea6`) | Audio output device, mixing, biquad low/high-pass filters, WAV/MP3/FLAC decoding | MIT-0 | https://github.com/mackron/miniaudio |
 | cgltf | v1.15 | glTF and GLB parsing, buffer access, node transforms | MIT (in header) | https://github.com/jkuhlmann/cgltf |
 | Model 3D SDK | 1.0.0 | Binary and ASCII mesh decoding, including compressed chunks | MIT (in header) | https://gitlab.com/bztsrc/model3d |
 | cJSON | 1.7.18 | Shared parser for Tiled JSON and MSDF atlas metrics | MIT (in source) | https://github.com/DaveGamble/cJSON |

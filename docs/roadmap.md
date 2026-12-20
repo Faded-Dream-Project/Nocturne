@@ -156,7 +156,7 @@ Metal and D3D11 share generated shaders. They still require device validation.
 
 - [ ] More formats: tracker modules (XM, MOD), Opus; keep WAV/MP3/FLAC/OGG.
 - [x] **Mixer buses / groups** (music, sfx, voice) with per-bus volume (0..4), mute, an optional user processor and peak metering (`nc_set_bus`, `nc_bus_peak`, `nc_route_sound`, `nc_route_music`, example 38).
-- [ ] Built-in DSP effects: low/high-pass, reverb, delay, distortion, pitch shift; user-supplied processor callbacks.
+- [ ] **Built-in DSP effects (partial).** Low-pass and high-pass filters are done on mixer buses (`NcBusSettings.filter`, `cutoff`, `q`; example 38). Reverb, delay, distortion and pitch shift are still open; user-supplied processor callbacks are available on buses.
 - [ ] **3D spatial audio** (position, velocity/doppler, attenuation, listener tied to Camera3D).
 - [ ] Raw audio streams (procedural/synth audio), recording from the microphone.
 - [ ] Sound pooling and voice limiting/priorities, crossfade between music tracks, seamless loops with loop points.
