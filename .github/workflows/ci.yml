@@ -230,15 +230,20 @@ jobs:
             Select-Object -First 1
           if (-not $asset) { throw "no release-mingw .7z asset in the latest mesa-dist-win release" }
           Invoke-WebRequest -UseBasicParsing $asset.browser_download_url -OutFile mesa.7z
-          7z e mesa.7z -omesa -y "x64/opengl32.dll" > $null
-          if (-not (Test-Path mesa/opengl32.dll)) { throw "opengl32.dll missing after extraction" }
+          # opengl32.dll is just the WGL frontend: it loads Mesa's
+          # libgallium_wgl.dll (llvmpipe) from its own directory, so the
+          # whole x64 DLL set travels with it.
+          7z e mesa.7z -omesa -y "x64/*.dll" > $null
+          if (-not (Test-Path mesa/opengl32.dll) -or
+              -not (Test-Path mesa/libgallium_wgl.dll)) {
+            throw "Mesa GL dlls missing after extraction" }
           Get-ChildItem mesa
 
       - name: Run the test suite under llvmpipe
         shell: msys2 {0}
         run: |
-          cp mesa/opengl32.dll build/windows/tests/opengl32.dll
-          cp mesa/opengl32.dll build/windows/examples/opengl32.dll
+          cp mesa/*.dll build/windows/tests/
+          cp mesa/*.dll build/windows/examples/
           bash tests/run_tests.sh build/windows
 
   msvc:
