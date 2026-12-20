@@ -259,6 +259,7 @@ void nc_begin_drawing(void)
     if (!nc.ready)
         return;
 
+    nc.drawing_open = true;
     nc__draw2d_begin_frame(); // reset projection/blend/scissor for the frame
     nc__poll_input();
 }
@@ -318,6 +319,7 @@ void nc_end_drawing(void)
         nc_end_texture_mode();
     }
 
+    nc.drawing_open = false;
     nc__flush_batch(); // pending draws must reach the screen before swap
 #ifdef NC_GPU
     nc__gpu_present();

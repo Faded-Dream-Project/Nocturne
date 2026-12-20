@@ -478,33 +478,38 @@ void nc__glop_read_pixels_rgba(int x, int y, int width, int height, void *out)
     }
     else
     {
-        // Screen reads run after glfwSwapBuffers. Which buffer still
-        // holds the frame is driver-dependent: X11 Mesa keeps it in the
-        // back (the swap is a copy), Windows Mesa flips the pair and
-        // leaves the presented image in the front with the back cleared.
-        // Read the back buffer (the GL default), and when that read is
-        // entirely zero - a flipped-away buffer reads as zero, a real
-        // rendered frame never does - read the front instead.
+        // Which buffer holds the frame depends on WHEN this runs:
+        // mid-frame (inside begin/end_drawing) the back buffer is live;
+        // after glfwSwapBuffers, X11 Mesa copies (the back stays valid)
+        // while Windows Mesa flips (the frame lands in the front and the
+        // back reads as zero). Read the back buffer first; a post-swap
+        // read that comes back entirely zero retries on the front - a
+        // flipped-away buffer reads as zero, a rendered frame never
+        // does (a clear-to-black frame has non-zero alpha anyway).
+        bool live_back = nc.drawing_open;
         nc_gl.ReadPixels(x, target_height - y - height, width, height,
                          GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-        long sum = 0;
-        for (size_t i = 0; i < (size_t)width * height * 4; i++)
-            sum += pixels[i];
-        if (sum == 0 && nc_gl.ReadBuffer)
+        if (!live_back && nc_gl.ReadBuffer)
         {
-            unsigned char *front = malloc((size_t)width * height * 4);
-            if (front != NULL)
+            long sum = 0;
+            for (size_t i = 0; i < (size_t)width * height * 4; i++)
+                sum += pixels[i];
+            if (sum == 0)
             {
-                nc_gl.ReadBuffer(GL_FRONT);
-                nc_gl.ReadPixels(x, target_height - y - height, width, height,
-                                 GL_RGBA, GL_UNSIGNED_BYTE, front);
-                nc_gl.ReadBuffer(GL_BACK);
-                long front_sum = 0;
-                for (size_t i = 0; i < (size_t)width * height * 4; i++)
-                    front_sum += front[i];
-                if (front_sum > 0)
-                    memcpy(pixels, front, (size_t)width * height * 4);
-                free(front);
+                unsigned char *front = malloc((size_t)width * height * 4);
+                if (front != NULL)
+                {
+                    nc_gl.ReadBuffer(GL_FRONT);
+                    nc_gl.ReadPixels(x, target_height - y - height, width, height,
+                                     GL_RGBA, GL_UNSIGNED_BYTE, front);
+                    nc_gl.ReadBuffer(GL_BACK);
+                    long front_sum = 0;
+                    for (size_t i = 0; i < (size_t)width * height * 4; i++)
+                        front_sum += front[i];
+                    if (front_sum > 0)
+                        memcpy(pixels, front, (size_t)width * height * 4);
+                    free(front);
+                }
             }
         }
     }

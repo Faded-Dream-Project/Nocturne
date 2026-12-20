@@ -78,6 +78,11 @@ typedef struct NcState {
     bool mouse_current[NC_MOUSE_BUTTON_COUNT];
     bool mouse_previous[NC_MOUSE_BUTTON_COUNT];
     float mouse_x, mouse_y;
+
+    // Screen-readback (nc_gl.c): true between nc_begin_drawing and
+    // nc_end_drawing; reads then come from the live back buffer, while
+    // post-swap reads fall back to the front when the back was flipped.
+    bool drawing_open;
     float wheel_accum_y, wheel_accum_x; // filled by the scroll callback
     float wheel_frame_y, wheel_frame_x; // values reported for the current frame
 } NcState;
