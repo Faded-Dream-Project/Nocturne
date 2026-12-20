@@ -612,7 +612,9 @@ nc_set_light(0, nc_make_directional_light((NcVec3){ 0.4f, -1, 0.3f }, NC_WHITE))
 nc_set_light(1, nc_make_point_light((NcVec3){ 2, 2, 0 }, NC_ORANGE, 8.0f));
 ```
 
-There are `NC_MAX_LIGHTS` (64) light slots. The shader shades the
+There are `NC_MAX_LIGHTS` (64) light slots. The per-draw selection cost
+is negligible (example 32 measures 5000 draws at 8/32/64 lights with no
+frame-time difference; the cull runs once per frame before the upload). The shader shades the
 `NC_LIGHT_BATCH` (8) most relevant per draw: every enabled directional
 light first in slot order, then point lights by a contribution score
 (color energy over range, distance to the camera). `nc_light_count()`

@@ -293,30 +293,34 @@ int nc_poll_jobs(void)
     int ran = 0;
     for (;;)
     {
-        NcJob job;
-        bool have = false;
+        // Batch-drain: one lock acquisition moves up to 64 completions out
+        // at once, so workers pushing results never contend per callback
+        // (a drain of 512 done items used to take 512 lock round-trips,
+        // starving the workers' done-pushes while the frame ran callbacks).
+        NcJob drained[64];
+        int moved = 0;
 #ifdef _WIN32
         EnterCriticalSection(&jobs.lock);
 #else
         pthread_mutex_lock(&jobs.lock);
 #endif
-        if (jobs.done_count > 0)
+        while (jobs.done_count > 0 && moved < 64)
         {
-            job = jobs.done_queue[jobs.done_head];
+            drained[moved++] = jobs.done_queue[jobs.done_head];
             jobs.done_head = (jobs.done_head + 1) % 512;
             jobs.done_count--;
-            have = true;
         }
 #ifdef _WIN32
         LeaveCriticalSection(&jobs.lock);
 #else
         pthread_mutex_unlock(&jobs.lock);
 #endif
-        if (!have)
+        if (moved == 0)
             break;
-        if (job.done)
-            job.done(job.user);
-        ran++;
+        for (int i = 0; i < moved; i++)
+            if (drained[i].done)
+                drained[i].done(drained[i].user);
+        ran += moved;
     }
     return ran;
 }

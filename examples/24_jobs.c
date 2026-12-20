@@ -21,7 +21,7 @@ typedef struct NcWorkItem {
 } NcWorkItem;
 
 static NcWorkItem items[JOBS];
-static volatile int jobs_done = 0;      // workers increment after fn runs
+static int jobs_done = 0;               // main thread counts completions
 static float checksum = 0.0f;           // main thread only, via callbacks
 
 static void work(void *user)
@@ -31,13 +31,13 @@ static void work(void *user)
     for (int i = 0; i < VEC; i++)
         sum += item->a[i] * item->b[i];
     item->dot = sum;
-    jobs_done++;
 }
 
 static void finished(void *user)
 {
     NcWorkItem *item = (NcWorkItem *)user;
     checksum += item->dot;
+    jobs_done++;
 }
 
 int main(void)
@@ -72,7 +72,7 @@ int main(void)
         int callbacks = nc_poll_jobs();
 
         nc_clear(NC_NOCTURNE);
-        nc_draw_text(24, 24, NC_WHITE, "jobs finished (worker side): %d / %d",
+        nc_draw_text(24, 24, NC_WHITE, "jobs finished (callback side): %d / %d",
                      jobs_done, submitted);
         nc_draw_text(24, 48, NC_SKYBLUE, "callbacks run this frame: %d", callbacks);
         nc_draw_text(24, 72, NC_LIME, "checksum so far: %.2f", checksum);

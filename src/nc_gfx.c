@@ -144,6 +144,13 @@ void nc_unload_model(NcModel model)
 
 void nc_draw_model(NcModel model, NcVec3 position, float scale, NcColor tint)
 {
+    // A stale handle (already unloaded) would dereference freed meshes;
+    // the token check declines instead (same guard as nc_unload_model).
+    if (model.meshes && !nc__model_token_live(&model))
+    {
+        nc_log(NC_LOG_WARNING, "nc_draw_model: model was already unloaded");
+        return;
+    }
     NcMat4 m = nc_mat4_translate(position.x, position.y, position.z);
     m = nc_mat4_multiply(m, nc_mat4_scale(scale, scale, scale));
     if (model.scene)
@@ -159,6 +166,11 @@ void nc_draw_model(NcModel model, NcVec3 position, float scale, NcColor tint)
 void nc_draw_model_ex(NcModel model, NcVec3 position, NcVec3 rotation_deg,
                       float scale, NcColor tint)
 {
+    if (model.meshes && !nc__model_token_live(&model))
+    {
+        nc_log(NC_LOG_WARNING, "nc_draw_model_ex: model was already unloaded");
+        return;
+    }
     NcMat4 m = nc_mat4_translate(position.x, position.y, position.z);
     m = nc_mat4_multiply(m, nc_mat4_rotate_x(rotation_deg.x));
     m = nc_mat4_multiply(m, nc_mat4_rotate_y(rotation_deg.y));

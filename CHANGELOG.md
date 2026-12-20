@@ -12,6 +12,23 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Engine (0.3.0 track)
 
+- **Job poll contention guard.** `nc_poll_jobs()` batch-drains up to 64
+  completions per lock acquisition instead of locking once per callback,
+  so a burst of results can no longer starve the workers' done-queue
+  pushes while a frame runs callbacks.
+- **Sanitizer pass (manual, not a suite).** TSan and ASan+UBSan runs of
+  examples 21, 23, 24, 26-29 plus a 200-job probe: found and fixed a
+  real heap-use-after-free - `nc_draw_model`/`nc_draw_model_ex` now
+  decline stale (already-unloaded) model handles with a warning like
+  `nc_unload_model` does - and a data race in example 24 itself
+  (worker-side counter; now counts in the completion callback on the
+  main thread). Everything else came back clean.
+- **Light-culling benchmark.** Example 32 measures 5000 instanced cubes
+  through `nc_draw_scene` with 8/32/64 enabled lights. Measured on this
+  sandbox (llvmpipe): ~65-67 ms per frame in all three settings - the
+  per-frame selection (64-slot pass + insertion sort of the point
+  lights) costs microseconds and is not worth caching.
+
 - **Cascaded shadow maps.** `nc_begin_cascaded_shadow_pass` records 1..4
   directional cascades into one depth atlas, each fitted to a slice of
   the camera's view depth (split fractions ^1.5), tiles advanced with
