@@ -426,7 +426,35 @@ NcColor nc__glop_read_screen_pixel(int x, int y)
         nc__restore_target();
     }
     else
+    {
+        // Post-swap the pair's state is driver-specific (see the
+        // full-screen read path): read the surviving buffer first and
+        // fall back to the other when the read is entirely zero (the
+        // never-drawn back buffer of the first frame; example 35's
+        // first center-pixel read returned 0,0,0,0 on a real GPU).
+        bool live_back = nc.drawing_open;
+#ifdef _WIN32
+        GLenum first = live_back ? GL_BACK : GL_FRONT;
+#else
+        GLenum first = GL_BACK;
+#endif
+        if (nc_gl.ReadBuffer && first != GL_BACK)
+            nc_gl.ReadBuffer(first);
         nc_gl.ReadPixels(x, target_height - y - 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        if (nc_gl.ReadBuffer && first != GL_BACK)
+            nc_gl.ReadBuffer(GL_BACK);
+        if (!live_back && nc_gl.ReadBuffer &&
+            rgba[0] == 0 && rgba[1] == 0 && rgba[2] == 0 && rgba[3] == 0)
+        {
+            GLenum other = first == GL_BACK ? GL_FRONT : GL_BACK;
+            unsigned char alt[4] = {0, 0, 0, 0};
+            nc_gl.ReadBuffer(other);
+            nc_gl.ReadPixels(x, target_height - y - 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, alt);
+            nc_gl.ReadBuffer(GL_BACK);
+            if (alt[0] | alt[1] | alt[2] | alt[3])
+                memcpy(rgba, alt, 4);
+        }
+    }
     out.r = rgba[0];
     out.g = rgba[1];
     out.b = rgba[2];
