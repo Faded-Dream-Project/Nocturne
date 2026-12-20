@@ -341,6 +341,38 @@ The audio device is opened lazily; `nc_init_audio()` and
 `nc_close_audio()` control it explicitly. Without an audio device the
 engine runs silently (null backend).
 
+### Mixer buses
+
+Sounds and music play through one of three stereo mixer buses, so a whole
+category shares one volume, mute or effect. Loaded sounds start on
+`NC_BUS_SFX` and music streams start on `NC_BUS_MUSIC`; `nc_route_sound` and
+`nc_route_music` move a handle to another bus at any time.
+
+```c
+nc_set_bus(NC_BUS_MUSIC, (NcBusSettings){.volume = 0.5f});
+nc_set_bus(NC_BUS_VOICE, (NcBusSettings){.mute = true});
+nc_route_sound(dialogue, NC_BUS_VOICE);
+float sfx_level = nc_bus_peak(NC_BUS_SFX); // peak since the previous call
+```
+
+Bus settings: `volume` (0..4), `mute`, and an optional `processor` callback
+with its `user` pointer. The processor runs on the audio thread with
+interleaved stereo floats (modified in place) before volume and mute; it
+must not allocate, block or call Nocturne. The settings struct itself is
+copied by `nc_set_bus`, but the callback and `user` pointer must stay valid
+while audio runs: replacing a processor does not wait for an in-flight call,
+so keep old user data alive until after `nc_close_audio()`. `nc_bus_peak`
+returns the peak absolute output after volume and mute and resets it, so
+meters are cheap; it returns 0 for an invalid bus or before initialization.
+`nc_set_bus`
+returns false for an invalid bus, a volume outside 0..4 (or NaN) and before
+the audio engine is initialized; `nc_route_sound` / `nc_route_music` return
+false for invalid or unloaded handles.
+
+Example [38 Mixer](../examples/38_mixer.c) routes a blip, a looping music
+pad and a voice-like sound to the three buses, runs a soft-clip processor on
+SFX and meters them live.
+
 ## Particles
 
 Use one `NcParticleEmitter` per effect. It borrows the storage array and

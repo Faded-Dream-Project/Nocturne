@@ -10,8 +10,29 @@ explicitly so FDGP games can migrate in small steps.
 
 ## [Unreleased]
 
+### Added
+
+- **Mixer buses.** `NcBus` groups voices into `NC_BUS_SFX`, `NC_BUS_MUSIC`
+  and `NC_BUS_VOICE`; `nc_set_bus` sets per-bus volume (0..4), mute and an
+  optional user processor that runs on the audio thread, `nc_bus_peak`
+  returns and resets the post-volume peak for meters, and `nc_route_sound` /
+  `nc_route_music` move loaded handles between buses. Sounds start on SFX
+  and music streams on MUSIC. All calls are safe before `nc_init_audio()`
+  and for invalid handles. Example 38 and `tests/test_audio.c` cover the API.
+
 ### Fixed
 
+- **Overlapping sound copies shared one playback cursor.** Every voice of
+  an `NcSound` read the same `ma_audio_buffer`, so starting (or seeking) one
+  overlapping copy rewound the others. Each voice now owns its buffer over
+  the shared decoded PCM, so each has an independent cursor. A gated sound
+  (silence then tone) in `tests/test_audio.c` checks the second voice no
+  longer rewinds the first.
+- **Stale sound/music handles are checked against the registry.** Play,
+  stop, setters, unload and routing now ignore a handle that was already
+  unloaded or never loaded instead of dereferencing freed memory. PCM loads
+  also reject absurd channel counts and allocation-size overflow, and the
+  sound decoder rejects a zero-channel or overflowing length.
 - **Blank frame after any shadow pass on real GPUs.** The depth-only
   shadow framebuffer never switched the color draw buffer away from
   GL_BACK (an incomplete FBO on real drivers without a color

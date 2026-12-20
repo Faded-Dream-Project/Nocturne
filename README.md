@@ -345,6 +345,7 @@ containers and old hardware (see `docs/API.md`).
 | `examples/20_model_states.c` | embedded glTF crystal with looping hover, jump input and an automatic return transition |
 | [36 Orbit](examples/36_orbit.c) | animated glTF robot, M3D fins, PBR lighting, shadows and SSAO |
 | [37 Island](examples/37_island.c) | animated Tiled layers, collisions, normal-mapped sprite and multilingual text |
+| [38 Mixer](examples/38_mixer.c) | SFX, music and voice buses with volume, mute, a processor and peak meters |
 
 Enable optional system font shaping and emoji with `make PANGO=1 linux` or
 `cmake -S . -B build/shaped -DNOCTURNE_PANGO=ON`. This requires pkg-config,

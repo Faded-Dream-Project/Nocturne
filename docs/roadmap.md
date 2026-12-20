@@ -2,7 +2,7 @@
 
 **Mission:** Nocturne becomes the engine behind every Faded Dream Games Project (FDGP) game, and the best small C game library available: smaller, faster, safer, better tested and better documented than raylib, on every platform FDGP ships to.
 
-The repository contains 37 examples and eight test programs. Checked items describe code or tooling present in the repository. Hardware validation, CI results and release milestones are tracked separately. The counts under Phase 1 describe the original foundation milestone.
+The repository contains 38 examples and eight test programs. Checked items describe code or tooling present in the repository. Hardware validation, CI results and release milestones are tracked separately. The counts under Phase 1 describe the original foundation milestone.
 
 ---
 
@@ -155,7 +155,7 @@ Metal and D3D11 share generated shaders. They still require device validation.
 ## Phase 7 — Audio
 
 - [ ] More formats: tracker modules (XM, MOD), Opus; keep WAV/MP3/FLAC/OGG.
-- [ ] **Mixer buses / groups** (music, sfx, voice) with per-bus volume, mute and effects.
+- [x] **Mixer buses / groups** (music, sfx, voice) with per-bus volume (0..4), mute, an optional user processor and peak metering (`nc_set_bus`, `nc_bus_peak`, `nc_route_sound`, `nc_route_music`, example 38).
 - [ ] Built-in DSP effects: low/high-pass, reverb, delay, distortion, pitch shift; user-supplied processor callbacks.
 - [ ] **3D spatial audio** (position, velocity/doppler, attenuation, listener tied to Camera3D).
 - [ ] Raw audio streams (procedural/synth audio), recording from the microphone.

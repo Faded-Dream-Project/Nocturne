@@ -52,8 +52,12 @@ typedef struct NcSoundData {
     uint64_t frame_count;
     int channels;
     int sample_rate;
-    ma_audio_buffer buffer;        // references `frames`
+    // One buffer per voice, all referencing the same `frames`. A shared
+    // buffer would share its playback cursor, so starting or seeking one
+    // overlapping copy would rewind every other copy too.
+    ma_audio_buffer buffer[NC_SOUND_MAX_VOICES];
     ma_sound voices[NC_SOUND_MAX_VOICES];
+    int initialized;               // voices/buffers successfully created
     int voice_cursor;
     float volume;
     float pitch;
@@ -136,6 +140,24 @@ static bool nc__audio_device_is_running(void)
 }
 #endif // !__EMSCRIPTEN__
 
+static bool nc__has_sound(NcSound sound)
+{
+    for (NcSoundData *s = nc__sounds; s; s = s->next)
+        if (s == sound.data)
+            return true;
+    return false;
+}
+
+static bool nc__has_music(NcMusic music)
+{
+    for (NcMusicData *m = nc__musics; m; m = m->next)
+        if (m == music.data)
+            return true;
+    return false;
+}
+
+#include "nc_mixer.inc"
+
 void nc_init_audio(void)
 {
     if (nc_audio_ready)
@@ -147,21 +169,32 @@ void nc_init_audio(void)
 #ifdef __EMSCRIPTEN__
         // Web: the device starts suspended until the first user gesture;
         // trust it.
-        nc_audio_ready = true;
-        nc_log(NC_LOG_INFO, "audio device ready");
-        return;
-#else
-        if (nc__audio_device_is_running())
+        if (nc__open_buses())
         {
             nc_audio_ready = true;
             nc_log(NC_LOG_INFO, "audio device ready");
             return;
         }
-        // Zombie device: tear it down and continue with the null
-        // backend, so playback state and cursors still work.
-        nc_log(NC_LOG_WARNING,
-               "audio device opened but is not running; retrying silently");
         ma_engine_uninit(&nc_audio_engine);
+#else
+        if (nc__audio_device_is_running())
+        {
+            if (nc__open_buses())
+            {
+                nc_audio_ready = true;
+                nc_log(NC_LOG_INFO, "audio device ready");
+                return;
+            }
+            ma_engine_uninit(&nc_audio_engine);
+        }
+        else
+        {
+            // Zombie device: tear it down and continue with the null
+            // backend, so playback state and cursors still work.
+            nc_log(NC_LOG_WARNING,
+                   "audio device opened but is not running; retrying silently");
+            ma_engine_uninit(&nc_audio_engine);
+        }
 #endif
     }
 
@@ -176,23 +209,31 @@ void nc_init_audio(void)
         result = ma_engine_init(&config, &nc_audio_engine);
         if (result == MA_SUCCESS)
         {
-            nc_audio_ready = true;
-            nc_audio_null = true;
-            nc_log(NC_LOG_WARNING,
-                   "no audio device found; running silently (null backend)");
-            return;
+            if (nc__open_buses())
+            {
+                nc_audio_ready = true;
+                nc_audio_null = true;
+                nc_log(NC_LOG_WARNING,
+                       "no audio device found; running silently (null backend)");
+                return;
+            }
+            ma_engine_uninit(&nc_audio_engine);
         }
         ma_context_uninit(&nc_audio_context);
         nc_audio_context_ready = false;
     }
+    if (result == MA_SUCCESS)
+        result = MA_ERROR; // engine opened but buses or the null context failed
     nc_log(NC_LOG_ERROR, "audio initialization failed (code %d)", (int)result);
 }
 
 static void nc__unload_sound_data(NcSoundData *sound)
 {
-    for (int i = 0; i < NC_SOUND_MAX_VOICES; i++)
+    for (int i = 0; i < sound->initialized; i++)
+    {
         ma_sound_uninit(&sound->voices[i]);
-    ma_audio_buffer_uninit(&sound->buffer);
+        ma_audio_buffer_uninit(&sound->buffer[i]);
+    }
     free(sound->frames);
     free(sound);
 }
@@ -222,6 +263,8 @@ void nc_close_audio(void)
     }
     nc__musics = NULL;
 
+    // Buses are nodes in the engine graph: uninit them before the engine.
+    nc__close_buses();
     ma_engine_uninit(&nc_audio_engine);
     if (nc_audio_context_ready)
     {
@@ -261,7 +304,8 @@ static bool nc__decode_file(const char *path, int16_t **out_frames,
 
     ma_uint64 frame_count = 0;
     ma_decoder_get_length_in_pcm_frames(&decoder, &frame_count);
-    if (frame_count == 0)
+    if (decoder.outputChannels == 0 || frame_count == 0 ||
+        frame_count > SIZE_MAX / sizeof(int16_t) / decoder.outputChannels)
     {
         nc_log(NC_LOG_ERROR, "nc_load_sound: %s is empty", path);
         ma_decoder_uninit(&decoder);
@@ -306,7 +350,7 @@ static NcSound nc__register_sound(int16_t *frames, uint64_t frame_count,
     NcSoundData *data = (NcSoundData *)calloc(1, sizeof(NcSoundData));
     if (data == NULL)
     {
-        nc_log(NC_LOG_ERROR, "nc_load_sound: out of memory");
+        free(frames);
         return sound;
     }
 
@@ -317,33 +361,38 @@ static NcSound nc__register_sound(int16_t *frames, uint64_t frame_count,
     data->volume = 1.0f;
     data->pitch = 1.0f;
 
-    // The buffer references the decoded frames (no second copy).
+    // Every buffer references the decoded frames (no second copy), but each
+    // voice owns its buffer so each has its own playback cursor.
     ma_audio_buffer_config config =
         ma_audio_buffer_config_init(ma_format_s16, (ma_uint32)channels,
                                      frame_count, frames, NULL);
-    if (ma_audio_buffer_init(&config, &data->buffer) != MA_SUCCESS)
-    {
-        nc_log(NC_LOG_ERROR, "nc_load_sound: buffer creation failed");
-        free(data);
-        return sound;
-    }
-
-    // A small pool of voices, all sharing the same buffer.
+    config.sampleRate = (ma_uint32)sample_rate;
     for (int i = 0; i < NC_SOUND_MAX_VOICES; i++)
     {
-        if (ma_sound_init_from_data_source(&nc_audio_engine, &data->buffer, 0,
-                                           NULL, &data->voices[i]) != MA_SUCCESS)
+        if (ma_audio_buffer_init(&config, &data->buffer[i]) != MA_SUCCESS)
         {
-            nc_log(NC_LOG_ERROR, "nc_load_sound: voice %d creation failed", i);
+            nc_log(NC_LOG_ERROR, "nc_load_sound: buffer %d creation failed", i);
             nc__unload_sound_data(data);
             return sound;
         }
+        if (ma_sound_init_from_data_source(&nc_audio_engine, &data->buffer[i], 0,
+                                           NULL, &data->voices[i]) != MA_SUCCESS)
+        {
+            nc_log(NC_LOG_ERROR, "nc_load_sound: voice %d creation failed", i);
+            ma_audio_buffer_uninit(&data->buffer[i]);
+            nc__unload_sound_data(data);
+            return sound;
+        }
+        // Sound effects pan across the stereo field; spatialization stays off.
+        ma_sound_set_spatialization_enabled(&data->voices[i], MA_FALSE);
         ma_sound_set_volume(&data->voices[i], 1.0f);
+        data->initialized++;
     }
 
     data->next = nc__sounds;
     nc__sounds = data;
     sound.data = data;
+    nc_route_sound(sound, NC_BUS_SFX);
     return sound;
 }
 
@@ -370,7 +419,8 @@ NcSound nc_load_sound_from_pcm(const int16_t *samples, int frame_count,
                                int channels, int sample_rate)
 {
     NcSound sound = { NULL };
-    if (samples == NULL || frame_count <= 0 || channels <= 0 || sample_rate <= 0)
+    if (samples == NULL || frame_count <= 0 || channels <= 0 || channels > 32 || sample_rate <= 0 ||
+        (size_t)frame_count > SIZE_MAX / sizeof(int16_t) / (size_t)channels)
     {
         nc_log(NC_LOG_ERROR, "nc_load_sound_from_pcm: invalid arguments");
         return sound;
@@ -394,7 +444,7 @@ NcSound nc_load_sound_from_pcm(const int16_t *samples, int frame_count,
 
 void nc_unload_sound(NcSound sound)
 {
-    if (sound.data == NULL)
+    if (!nc__has_sound(sound))
         return;
 
     // Remove from the registry first.
@@ -409,7 +459,7 @@ void nc_unload_sound(NcSound sound)
 
 void nc_play_sound(NcSound sound)
 {
-    if (sound.data == NULL)
+    if (!nc__has_sound(sound))
         return;
 
     // Round-robin over the voice pool: overlapping copies play together,
@@ -428,7 +478,7 @@ void nc_play_sound(NcSound sound)
 
 void nc_stop_sound(NcSound sound)
 {
-    if (sound.data == NULL)
+    if (!nc__has_sound(sound))
         return;
     for (int i = 0; i < NC_SOUND_MAX_VOICES; i++)
         ma_sound_stop(&sound.data->voices[i]);
@@ -446,7 +496,7 @@ static void nc__apply_sound_params(NcSoundData *data)
 
 void nc_set_sound_volume(NcSound sound, float volume)
 {
-    if (sound.data == NULL)
+    if (!nc__has_sound(sound))
         return;
     sound.data->volume = (volume < 0.0f) ? 0.0f : volume;
     nc__apply_sound_params(sound.data);
@@ -454,7 +504,7 @@ void nc_set_sound_volume(NcSound sound, float volume)
 
 void nc_set_sound_pitch(NcSound sound, float pitch)
 {
-    if (sound.data == NULL)
+    if (!nc__has_sound(sound))
         return;
     sound.data->pitch = (pitch < 0.05f) ? 0.05f : pitch;
     nc__apply_sound_params(sound.data);
@@ -462,7 +512,7 @@ void nc_set_sound_pitch(NcSound sound, float pitch)
 
 void nc_set_sound_pan(NcSound sound, float pan)
 {
-    if (sound.data == NULL)
+    if (!nc__has_sound(sound))
         return;
     if (pan < -1.0f)
         pan = -1.0f;
@@ -507,12 +557,13 @@ NcMusic nc_load_music(const char *path)
     data->next = nc__musics;
     nc__musics = data;
     music.data = data;
+    nc_route_music(music, NC_BUS_MUSIC);
     return music;
 }
 
 void nc_unload_music(NcMusic music)
 {
-    if (music.data == NULL)
+    if (!nc__has_music(music))
         return;
 
     NcMusicData **link = &nc__musics;
@@ -527,7 +578,7 @@ void nc_unload_music(NcMusic music)
 
 static NcMusicData *nc__music_data(NcMusic music)
 {
-    if (music.data == NULL || !music.data->loaded || !nc_audio_ready)
+    if (!nc__has_music(music) || !music.data->loaded || !nc_audio_ready)
         return NULL;
     return music.data;
 }

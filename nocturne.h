@@ -1048,6 +1048,46 @@ float nc_get_music_time_played(NcMusic music);
 float nc_get_music_time_length(NcMusic music);
 void nc_seek_music(NcMusic music, float seconds);
 
+// Mixer buses group voices so one volume, mute or effect applies to a whole
+// category. Sounds start on NC_BUS_SFX and music streams on NC_BUS_MUSIC;
+// route a loaded handle to another bus to move it. Every bus feeds the
+// stereo output directly.
+typedef enum NcBus {
+    NC_BUS_SFX = 0,   // sound effects
+    NC_BUS_MUSIC,     // music streams
+    NC_BUS_VOICE,     // dialogue and voice lines
+    NC_BUS_COUNT
+} NcBus;
+
+// Optional effect run on the audio thread after a bus is mixed and before
+// its volume and mute. `stereo` holds `frames * 2` interleaved floats in
+// -1..1 and may be modified in place. It must not allocate, block or call
+// Nocturne. `user` is the pointer from NcBusSettings.
+typedef void (*NcAudioProcessor)(float *stereo, unsigned frames, unsigned rate, void *user);
+
+typedef struct NcBusSettings {
+    float volume;            // 0..4, default 1
+    bool mute;               // silences the bus after the processor
+    NcAudioProcessor processor; // NULL for no effect
+    void *user;              // passed to processor
+} NcBusSettings;
+
+// Set a bus. The settings are copied, so the struct may go out of scope, but
+// the processor and user pointer must stay valid for as long as audio runs:
+// replacing a processor does not wait for a call already in progress, so keep
+// old user data alive until after nc_close_audio(). Returns false before audio
+// is initialized, for an invalid bus, or when volume is outside 0..4 or is NaN.
+bool nc_set_bus(NcBus bus, NcBusSettings settings);
+
+// Peak absolute output on the bus since the previous call (0 before init or
+// for an invalid bus). Measured after volume and mute; reading resets it.
+float nc_bus_peak(NcBus bus);
+
+// Move a sound or music stream to another bus. Returns false for invalid
+// handles or buses, or before audio is initialized.
+bool nc_route_sound(NcSound sound, NcBus bus);
+bool nc_route_music(NcMusic music, NcBus bus);
+
 //----------------------------------------------------------------------------------
 // Input: gamepads
 //----------------------------------------------------------------------------------

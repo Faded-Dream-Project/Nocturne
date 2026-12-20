@@ -1,0 +1,199 @@
+/*
+    38_mixer.c - mixer buses: SFX, music and voice with volume, mute and a
+    user processor, plus per-bus peak meters.
+
+    Two sound effects and a looping music track are generated at startup, so
+    the example needs no asset files. Each plays through its own bus; the SFX
+    bus runs a soft-clip processor on the audio thread.
+*/
+
+#include "nocturne.h"
+#include "temp_file.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#define RATE 22050
+
+static void make_sound(NcSound *out, int frames, double freq, double decay)
+{
+    int16_t *pcm = (int16_t *)malloc((size_t)frames * sizeof(int16_t));
+    for (int i = 0; i < frames; i++)
+    {
+        double t = (double)i / RATE;
+        double env = pow(1.0 - (double)i / frames, decay);
+        pcm[i] = (int16_t)(sin(2.0 * 3.14159265 * freq * t) * env * 9000.0);
+    }
+    *out = nc_load_sound_from_pcm(pcm, frames, 1, RATE);
+    free(pcm);
+}
+
+static void write_pad(const char *path)
+{
+    int frames = 2 * RATE;
+    int16_t *pcm = (int16_t *)malloc((size_t)frames * sizeof(int16_t));
+    for (int i = 0; i < frames; i++)
+    {
+        double t = (double)i / RATE;
+        // A minor-ish drone that loops cleanly at 1 Hz / 1.5 Hz / 2 Hz.
+        double wave = sin(2.0 * 3.14159265 * 110.0 * t) +
+                      0.6 * sin(2.0 * 3.14159265 * 165.0 * t) +
+                      0.4 * sin(2.0 * 3.14159265 * 220.0 * t);
+        pcm[i] = (int16_t)(wave * 2500.0);
+    }
+
+    FILE *f = fopen(path, "wb");
+    if (f == NULL)
+    {
+        fprintf(stderr, "cannot write %s\n", path);
+        exit(1);
+    }
+    long data_bytes = (long)frames * 2;
+    unsigned int rate = RATE;
+    fwrite("RIFF", 1, 4, f);
+    unsigned int chunk = 36 + (unsigned int)data_bytes;
+    fwrite(&chunk, 4, 1, f);
+    fwrite("WAVEfmt ", 1, 8, f);
+    unsigned int fmt_size = 16;
+    fwrite(&fmt_size, 4, 1, f);
+    unsigned short fmt = 1, ch = 1;
+    fwrite(&fmt, 2, 1, f);
+    fwrite(&ch, 2, 1, f);
+    fwrite(&rate, 4, 1, f);
+    unsigned int byte_rate = rate * 2;
+    fwrite(&byte_rate, 4, 1, f);
+    unsigned short block = 2, bits = 16;
+    fwrite(&block, 2, 1, f);
+    fwrite(&bits, 2, 1, f);
+    fwrite("data", 1, 4, f);
+    fwrite(&data_bytes, 4, 1, f);
+    fwrite(pcm, 2, (size_t)frames, f);
+    fclose(f);
+    free(pcm);
+}
+
+// Runs on the audio thread: no allocation, no blocking, no engine calls.
+static void soft_clip(float *stereo, unsigned frames, unsigned rate, void *user)
+{
+    (void)rate;
+    float gain = *(const float *)user;
+    for (unsigned i = 0; i < frames * 2; i++)
+        stereo[i] = tanhf(stereo[i] * gain);
+}
+
+static void meter(int x, int y, float peak, NcColor color)
+{
+    nc_draw_rectangle(x, y, 360, 12, NC_DARKGRAY);
+    float width = 360.0f * (peak > 1.0f ? 1.0f : peak);
+    if (width > 0.0f)
+        nc_draw_rectangle(x, y, width, 12, color);
+}
+
+int main(void)
+{
+    if (!nc_open_window(720, 360, "Nocturne / Mixer"))
+        return 1;
+    nc_set_target_fps(60);
+    nc_init_audio();
+
+    float drive = 2.5f;
+    NcBusSettings sfx = {.volume = 0.8f, .processor = soft_clip, .user = &drive};
+    NcBusSettings voice = {.volume = 1.0f};
+    NcBusSettings music_bus = {.volume = 0.5f};
+    nc_set_bus(NC_BUS_SFX, sfx);
+    nc_set_bus(NC_BUS_VOICE, voice);
+    nc_set_bus(NC_BUS_MUSIC, music_bus);
+
+    NcSound blip, voice_sound;
+    make_sound(&blip, RATE / 8, 880.0, 2.0);
+    make_sound(&voice_sound, RATE / 3, 196.0, 0.7);
+    nc_route_sound(voice_sound, NC_BUS_VOICE);
+
+#ifdef _WIN32
+    char track[MAX_PATH];
+    if (!temp_file(track))
+    {
+        nc_close_window();
+        return 1;
+    }
+#else
+    const char *track = "/tmp/nocturne_mixer.wav";
+#endif
+    write_pad(track);
+    NcMusic music = nc_load_music(track);
+    nc_set_music_looping(music, true);
+    nc_route_music(music, NC_BUS_MUSIC);
+    nc_play_music(music);
+
+    while (!nc_window_should_close())
+    {
+        nc_begin_drawing();
+        nc_clear(NC_NOCTURNE);
+
+        if (nc_key_pressed(NC_KEY_ONE))
+            nc_play_sound(blip);
+        if (nc_key_pressed(NC_KEY_TWO))
+            nc_play_sound(voice_sound);
+        if (nc_key_pressed(NC_KEY_SPACE))
+        {
+            if (nc_music_is_playing(music))
+                nc_pause_music(music);
+            else
+                nc_resume_music(music);
+        }
+        if (nc_key_pressed(NC_KEY_M))
+        {
+            sfx.mute = !sfx.mute;
+            nc_set_bus(NC_BUS_SFX, sfx);
+        }
+        if (nc_key_pressed(NC_KEY_V))
+        {
+            voice.mute = !voice.mute;
+            nc_set_bus(NC_BUS_VOICE, voice);
+        }
+        if (nc_key_pressed(NC_KEY_B))
+        {
+            music_bus.mute = !music_bus.mute;
+            nc_set_bus(NC_BUS_MUSIC, music_bus);
+        }
+        if (nc_key_pressed(NC_KEY_RIGHT) && music_bus.volume < 1.0f)
+        {
+            music_bus.volume += 0.1f;
+            nc_set_bus(NC_BUS_MUSIC, music_bus);
+        }
+        if (nc_key_pressed(NC_KEY_LEFT) && music_bus.volume > 0.1f)
+        {
+            music_bus.volume -= 0.1f;
+            nc_set_bus(NC_BUS_MUSIC, music_bus);
+        }
+
+        // Each call reads and resets that bus's peak since the last frame.
+        float peak_sfx = nc_bus_peak(NC_BUS_SFX);
+        float peak_music = nc_bus_peak(NC_BUS_MUSIC);
+        float peak_voice = nc_bus_peak(NC_BUS_VOICE);
+
+        nc_draw_text(20, 24, NC_WHITE, "mixer buses");
+        nc_draw_text(20, 52, NC_GRAY, "1 blip   2 voice   SPACE music");
+        nc_draw_text(20, 74, NC_GRAY, "M mute SFX   V mute voice   B mute music   LEFT/RIGHT music volume");
+        nc_draw_text(20, 110, NC_WHITE, "SFX    %.1f%s", sfx.volume, sfx.mute ? " (muted)" : "");
+        meter(150, 108, peak_sfx, NC_ORANGE);
+        nc_draw_text(20, 146, NC_WHITE, "MUSIC  %.1f%s", music_bus.volume, music_bus.mute ? " (muted)" : "");
+        meter(150, 144, peak_music, NC_SKYBLUE);
+        nc_draw_text(20, 182, NC_WHITE, "VOICE  %.1f%s", voice.volume, voice.mute ? " (muted)" : "");
+        meter(150, 180, peak_voice, NC_LIME);
+        nc_draw_text(20, 230, NC_DARKGRAY, "%d fps - ESC quits", nc_get_fps());
+
+        nc_end_drawing();
+        if (nc_key_pressed(NC_KEY_ESCAPE))
+            nc_set_window_should_close(true);
+    }
+
+    nc_unload_sound(blip);
+    nc_unload_sound(voice_sound);
+    nc_unload_music(music);
+    remove(track);
+    nc_close_audio();
+    nc_close_window();
+    return 0;
+}
