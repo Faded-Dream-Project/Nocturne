@@ -43,6 +43,14 @@ void main() {
 @fs fs
 layout(binding=0) uniform texture2D tex;
 layout(binding=0) uniform sampler smp;
+layout(binding=3) uniform texture2D normal_map;
+layout(binding=3) uniform sampler orm_smp;
+layout(binding=4) uniform texture2D orm_map;
+layout(binding=4) uniform sampler map_smp;
+layout(binding=5) uniform texture2D emissive_map;
+layout(binding=5) uniform sampler emissive_smp;
+layout(binding=2) uniform texture2D shadow_map;
+layout(binding=2) uniform sampler shadow_smp;
 layout(binding=1) uniform lighting {
     vec4 ambient;
     vec4 sources[8];
@@ -51,6 +59,13 @@ layout(binding=1) uniform lighting {
     vec4 fog;
     vec4 limits;
     vec4 effect;
+    // PBR + maps + IBL + shadow state, appended: the GL path packs the
+    // same fields.
+    vec4 material;    // x metallic, y roughness, z specular, w maps on
+    vec4 emissive;    // rgb factor, a emissive map on
+    vec4 ibl;         // rgb tint, a strength
+    vec4 shadow;      // x strength, y map on, z bias, w (unused)
+    mat4 light_view;  // world -> light clip for the shadow lookup
 };
 in vec2 texcoord;
 in vec4 lit_color;
@@ -111,6 +126,26 @@ void main() {
     if (ambient.w > 0) {
         vec3 light = ambient.xyz;
         vec3 n = normalize(norm);
+        // Material maps: ORM (occlusion r, roughness g, metallic b)
+        // overrides the uniform factors; the normal map tilts the frame.
+        float metallic = material.x;
+        float roughness = material.y;
+        float occlusion = 1.0;
+        if (material.w > 0.5) {
+            vec3 nmap = texture(sampler2D(normal_map,orm_smp),texcoord).rgb * 2.0 - 1.0;
+            vec3 refv = eye.xyz - world;
+            vec3 tangent = normalize(cross(n, refv + vec3(0.001, 0.0, 0.0)));
+            vec3 bitangent = cross(n, tangent);
+            n = normalize(n + nmap.x * tangent * 0.75 + nmap.y * bitangent * 0.75);
+            vec3 orm = texture(sampler2D(orm_map,map_smp),texcoord).rgb;
+            occlusion = orm.r;
+            roughness = orm.g;
+            metallic = orm.b;
+        }
+        vec3 diffuse_albedo = base.rgb * (1.0 - metallic);
+        vec3 f0 = mix(vec3(0.04), base.rgb, metallic);
+        vec3 v = normalize(eye.xyz - world);
+        vec3 total = vec3(0.0);
         for (int i=0;i<8;i++) {
             if (colors[i].w == 0) continue;
             vec3 d = sources[i].xyz;
@@ -120,10 +155,39 @@ void main() {
                 if (sources[i].w > 0)
                     falloff = max(0,1.0-length(d)/sources[i].w);
             }
-            light += colors[i].rgb * max(0,dot(n,normalize(d))) * falloff;
+            vec3 l = normalize(d);
+            vec3 h = normalize(v + l);
+            float ndl = max(0, dot(n, l));
+            // Blinn-Phong energy term scaled like the GL path: specular
+            // peak grows with lower roughness and the metal tint.
+            float shine = mix(8.0, 128.0, 1.0 - roughness);
+            float spec = pow(max(0, dot(n, h)), shine) * material.z;
+            vec3 spec_color = mix(vec3(1.0), base.rgb, metallic);
+            total += colors[i].rgb * ndl * falloff * (diffuse_albedo + spec_color * spec * (shine / 8.0 + 1.0) * 0.5);
         }
-        base.rgb *= light;
+        // Ambient + IBL: the environment contributes the ambient response
+        // modulated by the IBL strength and tint.
+        vec3 ambient_color = ambient.xyz * occlusion;
+        if (ibl.a > 0.0)
+            ambient_color += ibl.rgb * ibl.a * occlusion;
+        total += ambient_color * diffuse_albedo;
+        // Directional shadow: compare the light-space depth against the
+        // depth map. One directional light only (light 0), matching the GL
+        // path's single cascade.
+        if (shadow.y > 0.5 && colors[0].w != 0 && sources[0].w < 0) {
+            vec4 lc = light_view * vec4(world, 1.0);
+            vec2 suv = lc.xy / lc.w * 0.5 + 0.5;
+            if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0) {
+                float ref = lc.z / lc.w - shadow.z;
+                float dep = texture(sampler2D(shadow_map, shadow_smp), suv).r;
+                if (ref > dep)
+                    total *= (1.0 - shadow.x);
+            }
+        }
+        base.rgb = total;
     }
+    if (emissive.a > 0.5)
+        base.rgb += texture(sampler2D(emissive_map,emissive_smp),texcoord).rgb * emissive.rgb;
     if (limits.y > limits.x)
         base.rgb = mix(base.rgb,fog.rgb,clamp((distance(eye.xyz,world)-limits.x)/(limits.y-limits.x),0,1));
     result = base;
@@ -152,3 +216,14 @@ out vec4 result;
 void main(){ result=texture(samplerCube(skytex,smp),direction); }
 @end
 @program skybox background environment
+
+@fs depth_only
+// Depth-only shadow pass: the depth attachment records occlusion; color
+// outputs are culled by the pipeline's color-write mask.
+in vec2 texcoord;
+in vec4 lit_color;
+in vec3 world;
+in vec3 norm;
+void main() {}
+@end
+@program shadow vs depth_only

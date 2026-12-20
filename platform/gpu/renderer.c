@@ -79,6 +79,14 @@ static struct
     NcMaterialMaps maps;
     NcCubemap ibl;
     float ibl_strength;
+    // Directional shadow pass (begin/end_shadow_pass): a depth-only
+    // attachment rendered with the shadow program, then sampled on view 2.
+    sg_shader shadow_shader;
+    sg_pipeline shadow_pipeline;
+    Texture *shadow_target;
+    NcMat4 light_view;
+    float shadow_strength;
+    bool in_shadow;
     bones_t bones;
     NcRenderStats stats;
     NcVertex3D vertices[BATCH];
@@ -95,9 +103,9 @@ static sg_buffer stream(const void *data, size_t bytes, bool staging);
 static void finish_pass(void)
 {
     native_flush_batch();
-    if (gpu.pass)
+    if (gpu.pass && !gpu.in_shadow)
         sg_end_pass();
-    gpu.pass = false;
+    gpu.pass = false; // the shadow pass owns its own end (end_shadow_pass)
 }
 static Texture *lookup(unsigned id)
 {
@@ -629,6 +637,23 @@ static void rgba(float v[4], NcColor c)
 static void submit(Pipeline key, sg_bindings bindings, int count, int instances, NcMat4 matrix, NcColor tint,
                    unsigned tex, bool unlit)
 {
+    if (gpu.in_shadow)
+    {
+        // Depth-only recording: transform with the light matrix, draw
+        // through the shadow pipeline; the pass is already open.
+        camera_t camera;
+        memcpy(camera.projection, gpu.light_view.m, sizeof camera.projection);
+        rgba(camera.tint, NC_WHITE);
+        bindings.views[0] = lookup(gpu.white)->view;
+        bindings.samplers[0] = lookup(gpu.white)->sampler;
+        sg_apply_pipeline(gpu.shadow_pipeline);
+        sg_apply_bindings(&bindings);
+        sg_apply_uniforms(UB_camera, &SG_RANGE(camera));
+        sg_draw(0, count, instances);
+        gpu.stats.draw_calls++;
+        gpu.stats.triangles += count / 3 * instances;
+        return;
+    }
     Texture *t = lookup(tex ? tex : gpu.white);
     if (!t || t->cube != key.sky || (!key.screen && (gpu.skip || current() == t || !begin_pass(NULL, false))))
         return;
@@ -659,6 +684,22 @@ static void submit(Pipeline key, sg_bindings bindings, int count, int instances,
     }
     bindings.views[0] = t->view;
     bindings.samplers[0] = t->sampler;
+    if (!key.screen && !key.sky)
+    {
+        // Material maps on views 3/4/5; the shadow depth on view 2. The
+        // slots match the generated shader desc exactly.
+        Texture *normal = lookup(gpu.maps.normal.id);
+        Texture *orm = lookup(gpu.maps.orm.id);
+        Texture *emissive = lookup(gpu.maps.emissive.id);
+        bindings.views[3] = normal ? normal->view : lookup(gpu.white)->view;
+        bindings.samplers[3] = normal ? normal->sampler : lookup(gpu.white)->sampler;
+        bindings.views[4] = orm ? orm->view : lookup(gpu.white)->view;
+        bindings.samplers[4] = orm ? orm->sampler : lookup(gpu.white)->sampler;
+        bindings.views[5] = emissive ? emissive->view : lookup(gpu.white)->view;
+        bindings.samplers[5] = emissive ? emissive->sampler : lookup(gpu.white)->sampler;
+        bindings.views[2] = gpu.shadow_target ? gpu.shadow_target->view : lookup(gpu.white)->view;
+        bindings.samplers[2] = gpu.shadow_target ? gpu.shadow_target->sampler : lookup(gpu.white)->sampler;
+    }
     sg_apply_bindings(&bindings);
     camera_t camera;
     memcpy(camera.projection, matrix.m, sizeof matrix.m);
@@ -675,6 +716,21 @@ static void submit(Pipeline key, sg_bindings bindings, int count, int instances,
         light.effect[2] = key.screen || renderer3d.active ? 0 : (float)gpu.effect;
         if (custom)
             light = custom->values;
+        // PBR material + maps + IBL + shadow response.
+        light.material[0] = gpu.material_metallic;
+        light.material[1] = gpu.material_roughness;
+        light.material[2] = gpu.material_specular;
+        light.material[3] = (gpu.maps.normal.id || gpu.maps.orm.id) && !unlit ? 1 : 0;
+        light.emissive[0] = gpu.maps.emissive_factor.r / 255.f;
+        light.emissive[1] = gpu.maps.emissive_factor.g / 255.f;
+        light.emissive[2] = gpu.maps.emissive_factor.b / 255.f;
+        light.emissive[3] = gpu.maps.emissive.id && !unlit ? 1 : 0;
+        light.ibl[0] = light.ibl[1] = light.ibl[2] = 1.f;
+        light.ibl[3] = renderer3d.active && !unlit ? gpu.ibl_strength : 0;
+        light.shadow[0] = gpu.shadow_strength;
+        light.shadow[1] = gpu.shadow_target && renderer3d.active && !unlit ? 1 : 0;
+        light.shadow[2] = 0.0015f; // depth bias in light units
+        memcpy(light.light_view, gpu.light_view.m, sizeof light.light_view);
         sg_apply_uniforms(UB_lighting, &SG_RANGE(light));
         if (key.skin)
             sg_apply_uniforms(UB_bones, &SG_RANGE(gpu.bones));
@@ -967,27 +1023,110 @@ static void native_set_ibl(NcCubemap environment, float strength)
     gpu.ibl = environment;
     gpu.ibl_strength = strength;
 }
-// Shadow cascade: honest stub. Recording a depth-only pass needs a second
-// sokol pass with a depth-only pipeline and a shader that samples the map;
-// until draw.glsl is regenerated, decline with one warning per session and
-// keep rendering unshadowed.
+// Light-space orthographic view-projection for the shadow pass (same
+// framing as the GL path: eye two extents behind the center, 0.1..4*e
+// depth range). The shader normalizes clip to 0..1 itself, so no bias.
+static NcMat4 shadow_viewproj(NcVec3 direction, NcVec3 center, float extents)
+{
+    NcVec3 dir = nc_vec3_normalize(direction);
+    NcVec3 eye = nc_vec3_sub(center, nc_vec3_scale(dir, extents * 2.0f));
+    NcMat4 view = nc_mat4_look_at(eye, center, nc_vec3(0, 1, 0));
+    NcMat4 proj = nc_mat4_ortho(-extents, extents, -extents, extents, 0.1f, extents * 4.0f);
+    return nc_mat4_multiply(proj, view);
+}
+// Create the shadow resources once at renderer init: a depth-only shader
+// (shadow_shader_desc), a matching pipeline, and a sampleable depth
+// attachment (2048x2048).
+static bool create_shadow_pass(void)
+{
+    gpu.shadow_shader = sg_make_shader(shadow_shader_desc(sg_query_backend()));
+    if (sg_query_shader_state(gpu.shadow_shader) != SG_RESOURCESTATE_VALID)
+    {
+        sg_destroy_shader(gpu.shadow_shader);
+        gpu.shadow_shader = (sg_shader){0};
+        nc_log(NC_LOG_WARNING, "shadow pass unavailable: shader creation failed");
+        return false;
+    }
+    sg_pipeline_desc d = {0};
+    d.shader = gpu.shadow_shader;
+    d.colors[0].pixel_format = SG_PIXELFORMAT_NONE;
+    d.depth.pixel_format = SG_PIXELFORMAT_DEPTH_STENCIL;
+    d.depth.write_enabled = true;
+    d.depth.compare = SG_COMPAREFUNC_LESS;
+    d.cull_mode = SG_CULLMODE_BACK;
+    d.face_winding = SG_FACEWINDING_CCW;
+    d.index_type = SG_INDEXTYPE_UINT32;
+    d.layout.buffers[0].stride = sizeof(NcVertex3D);
+    d.layout.attrs[0].format = SG_VERTEXFORMAT_FLOAT3;
+    d.layout.attrs[1].format = SG_VERTEXFORMAT_FLOAT3;
+    d.layout.attrs[2].format = SG_VERTEXFORMAT_FLOAT2;
+    d.layout.attrs[3].format = SG_VERTEXFORMAT_FLOAT4;
+    d.layout.buffers[1].step_func = SG_VERTEXSTEP_PER_INSTANCE;
+    for (int i = 4; i < 8; i++)
+        d.layout.attrs[i].buffer_index = 1, d.layout.attrs[i].format = SG_VERTEXFORMAT_FLOAT4;
+    gpu.shadow_pipeline = sg_make_pipeline(&d);
+    if (sg_query_pipeline_state(gpu.shadow_pipeline) != SG_RESOURCESTATE_VALID)
+    {
+        sg_destroy_pipeline(gpu.shadow_pipeline);
+        gpu.shadow_pipeline = (sg_pipeline){0};
+        nc_log(NC_LOG_WARNING, "shadow pass unavailable: pipeline creation failed");
+        return false;
+    }
+    sg_image_desc desc = {.width = 2048, .height = 2048, .sample_count = 1,
+                          .usage = (sg_image_usage){.depth_stencil_attachment = true, .copy_src = true}};
+    // Register the depth image as an engine texture so the draw path can
+    // bind it as view 2; white 1x1 stays the fallback when no shadow.
+    desc.pixel_format = SG_PIXELFORMAT_DEPTH_STENCIL;
+    desc.label = "shadow-depth";
+    unsigned id = create_texture(desc, NC_FILTER_POINT);
+    Texture *target = lookup(id);
+    if (!target)
+        return false;
+    target->attachments.depth_stencil = target->view; // sampled view doubles as the attachment
+    if (sg_query_view_state(target->attachments.depth_stencil) != SG_RESOURCESTATE_VALID)
+    {
+        release_texture(id);
+        return false;
+    }
+    gpu.shadow_target = target;
+    return true;
+}
+// Directional shadow pass: render the scene's depth from the light into a
+// depth-only attachment (the shadow program), then let subsequent draws
+// sample it on view 2. One cascade centered on `center`, covering
+// `extents` in each horizontal direction.
 static bool native_begin_shadow_pass(NcVec3 direction, NcVec3 center, float extents)
 {
-    (void)direction;
-    (void)center;
-    (void)extents;
-    static bool warned;
-    if (!warned)
-    {
-        warned = true;
-        nc_log(NC_LOG_WARNING,
-               "nc_begin_shadow_pass: shadows are not implemented on the native GPU backends yet; draws continue unshadowed");
-    }
-    return false;
+    if (!renderer3d.active || gpu.in_shadow)
+        return false;
+    if (!isfinite(direction.x) || !isfinite(direction.y) || !isfinite(direction.z) ||
+        (direction.x == 0 && direction.y == 0 && direction.z == 0) ||
+        !isfinite(center.x) || !isfinite(center.y) || !isfinite(center.z) ||
+        !isfinite(extents) || extents <= 0)
+        return false;
+    if (!gpu.shadow_pipeline.id || !gpu.shadow_target)
+        return false; // shader or target failed at startup
+    native_flush_batch();
+    gpu.light_view = shadow_viewproj(direction, center, extents);
+    // Enter the depth-only pass: no color target, store depth.
+    gpu.in_shadow = true;
+    sg_pass pass = {.attachments = gpu.shadow_target->attachments};
+    pass.action.depth.load_action = SG_LOADACTION_CLEAR;
+    pass.action.depth.clear_value = 1;
+    pass.action.stencil.load_action = SG_LOADACTION_DONTCARE;
+    sg_begin_pass(&pass);
+    return true;
 }
 static void native_end_shadow_pass(float strength)
 {
-    (void)strength; // paired with a begin that returned false: nothing to restore
+    if (!gpu.in_shadow)
+        return;
+    // Close the depth-only pass and arm the sampling state. The next draws
+    // compare their light-space depth against the recorded map.
+    sg_end_pass();
+    gpu.in_shadow = false;
+    gpu.shadow_strength = isfinite(strength) ? nc_clamp(strength, 0.f, 1.f) : 0.75f;
+    gpu.shadow_target->initialized = true; // load, not clear, on the next entry
 }
 static bool native_mode3d_active(void)
 {
@@ -1129,6 +1268,7 @@ static bool native_init(void)
     for (int i = 0; i < 6; i++)
         faces[i] = (NcImage){.pixels = &white, .width = 1, .height = 1, .channels = 4};
     gpu.white_cube = native_load_cubemap(faces).id;
+    create_shadow_pass();
     NcMat4 identity = nc_mat4_identity();
     gpu.identity.id = native_buffer(&identity, sizeof identity, false);
     native_set_ambient_light(NC_COLOR(30, 30, 45, 255));
