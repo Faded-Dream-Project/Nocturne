@@ -33,6 +33,26 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Engine (0.3.0 track)
 
+- **Native renderer lighting parity (GL semantics).** Three energy
+  differences between the GL shader and `platform/gpu/draw.glsl` made
+  native-rendered scenes (D3D11/Vulkan/Metal) wrong in ways the tester
+  saw as "flat white spheres" in example 13: the native shader used the
+  ambient color at full intensity (the GL path scales by the ambient
+  alpha - with a 255-ambient set at 30/255 everything rendered
+  full-bright white), used a linear point-light falloff where GL uses
+  the squared falloff, and ignored the light color's alpha channel
+  (intensity). All three now match the GL path; `draw.glsl.h`
+  regenerated with the documented shdc script. Verified by building the
+  Vulkan backend against Mesa's lavapipe (software Vulkan) in the
+  sandbox and running the engine headless.
+- **Native (Vulkan) screenshot readback fixed.** `nc_device_read`
+  recorded the copy into the frame's command buffer, which is invalid
+  after `sg_commit` - post-swap screenshots aborted with a Vulkan
+  validation error. It now allocates its own command buffer from
+  sokol's pool, submits the barrier+copy, and waits. (First-frame
+  mid-frame reads still return the last committed frame's content; the
+  engine renders through an offscreen target either way.)
+
 - **Windows binaries no longer need MinGW runtime DLLs.** The
   executables' link rules now force `-static -static-libgcc` on Windows
   (repeated after the caller's LDFLAGS, so an override cannot drop

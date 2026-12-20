@@ -152,9 +152,14 @@ void main() {
             float falloff = 1;
             if (sources[i].w >= 0) {
                 d -= world;
-                if (sources[i].w > 0)
-                    falloff = max(0,1.0-length(d)/sources[i].w);
+                if (sources[i].w > 0) {
+                    // Match the GL path's energy: squared falloff and the
+                    // light color's alpha as intensity.
+                    float t = max(0.0, 1.0 - length(d) / sources[i].w);
+                    falloff = t * t;
+                }
             }
+            falloff *= colors[i].a;
             vec3 l = normalize(d);
             vec3 h = normalize(v + l);
             float ndl = max(0, dot(n, l));
@@ -166,8 +171,10 @@ void main() {
             total += colors[i].rgb * ndl * falloff * (diffuse_albedo + spec_color * spec * (shine / 8.0 + 1.0) * 0.5);
         }
         // Ambient + IBL: the environment contributes the ambient response
-        // modulated by the IBL strength and tint.
-        vec3 ambient_color = ambient.xyz * occlusion;
+        // modulated by the IBL strength and tint. The ambient's alpha is
+        // its intensity (the GL path scales uAmbient.rgb by uAmbient.a;
+        // missing this made every native-rendered scene full-bright).
+        vec3 ambient_color = ambient.xyz * ambient.w * occlusion;
         if (ibl.a > 0.0)
             ambient_color += ibl.rgb * ibl.a * occlusion;
         total += ambient_color * diffuse_albedo;

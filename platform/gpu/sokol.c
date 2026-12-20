@@ -1,5 +1,6 @@
 #define SOKOL_IMPL
 #include "sokol_gfx.h"
+#include "../../nocturne.h"
 
 #ifdef SOKOL_VULKAN
 // The pinned Vulkan backend has no public image handle query. Keep this
@@ -35,12 +36,41 @@ bool nc_device_read(sg_image image, int w, int h, void *out)
     {
         VkBufferImageCopy copy = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                                   .imageExtent = {(uint32_t)w, (uint32_t)h, 1}};
-        VkCommandBuffer cmd = _sg.vk.frame.cmd_buf;
+        // A private command buffer, not the frame's: reads run after
+        // sg_commit() (post-swap screenshots), where the frame's buffer is
+        // already submitted and invalid to record into.
+        VkCommandBufferAllocateInfo cmds = {
+            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+            .commandPool = _sg.vk.frame.cmd_pool,
+            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+            .commandBufferCount = 1};
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        if (vkAllocateCommandBuffers(_sg.vk.dev, &cmds, &cmd) != VK_SUCCESS || !cmd)
+        {
+            nc_log(NC_LOG_ERROR, "device_read: cmdbuf alloc failed");
+            goto cleanup;
+        }
+        VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         _sg_vk_access_t previous = src->vk.cur_access;
+        if (vkBeginCommandBuffer(cmd, &begin) != VK_SUCCESS)
+            goto cleanup;
         _sg_vk_image_barrier(cmd, src, _SG_VK_ACCESS_COPY_SRC);
         vkCmdCopyImageToBuffer(cmd, src->vk.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &copy);
         _sg_vk_image_barrier(cmd, src, previous);
-        sg_commit();
+        if (vkEndCommandBuffer(cmd) != VK_SUCCESS)
+        {
+            nc_log(NC_LOG_ERROR, "device_read: end cmdbuf failed");
+            goto cleanup;
+        }
+        VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                               .commandBufferCount = 1,
+                               .pCommandBuffers = &cmd};
+        VkResult submitted = vkQueueSubmit(_sg.vk.queue, 1, &submit, VK_NULL_HANDLE);
+        if (submitted != VK_SUCCESS)
+        {
+            nc_log(NC_LOG_ERROR, "device_read: queue submit 0x%x", submitted);
+            goto cleanup;
+        }
         void *mapped;
         if (vkDeviceWaitIdle(device) == VK_SUCCESS &&
             vkMapMemory(device, memory, 0, info.size, 0, &mapped) == VK_SUCCESS)
@@ -49,7 +79,10 @@ bool nc_device_read(sg_image image, int w, int h, void *out)
             vkUnmapMemory(device, memory);
             ok = true;
         }
+        if (cmd != VK_NULL_HANDLE)
+            vkFreeCommandBuffers(_sg.vk.dev, _sg.vk.frame.cmd_pool, 1, &cmd);
     }
+cleanup:
     vkDestroyBuffer(device, buffer, NULL);
     vkFreeMemory(device, memory, NULL);
     return ok;
