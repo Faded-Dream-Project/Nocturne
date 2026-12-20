@@ -538,25 +538,30 @@ jobs:
           cmake -S . -B build/vk -DNOCTURNE_BACKEND=vulkan -DNOCTURNE_BUILD_TESTS=OFF \
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer -O1"
+          cmake --build build/vk --parallel "$(nproc)"
 
       - name: Run every example under ASan + lavapipe
         run: |
-          set -o pipefail
           export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
           export ASAN_OPTIONS=detect_leaks=0
           Xvfb :97 & XVFB=$!
           sleep 2
           rc=0
-          for exe in build/vk/examples/*; do
+          exes=(build/vk/examples/*)
+          if [ ! -x "${exes[0]}" ]; then
+            echo "::error::no examples built in build/vk/examples"
+            exit 1
+          fi
+          for exe in "${exes[@]}"; do
             name=$(basename "$exe")
             out=$(timeout 12 stdbuf -oL "$exe" 2>&1) || true
             # Each example is a windowed demo loop; the 12s timeout only
             # bounds the loop - what fails the job is an abort (nonzero,
             # non-124 exit leaves traces in $out), an ASan report, a GPU
             # validation line, or a stream-pool error.
-            asan=$(printf '%s' "$out" | grep -c "ERROR: AddressSanitizer")
-            gpu=$(printf '%s' "$out" | grep -c "GPU ")
-            pool=$(printf '%s' "$out" | grep -c "Frame exceeded")
+            asan=$(printf '%s' "$out" | grep -c "ERROR: AddressSanitizer" || true)
+            gpu=$(printf '%s' "$out" | grep -c "GPU " || true)
+            pool=$(printf '%s' "$out" | grep -c "Frame exceeded" || true)
             if [ "$asan" -ne 0 ] || [ "$gpu" -ne 0 ] || [ "$pool" -ne 0 ]; then
               echo "::error::${name}: asan=${asan} gpu-log=${gpu} pool=${pool}"
               printf '%s\n' "$out" | tail -20
