@@ -37,6 +37,7 @@
 #include <pthread.h>
 #include <unistd.h> // sysconf for the default pool size
 #ifdef __APPLE__
+#include <sys/types.h>  // u_int for the sys/sysctl.h headers below
 #include <sys/sysctl.h> // sysctlbyname("hw.ncpu") on macOS
 #endif
 #endif
