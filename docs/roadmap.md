@@ -102,7 +102,7 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 - [x] Clip queries, pose reset, blending, looping, crossfades and translation root motion through `NcModelPlayer`.
 - [x] Animation state machines with input masks, minimum state times, clip completion and crossfades. Example 20 loads an embedded glTF scene and switches between hover and leap.
 - [x] OBJ material groups and `.mtl` diffuse colors, opacity and diffuse texture maps (`Kd`, `d`, `Tr`, `map_Kd`).
-- [ ] IQM import and optional M3D support.
+- [x] IQM import (format v2 via `nc_load_model`, example 33, base pose only - animated playback is glTF-only). M3D support still open.
 
 - [ ] **PBR materials** (metallic-roughness): [x] albedo, normal, ORM and emissive maps (glTF import + `nc_set_material_maps`, example 27), [x] image-based lighting with environment maps (`nc_set_ibl`, example 26); still open: native-backend sampling of maps/IBL/shadows (sokol shader regeneration).
 - [x] **Shadows:** spot and point shadows (GL: `nc_begin_spot_shadow_pass` / `nc_begin_point_shadow_pass`, perspective depth maps, per-light flags, example 29; native backends decline with a warning — GL-only until per-light shadow selection lands in the sokol shader). Directional cascaded shadow maps (multi-split): done for the GL path (`nc_begin_cascaded_shadow_pass`, 1..4 splits in one atlas, per-cascade view-depth selection with hard transitions, example 31); native backends decline with a warning (per-cascade selection is not in the sokol shader yet). Shadow passes are now verifiable without framebuffer readback: `nc_read_shadow_depth()` reads the depth map directly (example 30).

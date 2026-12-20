@@ -93,6 +93,8 @@ NcModel nc_load_model(const char *path)
     if (ext && (!strcmp(ext, ".gltf") || !strcmp(ext, ".glb") ||
                 !strcmp(ext, ".GLTF") || !strcmp(ext, ".GLB")))
         return nc__load_gltf(path);
+    if (ext && (!strcmp(ext, ".iqm") || !strcmp(ext, ".IQM")))
+        return nc__load_iqm(path);
     model = nc__load_obj_model(path);
     if (!model.mesh_count || model.mesh_textures)
         return model;

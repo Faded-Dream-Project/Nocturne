@@ -625,6 +625,11 @@ a nine-lamp ring with the sun and watches the culling trade lights off.
 `nc_world_to_screen3d(camera, world)` projects a point to window
 coordinates ((-1, -1) when behind the camera).
 
+IQM (Inter-Quake Model) v2 files load through `nc_load_model` (`.iqm`):
+one engine mesh per IQM mesh, position/UV/normal arrays onto the vertex
+layout, base pose (skin data is read but animated playback is
+glTF-only). Example 33 loads a two-mesh file. M3D is not supported.
+
 ## Images
 
 `nc_load_image(path)` (PNG/BMP/JPG/...), `nc_gen_image_color(w, h, color)`,

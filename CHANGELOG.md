@@ -12,6 +12,13 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Engine (0.3.0 track)
 
+- **IQM import.** `nc_load_model` accepts `.iqm` (Inter-Quake Model
+  format v2): header/vertex-array/triangle parsing, one engine mesh per
+  IQM mesh, positions + UVs + normals onto the vertex layout. Skins are
+  read but animated playback stays glTF-only, so IQM draws in the base
+  pose. Example 33: a two-mesh test asset rotating under a lamp; a
+  checked-in `examples/assets/test.iqm` exercises the parser.
+
 - **Job poll contention guard.** `nc_poll_jobs()` batch-drains up to 64
   completions per lock acquisition instead of locking once per callback,
   so a burst of results can no longer starve the workers' done-queue

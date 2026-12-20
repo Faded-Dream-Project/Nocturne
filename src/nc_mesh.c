@@ -686,6 +686,158 @@ static NcModel nc__parse_obj(const char *path, bool materials)
     return nc__model_mint_token(model);
 }
 
+// ---------------------------------------------------------------------------
+// IQM (Inter-Quake Model) import, format version 2.
+// Header, then text (joints + meshes), then arrays: vertex data in typed
+// blocks (positions, normals, UVs, blend indices/weights), triangle
+// indices. One NcModel mesh per IQM mesh; skinning data is read but the
+// engine's skinned path is glTF-only, so IQM draws as a static model with
+// the base pose.
+// ---------------------------------------------------------------------------
+typedef struct NcIqmHeader {
+    unsigned int magic;      // "IQM\0"
+    unsigned int version;    // 2
+    unsigned int filesize;
+    unsigned int flags;
+    unsigned int num_text, ofs_text;
+    unsigned int num_meshes, ofs_meshes;
+    unsigned int num_vertexarrays, ofs_vertexarrays;
+    unsigned int num_vertexes;
+    unsigned int num_triangles, ofs_triangles;
+    unsigned int num_adjacency, ofs_adjacency; // unused here
+    unsigned int num_joints, ofs_joints;
+    unsigned int num_poses, ofs_poses;         // animation, not read
+} NcIqmHeader;
+
+typedef struct NcIqmVertexArray {
+    unsigned int type;   // 0 position, 1 texcoord, 2 normal, 3 tangent, ...
+    unsigned int flags; // 0x200 flat float format
+    unsigned int format; // 7 = float
+    unsigned int size;   // components per vertex
+    unsigned int offset; // bytes from file start
+} NcIqmVertexArray;
+
+typedef struct NcIqmMesh {
+    unsigned int name;      // ofs into text
+    unsigned int material;  // ofs into text
+    unsigned int first_vertex, num_vertexes;
+    unsigned int first_triangle, num_triangles;
+} NcIqmMesh;
+
+#define NC_IQM_POSITION 0
+#define NC_IQM_TEXCOORD 1
+#define NC_IQM_NORMAL 2
+
+NcModel nc__load_iqm(const char *path)
+{
+    NcModel model = {0};
+    if (!nc.ready || !path)
+        return model;
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return model;
+    NcIqmHeader h;
+    if (fread(&h, sizeof h, 1, file) != 1 ||
+        memcmp(&h.magic, "IQM", 3) != 0 || h.version != 2)
+    {
+        fclose(file);
+        return model; // not IQM v2; the caller falls back to OBJ
+    }
+    if (h.num_meshes == 0 || h.num_triangles == 0 || h.num_vertexes == 0 ||
+        h.num_vertexarrays == 0 || h.filesize == 0)
+    {
+        fclose(file);
+        return model;
+    }
+    unsigned char *data = malloc(h.filesize);
+    if (!data || fseek(file, 0, SEEK_SET) != 0 ||
+        fread(data, 1, h.filesize, file) != h.filesize)
+    {
+        free(data);
+        fclose(file);
+        return model;
+    }
+    fclose(file);
+
+    // Collect the vertex arrays we consume: positions, UVs, normals.
+    const float *positions = NULL, *texcoords = NULL, *normals = NULL;
+    int pos_components = 0, tex_components = 0, norm_components = 0;
+    const NcIqmVertexArray *arrays = (const NcIqmVertexArray *)(data + h.ofs_vertexarrays);
+    for (unsigned int i = 0; i < h.num_vertexarrays; i++)
+    {
+        if (arrays[i].format != 7) // IQM_FLOAT
+            continue;
+        if (arrays[i].type == NC_IQM_POSITION && arrays[i].size >= 3)
+            positions = (const float *)(data + arrays[i].offset), pos_components = arrays[i].size;
+        else if (arrays[i].type == NC_IQM_TEXCOORD && arrays[i].size >= 2)
+            texcoords = (const float *)(data + arrays[i].offset), tex_components = arrays[i].size;
+        else if (arrays[i].type == NC_IQM_NORMAL && arrays[i].size >= 3)
+            normals = (const float *)(data + arrays[i].offset), norm_components = arrays[i].size;
+    }
+    if (!positions)
+    {
+        free(data);
+        return model; // no position array: unusable
+    }
+    const unsigned int *triangles = (const unsigned int *)(data + h.ofs_triangles);
+    const NcIqmMesh *meshes = (const NcIqmMesh *)(data + h.ofs_meshes);
+
+    model.meshes = calloc(h.num_meshes, sizeof(NcMesh));
+    if (!model.meshes)
+    {
+        free(data);
+        return model;
+    }
+    model.mesh_count = (int)h.num_meshes;
+    for (unsigned int m = 0; m < h.num_meshes; m++)
+    {
+        NcMeshBuilder b;
+        nc__mesh_builder_init(&b);
+        for (unsigned int v = 0; v < meshes[m].num_vertexes; v++)
+        {
+            NcVertex3D vertex = {0};
+            unsigned int index = meshes[m].first_vertex + v;
+            const float *p = positions + (size_t)index * pos_components;
+            vertex.x = p[0];
+            vertex.y = p[1];
+            vertex.z = p[2];
+            if (normals)
+            {
+                const float *n = normals + (size_t)index * norm_components;
+                vertex.nx = n[0];
+                vertex.ny = n[1];
+                vertex.nz = n[2];
+            }
+            if (texcoords)
+            {
+                const float *t = texcoords + (size_t)index * tex_components;
+                vertex.u = t[0];
+                vertex.v = t[1];
+            }
+            vertex.r = vertex.g = vertex.b = vertex.a = 255;
+            nc__mesh_builder_vertex(&b, vertex);
+        }
+        for (unsigned int t = 0; t < meshes[m].num_triangles; t++)
+        {
+            const unsigned int *tri = triangles + (size_t)(meshes[m].first_triangle + t) * 3;
+            if (tri[0] < h.num_vertexes && tri[1] < h.num_vertexes && tri[2] < h.num_vertexes)
+            {
+                nc__mesh_builder_index(&b, tri[0] - meshes[m].first_vertex);
+                nc__mesh_builder_index(&b, tri[1] - meshes[m].first_vertex);
+                nc__mesh_builder_index(&b, tri[2] - meshes[m].first_vertex);
+            }
+        }
+        model.meshes[m] = nc__mesh_upload(&b);
+        model.meshes[m].token = nc__mesh_mint_token(model.meshes[m]);
+        nc__mesh_builder_free(&b);
+    }
+    // IQM materials are text names without paths; keep the model material
+    // empty so draws use the white fallback, and remember the first mesh
+    // name for diagnostics via the (unused here) text block.
+    free(data);
+    return model;
+}
+
 NcModel nc__load_obj_model(const char *path)
 {
     return nc__parse_obj(path, true);

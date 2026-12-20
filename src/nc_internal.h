@@ -214,6 +214,7 @@ unsigned char *nc__read_file(const char *path, int *out_size);
 
 // glTF ownership and drawing are private to the importer.
 NcModel nc__load_obj_model(const char *path);
+NcModel nc__load_iqm(const char *path);
 NcModel nc__load_gltf(const char *path);
 void nc__free_gltf(NcModel model);
 
