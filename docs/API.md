@@ -625,6 +625,14 @@ a nine-lamp ring with the sun and watches the culling trade lights off.
 `nc_world_to_screen3d(camera, world)` projects a point to window
 coordinates ((-1, -1) when behind the camera).
 
+Mesh level-of-detail: `nc_mesh_decimate(vertices, vertex_count,
+indices, index_count, factor)` builds a decimated mesh from CPU-side
+source arrays by grid clustering (cell size = the bounds' largest extent
+times factor, vertices snapped to cell centers, duplicates welded,
+degenerate triangles dropped). `nc_lod_pick(high, low, camera, center,
+near, far)` selects between two levels by camera distance. Example 34
+decimates a 48-segment sphere to three levels (2401 / 200 / 11 verts).
+
 IQM (Inter-Quake Model) v2 files load through `nc_load_model` (`.iqm`):
 one engine mesh per IQM mesh, position/UV/normal arrays onto the vertex
 layout, base pose (skin data is read but animated playback is

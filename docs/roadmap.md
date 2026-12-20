@@ -110,7 +110,7 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 - [x] Perspective skybox using a cubemap.
 - [x] Linear distance fog, heightmap mesh generation, camera-facing billboards and planar decals.
 - [x] Runtime indexed mesh upload, same-size vertex updates, normal and tangent generation, local bounds and transformed bounding boxes.
-- [ ] Mesh level-of-detail generation and selection.
+- [x] Mesh level-of-detail generation and selection (grid-clustering decimation via `nc_mesh_decimate` + `nc_lod_pick`, example 34).
 - [x] Frustum intersection queries for bounding boxes via `nc_bounds_in_frustum`.
 - [ ] Optional scene graph helper with automatic visibility culling.
 - [x] Add usage documentation, example assets and dedicated coverage for the model loader, animation and geometry APIs. (Done: tests/test_model.c with 152 checks, examples/assets fixtures, expanded 3D sections in docs/API.md.)

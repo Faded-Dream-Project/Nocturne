@@ -1159,6 +1159,22 @@ typedef struct NcModel {
 // Upload indexed triangles. Positions, normals, UVs and colors are floats.
 NcMesh nc_upload_mesh(const NcVertex3D *vertices, int count, const unsigned int *indices,
                       int index_count);
+// Mesh level-of-detail generation from CPU-side source data (the same
+// arrays that fed nc_upload_mesh): vertices cluster to a grid whose cell
+// size is the source bounds' largest extent times `factor` (0.05..0.9,
+// clamped; 0.3 removes roughly two thirds, 0.8 collapses most of it),
+// snapping to cell centers, welding duplicates and dropping degenerate
+// triangles. The result is a fresh uploaded mesh (own token); the source
+// arrays are untouched. Returns an empty mesh on invalid arguments.
+// Typical use: decimate once at load, then pick per frame.
+NcMesh nc_mesh_decimate(const NcVertex3D *vertices, int vertex_count,
+                         const unsigned int *indices, int index_count, float factor);
+// Distance-based LOD pick: returns the high mesh inside `near` world units
+// of the camera, the low mesh beyond `far`, and whichever is closer in
+// between (a two-level rule; pairs with nc_mesh_decimate).
+NcMesh nc_lod_pick(NcMesh high, NcMesh low, NcCamera3D camera, NcVec3 center,
+                   float near, float far);
+
 // Replace vertex/index data with a DIFFERENT size on the same mesh handle.
 // GPU buffers grow geometrically and are reused when the new data fits, so
 // a voxel chunk rebuilt each frame keeps its handle and usually its storage.

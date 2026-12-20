@@ -687,6 +687,140 @@ static NcModel nc__parse_obj(const char *path, bool materials)
 }
 
 // ---------------------------------------------------------------------------
+// Mesh level-of-detail: grid clustering decimation.
+// ---------------------------------------------------------------------------
+
+// Hash entry for the vertex welding pass: cell coordinates.
+typedef struct NcLodCell {
+    int x, y, z;
+} NcLodCell;
+
+static bool nc__lod_cell_eq(NcLodCell a, NcLodCell b)
+{
+    return a.x == b.x && a.y == b.y && a.z == b.z;
+}
+
+// Cell size from the source bounds' largest extent times factor.
+static float nc__lod_cell(const NcVertex3D *vertices, int count, float factor)
+{
+    if (!vertices || count <= 0)
+        return 0;
+    NcVec3 lo = {vertices[0].x, vertices[0].y, vertices[0].z};
+    NcVec3 hi = lo;
+    for (int i = 1; i < count; i++)
+    {
+        lo.x = fminf(lo.x, vertices[i].x);
+        lo.y = fminf(lo.y, vertices[i].y);
+        lo.z = fminf(lo.z, vertices[i].z);
+        hi.x = fmaxf(hi.x, vertices[i].x);
+        hi.y = fmaxf(hi.y, vertices[i].y);
+        hi.z = fmaxf(hi.z, vertices[i].z);
+    }
+    float extent = fmaxf(fmaxf(hi.x - lo.x, hi.y - lo.y), hi.z - lo.z);
+    return extent > 0 ? extent * factor : 1.0f;
+}
+
+NcMesh nc_mesh_decimate(const NcVertex3D *vertices, int vertex_count,
+                         const unsigned int *indices, int index_count, float factor)
+{
+    if (!nc.ready || !vertices || vertex_count <= 0 || !indices || index_count <= 0)
+        return (NcMesh){0};
+    if (!isfinite(factor))
+        return (NcMesh){0};
+    if (factor < 0.05f)
+        factor = 0.05f;
+    if (factor > 0.9f)
+        factor = 0.9f;
+
+    float cell = nc__lod_cell(vertices, vertex_count, factor);
+    if (cell <= 0)
+        return (NcMesh){0};
+
+    // Map each source vertex to a weld cell, snap to the cell center, and
+    // give it an output index on first sight.
+    int *remap = malloc(sizeof(int) * (size_t)vertex_count);
+    NcVertex3D *snapped = malloc(sizeof(NcVertex3D) * (size_t)vertex_count);
+    NcLodCell *cells = malloc(sizeof(NcLodCell) * (size_t)vertex_count);
+    if (!remap || !snapped || !cells)
+    {
+        free(remap);
+        free(snapped);
+        free(cells);
+        return (NcMesh){0};
+    }
+    NcMeshBuilder b;
+    nc__mesh_builder_init(&b);
+    int output_count = 0;
+    for (int i = 0; i < vertex_count; i++)
+    {
+        NcLodCell c = {(int)floorf(vertices[i].x / cell),
+                       (int)floorf(vertices[i].y / cell),
+                       (int)floorf(vertices[i].z / cell)};
+        cells[i] = c;
+        int found = -1;
+        for (int j = i - 1; j >= 0; j--) // linear weld scan; meshes here are small
+        {
+            if (nc__lod_cell_eq(cells[j], c))
+            {
+                found = remap[j];
+                break;
+            }
+        }
+        if (found < 0)
+        {
+            // Snap to the cell center: representative position.
+            NcVertex3D v = vertices[i];
+            v.x = (c.x + 0.5f) * cell;
+            v.y = (c.y + 0.5f) * cell;
+            v.z = (c.z + 0.5f) * cell;
+            if (v.r == 0 && v.g == 0 && v.b == 0 && v.a == 0)
+                v.r = v.g = v.b = v.a = 255;
+            nc__mesh_builder_vertex(&b, v);
+            found = output_count++;
+        }
+        remap[i] = found;
+    }
+
+    // Re-index the triangles; degenerate (two indices welded together) drop.
+    for (int t = 0; t + 2 < index_count; t += 3)
+    {
+        unsigned int a = remap[indices[t]];
+        unsigned int bb = remap[indices[t + 1]];
+        unsigned int c = remap[indices[t + 2]];
+        if (a != bb && bb != c && a != c)
+        {
+            nc__mesh_builder_index(&b, a);
+            nc__mesh_builder_index(&b, bb);
+            nc__mesh_builder_index(&b, c);
+        }
+    }
+    NcMesh mesh = nc__mesh_upload(&b);
+    mesh.token = nc__mesh_mint_token(mesh);
+    nc__mesh_builder_free(&b);
+    free(remap);
+    free(snapped);
+    free(cells);
+    return mesh;
+}
+
+NcMesh nc_lod_pick(NcMesh high, NcMesh low, NcCamera3D camera, NcVec3 center,
+                   float near, float far)
+{
+    if (!nc.ready)
+        return high;
+    if (!isfinite(near) || !isfinite(far) || near >= far)
+        return high;
+    float dist = nc_vec3_length(nc_vec3_sub(camera.position, center));
+    // Inside `near`: high detail. Beyond `far`: low. Between: pick by the
+    // midpoint (a simple two-level rule without hysteresis).
+    if (dist <= near)
+        return high;
+    if (dist >= far)
+        return low;
+    return dist - near < far - dist ? high : low;
+}
+
+// ---------------------------------------------------------------------------
 // IQM (Inter-Quake Model) import, format version 2.
 // Header, then text (joints + meshes), then arrays: vertex data in typed
 // blocks (positions, normals, UVs, blend indices/weights), triangle

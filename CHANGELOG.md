@@ -12,6 +12,12 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Engine (0.3.0 track)
 
+- **Mesh level-of-detail.** `nc_mesh_decimate` builds LOD meshes from
+  CPU-side source arrays via grid clustering (snap-to-cell, weld
+  duplicates, drop degenerate triangles); `nc_lod_pick` selects between
+  two levels by camera distance. Example 34: a 48-segment sphere at
+  2401 / 200 / 11 vertices with a distance-based switch.
+
 - **IQM import.** `nc_load_model` accepts `.iqm` (Inter-Quake Model
   format v2): header/vertex-array/triangle parsing, one engine mesh per
   IQM mesh, positions + UVs + normals onto the vertex layout. Skins are
