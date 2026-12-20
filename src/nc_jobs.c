@@ -32,10 +32,13 @@
 #ifndef __EMSCRIPTEN__
 
 #ifdef _WIN32
-#include <windows.h>
+#include <windows.h> // CreateThread, Sleep, GetSystemInfo
 #else
 #include <pthread.h>
 #include <unistd.h> // sysconf for the default pool size
+#ifdef __APPLE__
+#include <sys/sysctl.h> // sysctlbyname("hw.ncpu") on macOS
+#endif
 #endif
 
 //----------------------------------------------------------------------------------
@@ -159,6 +162,12 @@ static int nc__default_threads(void)
     SYSTEM_INFO info;
     GetSystemInfo(&info);
     cores = info.dwNumberOfProcessors > 0 ? (int)info.dwNumberOfProcessors : 2;
+#elif defined(__APPLE__)
+    // macOS has no _SC_NPROCESSORS_ONLN; the sysctl is the documented way.
+    int count = 0;
+    size_t size = sizeof(count);
+    if (sysctlbyname("hw.ncpu", &count, &size, NULL, 0) == 0 && count > 0)
+        cores = count;
 #else
     long n = sysconf(_SC_NPROCESSORS_ONLN);
     cores = n > 0 ? (int)n : 2;
@@ -334,8 +343,12 @@ void nc_wait_jobs(void)
         if (empty && nc_poll_jobs() == 0)
             return;
         // Wait for work to drain: poll drains callbacks, sleep lets workers run.
+#ifdef _WIN32
+        Sleep(2); // milliseconds
+#else
         struct timespec tick = {0, 2000000}; // 2 ms
         nanosleep(&tick, NULL);
+#endif
     }
 }
 
