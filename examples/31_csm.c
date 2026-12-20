@@ -74,6 +74,14 @@ int main(void)
                                             NC_COLOR(255, 255, 250, 255));
     nc_set_light(0, sun);
 
+    NcMat4 pillars[4];
+    for (int i = 0; i < 4; i++)
+    {
+        // Keep the closest pillar within the camera's first depth split.
+        NcMat4 position = i == 3 ? nc_mat4_translate(1.2f, 2, 11) :
+                                  nc_mat4_translate(-6 + i * 4, 2, -6 + i * 5);
+        pillars[i] = nc_mat4_multiply(position, nc_mat4_scale(.6f, 4, .6f));
+    }
     int splits = 4;
     while (!nc_window_should_close())
     {
@@ -92,13 +100,11 @@ int main(void)
                                                   nc_vec3(0, 0, 0), 16.0f, &camera, splits);
         if (open)
         {
-            for (int i = 0; i < 4; i++)
+            do
             {
-                nc_draw_mesh(pillar, nc_mat4_translate(-6 + i * 4, 2, -6 + i * 5),
-                             (NcTexture){0}, NC_WHITE);
-                if (!nc_next_shadow_cascade())
-                    break;
-            }
+                for (int i = 0; i < 4; i++)
+                    nc_draw_mesh(pillar, pillars[i], (NcTexture){0}, NC_WHITE);
+            } while (nc_next_shadow_cascade());
             nc_end_shadow_pass(0.9f);
             report_atlas(splits);
         }
@@ -106,16 +112,9 @@ int main(void)
         nc_draw_plane((NcVec3){ 0, 0, 0 }, (NcVec2){ 48, 48 }, NC_COLOR(120, 120, 126, 255));
         nc_draw_grid(16, 2.0f);
         for (int i = 0; i < 4; i++)
-        {
-            nc_draw_mesh(pillar, nc_mat4_translate(-6 + i * 4, 2, -6 + i * 5),
-                         (NcTexture){0}, NC_WHITE);
-            nc_draw_cylinder(nc_vec3(-6 + i * 4, 2, -6 + i * 5), 0.6f, 4.0f, NC_WHITE);
-        }
+            nc_draw_mesh(pillar, pillars[i], (NcTexture){0}, NC_WHITE);
         nc_end_mode3d();
 
-        // Shadow assertion: the nearest pillar (i = 0 at (-6,2,-6)) casts
-        // onto the floor to its right (sun from (-0.5,-1,-0.3)); the far
-        // left floor next to it stays lit.
         {            // Skip the first frame: the post-swap readback of frame one
             // can still return cleared buffers on some drivers (the
             // first-frame readback quirk example 35 documents).

@@ -40,7 +40,9 @@ bool nc_device_read_region(sg_image image, int x, int y, int w, int h, void *out
     if (i < props.memoryTypeCount && vkAllocateMemory(device, &alloc, NULL, &memory) == VK_SUCCESS &&
         vkBindBufferMemory(device, buffer, memory, 0) == VK_SUCCESS)
     {
-        VkBufferImageCopy copy = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        VkImageAspectFlags aspect = src->cmn.pixel_format == SG_PIXELFORMAT_DEPTH_STENCIL
+            ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+        VkBufferImageCopy copy = {.imageSubresource = {aspect, 0, 0, 1},
                                   .imageOffset = {x, y, 0},
                                   .imageExtent = {(uint32_t)w, (uint32_t)h, 1}};
         // A private command buffer, not the frame's: reads run after

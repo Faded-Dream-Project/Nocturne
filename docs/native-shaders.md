@@ -5,11 +5,10 @@ loads its shaders from generated headers (`platform/gpu/draw.glsl.h`). The
 shader source lives in `platform/gpu/draw.glsl` in sokol-shdc's dialect:
 one source, compiled to SPIR-V / Metal / HLSL by the `sokol-shdc` tool.
 
-The engine's rendering features currently differ between backends: the GL
-path (`src/nc_draw3d.c`) hand-writes its GLSL and already samples PBR
-material maps, IBL and shadows; the native path cannot, because
-`draw.glsl.h` predates those features and regenerating it needs a tool
-that was not part of the build.
+The native shader samples material maps and an environment cubemap, selects
+a shadow-casting light from the culled batch and reads up to four cascade
+tiles. The shared sprite function also supplies the generated GL source
+for distance fields, normal-mapped sprites and ambient occlusion.
 
 ## Options
 
@@ -35,21 +34,15 @@ that was not part of the build.
 
 ## Decision (implemented)
 
-Option 1, as of this session. `scripts/generate_gpu_shaders.py` already
-wrapped the tool; it now regenerates `platform/gpu/draw.glsl.h` from
-`platform/gpu/draw.glsl` for `spirv_vk:hlsl5:metal_macos:metal_ios`, and
-the regenerated header is committed. The shader source grew the native
-counterparts of the GL features: PBR material factors, normal/ORM/emissive
-maps on views 3/4/5, IBL strength, and a directional depth-only shadow
-pass (the `shadow` program) whose depth attachment is sampled on view 2.
-`renderer.c` binds and uploads all of it, so the native backends now
-sample the same material state the GL path does (up to Sokol's depth
-sampling being a plain `.r` compare, not a hardware PCF).
+Use `SOKOL_SHDC=<path> python3 scripts/generate_gpu_shaders.py` after
+editing `platform/gpu/draw.glsl`. Commit both the native shader header
+and the extracted GL effects in `src/nc_effects.glsl.h`. The generator
+targets Vulkan, D3D11, macOS, iOS and the iOS simulator.
 
-The rule for changes: a `draw.glsl` edit regenerates and commits
-`draw.glsl.h` in the same commit (run
-`SOKOL_SHDC=<path> python3 scripts/generate_gpu_shaders.py`), exactly like
-driver ops need their native implementation.
+The static and skinned depth passes share the color pass vertex transforms.
+The fragment shader samples the environment on view 1, the shadow atlas on
+view 2 and normal, ORM and emissive textures on views 3 through 5. It
+compares depth directly and applies visibility to the selected light.
 
 ## Provenance of the generated header
 

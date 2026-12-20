@@ -22,9 +22,12 @@ int main(void)
     NcLight spot = nc_make_spot_light(nc_vec3(-3, 6, 0), nc_vec3(0.4f, -1, 0.2f),
                                       NC_COLOR(255, 245, 220, 255), 0.5f, 12.0f);
     nc_set_light(0, spot);
-    NcLight lamp = nc_make_point_light(nc_vec3(6, 3, 2), NC_COLOR(90, 140, 255, 255), 10.0f);
+    NcLight lamp = nc_make_point_light(nc_vec3(6, 3, 2), NC_COLOR(120, 175, 255, 255), 22.0f);
     nc_set_light(1, lamp);
 
+    // Use the same silhouette in the depth map and the color pass.
+    NcMat4 pillar = nc_mat4_multiply(nc_mat4_translate(2.5f, 1.0f, -1.5f),
+                                     nc_mat4_scale(.8f, 2, .8f));
     NcImage reference = {0};
     bool failed = false;
     NcCamera3D camera;
@@ -67,15 +70,14 @@ int main(void)
                                                                 nc_vec3(-0.6f, -0.3f, -0.7f), lamp.range);
         if (point_pass)
         {
-            nc_draw_mesh(column, nc_mat4_translate(2.5f, 1.0f, -1.5f), (NcTexture){0}, NC_WHITE);
-            nc_end_shadow_pass(0.5f);
+            nc_draw_mesh(column, pillar, (NcTexture){0}, NC_WHITE);
+            nc_end_shadow_pass(0.85f);
         }
         nc_set_ambient_light(NC_COLOR(25, 25, 35, 255));
         nc_draw_plane((NcVec3){ 0, 0, 0 }, (NcVec2){ 24, 24 }, NC_COLOR(120, 120, 126, 255));
         nc_draw_grid(10, 1.0f);
         nc_draw_mesh(sphere, nc_mat4_translate(0, 1.5f, 0), (NcTexture){0}, NC_WHITE);
-        nc_draw_mesh(column, nc_mat4_translate(2.5f, 1.0f, -1.5f), (NcTexture){0}, NC_WHITE);
-        nc_draw_cylinder(nc_vec3(2.5f, 1.0f, -1.5f), 0.5f, 2.0f, NC_WHITE);
+        nc_draw_mesh(column, pillar, (NcTexture){0}, NC_WHITE);
         nc_end_mode3d();
 
         nc_draw_text(20, 20, NC_WHITE, "spot cone: %s   point face: %s",

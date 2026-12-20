@@ -2,7 +2,7 @@
 
 **Mission:** Nocturne becomes the engine behind every Faded Dream Games Project (FDGP) game, and the best small C game library available: smaller, faster, safer, better tested and better documented than raylib, on every platform FDGP ships to.
 
-The repository contains 35 examples and seven test programs. Checked items describe code or tooling present in the repository. Hardware validation, CI results and release milestones are tracked separately. The counts under Phase 1 describe the original foundation milestone.
+The repository contains 37 examples and eight test programs. Checked items describe code or tooling present in the repository. Hardware validation, CI results and release milestones are tracked separately. The counts under Phase 1 describe the original foundation milestone.
 
 ---
 
@@ -102,23 +102,22 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 - [x] Clip queries, pose reset, blending, looping, crossfades and translation root motion through `NcModelPlayer`.
 - [x] Animation state machines with input masks, minimum state times, clip completion and crossfades. Example 20 loads an embedded glTF scene and switches between hover and leap.
 - [x] OBJ material groups and `.mtl` diffuse colors, opacity and diffuse texture maps (`Kd`, `d`, `Tr`, `map_Kd`).
-- [x] IQM import (format v2 via `nc_load_model`, example 33, base pose only - animated playback is glTF-only). M3D support still open.
+- [x] IQM import (format v2 via `nc_load_model`, example 33, base pose only - animated playback is glTF-only). Static Model 3D geometry loads from binary M3D and ASCII A3D files.
 
-- [ ] **PBR materials** (metallic-roughness): [x] albedo, normal, ORM and emissive maps (glTF import + `nc_set_material_maps`, example 27), [x] image-based lighting with environment maps (`nc_set_ibl`, example 26); still open: native-backend sampling of maps/IBL/shadows (sokol shader regeneration).
-- [x] **OpenGL shadows on the GTX 1050 Ti.** OpenGL supports spot and single-face point passes (example 29), direct depth readback with `nc_read_shadow_depth()` (example 30), and one to four directional cascades in an atlas with hard transitions (example 31). Native backends decline spot, point and cascaded passes pending shader support.
-
-- [x] More lights than the fixed slots with light culling: 64 slots, 8 shaded per draw by contribution (GL + native, example 28). SSAO still open.
+- [x] **Metallic-roughness PBR** on GL and the native renderer. Examples 26 and 27 demonstrate environment lighting and albedo, normal, ORM and emissive maps.
+- [x] **Shadows** on GL and the native renderer. Examples 29–31 cover spot and single-face point passes, direct depth readback on GL and Vulkan, and up to four directional cascades with hard transitions.
+- [x] Light culling selects eight lights by contribution from 64 slots. Example 36 applies screen-space ambient occlusion (SSAO) using a single-sample depth texture.
 - [x] Perspective skybox using a cubemap.
 - [x] Linear distance fog, heightmap mesh generation, camera-facing billboards and planar decals.
 - [x] Runtime indexed mesh upload, same-size vertex updates, normal and tangent generation, local bounds and transformed bounding boxes.
 - [x] Mesh level-of-detail generation and selection (grid-clustering decimation via `nc_mesh_decimate` + `nc_lod_pick`, example 34).
 - [x] Frustum intersection queries for bounding boxes via `nc_bounds_in_frustum`.
-- [ ] Optional scene graph helper with automatic visibility culling.
+- [x] Optional parent-first scene graph with inherited visibility, frustum culling and a distance limit (example 36).
 - [x] Add usage documentation, example assets and dedicated coverage for the model loader, animation and geometry APIs. (Done: tests/test_model.c with 152 checks, examples/assets fixtures, expanded 3D sections in docs/API.md.)
 
-- [ ] Dynamic lights in 2D (normal-mapped sprites) for 2.5D games.
+- [x] Dynamic lights on normal-mapped sprites with up to eight point lights per draw (example 37).
 
-**Exit criteria:** load an animated, textured glTF character with PBR lighting and a shadow, in a single short example.
+[Orbit](../examples/36_orbit.c) meets the exit criteria with a textured, animated glTF robot under PBR lighting, a directional shadow and switchable SSAO.
 
 ### Linux GPU validation (2026-12-20)
 
@@ -126,28 +125,27 @@ Tested on X11 with one 1920×1080 display, a GeForce GTX 1050 Ti and NVIDIA driv
 
 | Build | CTest programs passed | Observations |
 |---|---:|---|
-| Default OpenGL, GL 3.3 core, GLES 3 | 7/7 each | All three configurations passed the full suite. Shadow examples below used default OpenGL. |
-| Vulkan with the NVIDIA ICD | 7/7 | Khronos validation enabled. Passed stencil, texture wrapping, skybox, lighting, instancing, custom shader reload, depth sampling, mid-frame readback and color resolve checks. |
-| Vulkan with Mesa lavapipe | 7/7 | Same tests using the software driver. Both Vulkan runs used Shaderc for the GLSL tests. |
+| Default OpenGL, GL 3.3 core, GLES 3 | 8/8 each | Includes material and text readback, depth-based SSAO, tile animation, culling and collision tests. |
+| NVIDIA Vulkan | 8/8 | Release and AddressSanitizer builds with Khronos validation. |
+| Mesa lavapipe Vulkan | 8/8 | Software Vulkan with AddressSanitizer and Khronos validation. |
 
-All 35 Vulkan examples completed short startup runs. Example 32 showed the cube grid on both backends. At 800×520 with 5,000 cubes and eight lights, the smoothed frame time after 300 frames was 1.03 ms on OpenGL and 1.00 ms on Vulkan. These are single-run frame times including CPU work.
+All 37 examples ran for short startup checks on default OpenGL and NVIDIA Vulkan. Window captures of examples 36 and 37 showed the character, shadow, lit sprite, map, mixed fonts, Arabic, Devanagari and emoji on both renderers.
 
-OpenGL window captures showed visible scenes in examples 26, 29, 30 and 31. Example 35 restored the 400×300 viewport after each shadow pass and reported no GL errors. On Vulkan, the same example read RGBA (60, 60, 70, 255) at the window center in all three frames.
+Example 29 compares each pass to the same frozen scene without shadows. The spot and point maps darkened 3,413 and 659 pixels on OpenGL and 9,896 and 3,077 pixels on Vulkan. Example 30 read all three depth maps. Example 31 recorded occluders in all four cascade tiles.
 
-- Examples 26, 30 and 31 passed their contrast checks. Example 30 read all three depth maps and example 31 reported occluders in all four cascades. Contrast alone cannot establish that the shadow caused the difference.
-- Example 29 now compares the same scene with each shadow map against a frozen, unshadowed reference. The spot pass darkened 5,063 pixels and the point pass darkened 286 on OpenGL. Both checks passed. Vulkan still declines these passes.
+Metal and D3D11 share generated shaders. They still require device validation.
 
 ---
 
 ## Phase 6 — 2D toolkit
 
 - [x] **Sprite atlases** and sprite-sheet animation (`NcAnimation`, frame events, flip/loop/ping-pong).
-- [ ] **Tilemaps:** Tiled (`.tmj`/`.tmx`) import, layers, animated tiles, auto culling, collisions from tile data.
+- [x] **Tilemaps** from finite orthogonal Tiled TMJ arrays and TMX CSV layers. Includes atlas tilesets, timed animation, view culling, flips, solid tiles and collision rectangles.
 - [x] CPU particle emitters with 2D sprite batching and GPU-instanced 3D billboards on supported hardware.
 - [x] Editor-friendly particle preset import and export.
 - [x] Nine-patch / slice sprites, repeating textures, rounded rectangles, gradients, bezier/spline lines, textured polygons.
 - [x] UTF-8 decoding for drawing and measuring text, with custom codepoint sets baked by `nc_load_font_ex`.
-- [ ] **Text:** full Unicode, public UTF-8 helpers, SDF and MSDF fonts, font fallback chains, text wrapping/alignment, rich text (color/size spans), optional HarfBuzz-style shaping for complex scripts (RTL/Arabic/Indic), emoji.
+- [x] **Text** with full Unicode scalar support, UTF-8 helpers, SDF and MSDF fonts, fallback chains, word wrapping, alignment and color and size spans. Optional PangoCairo with HarfBuzz adds bidirectional layout, complex scripts and system emoji fonts. See [Island](../examples/37_island.c) and the [API guide](API.md#tiled-maps).
 - [x] Pixel-perfect modes (integer scaling and nearest-neighbor virtual resolution in example 02).
 - [x] Easing and tweening library, timers, simple coroutine-style sequences.
 - [x] Camera helpers: shake, smooth follow, bounds, split-screen.
@@ -234,7 +232,7 @@ Claims have to be measurable.
 |---|---|---|
 | Platforms | desktop, web, Android, Pi/DRM | all of that, plus Wayland, iOS and a software renderer, all in CI |
 | Renderer | OpenGL family | GL/GLES/WebGL2 plus Vulkan, Metal, D3D11 backends |
-| Models | OBJ, glTF, IQM, VOX, M3D | glTF 2.0 (skinned) + OBJ + IQM, PBR and shadows built in |
+| Models | OBJ, glTF, IQM, VOX, M3D | glTF 2.0 (skinned) + OBJ + IQM + M3D, PBR and shadows built in |
 | Shaders | yes | yes, with hot reload and a post-processing API |
 | Audio | multi-format, streams, effects hooks | the same, plus mixer buses, built-in DSP and 3D spatial audio |
 | UI | optional raygui | FDK integration, debug overlay, console |
@@ -252,8 +250,7 @@ Claims have to be measurable.
 1. **Phase 2** (license, CI, releases). Cheap and blocks everything else. — Done.
 2. **Phase 3** — Verify Windows graphics, Raspberry Pi scanout and mobile deployment on devices.
 3. **Phase 4** — Validate multi-display behavior and implement additional native graphics drivers.
-4. **Phases 5 and 6** — Build on model loading and animation with PBR, shadows and a character example. Tiled maps and advanced text remain the main 2D gaps.
-
+4. **Phases 5 and 6** — Implemented, including the optional scene graph and text shaping. Examples 36 and 37 cover the new APIs.
 5. **Phases 7–9** (audio, input, collision).
 6. **Phase 10** (FDK bridge, debug tools, asset system) as the main differentiators.
 7. **Phase 11** continuously; docs and examples ship with each phase, not after.

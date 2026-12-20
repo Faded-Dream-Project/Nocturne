@@ -217,6 +217,7 @@ void nc_close_window(void)
         return;
 
     nc__jobs_shutdown(); // join workers before anything they might touch
+    nc__effects_shutdown();
     nc__gfx_shutdown();
 
     nc.ready = false;
@@ -260,6 +261,7 @@ void nc_begin_drawing(void)
         return;
 
     nc.drawing_open = true;
+    nc.active_view = (NcCamera2D){.zoom=1};
     nc__draw2d_begin_frame(); // reset projection/blend/scissor for the frame
     nc__poll_input();
 }

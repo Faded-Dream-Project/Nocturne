@@ -31,3 +31,19 @@ with tempfile.TemporaryDirectory() as tmp:
             arrays.append("    " + ", ".join(f"0x{x:02x}" for x in data[i:i+16]) + ",")
         arrays.extend(["};", "#endif"])
     (root / "examples/tint.glsl.h").write_text("\n".join(arrays) + "\n")
+
+# Keep the GL sprite, distance-field and SSAO implementations in sync.
+import json
+source = (root / "platform/gpu/draw.glsl").read_text()
+shared = source[source.index("vec4 spriteEffect("):source.index("// End shared 2D effects.")]
+fragment = """uniform sampler2D uTexture;
+uniform sampler2D uAux;
+uniform vec4 fxParams, fxAmbient, fxLights[8], fxColors[8];
+varying vec2 vUV;
+varying vec4 vColor;
+vec4 baseAt(vec2 uv) { return texture2D(uTexture,uv); }
+vec3 auxAt(vec2 uv) { return texture2D(uAux,uv).rgb; }
+""" + shared + "void main() { gl_FragColor=spriteEffect(vUV,vColor); }\n"
+(root / "src/nc_effects.glsl.h").write_text(
+    "// Generated from platform/gpu/draw.glsl\nstatic const char *nc__effect_fs =\n" +
+    "\n".join("    " + json.dumps(line) for line in fragment.splitlines(True)) + ";\n")

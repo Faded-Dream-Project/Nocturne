@@ -35,6 +35,7 @@
 //----------------------------------------------------------------------------------
 
 typedef struct NcState {
+    NcCamera2D active_view;
     // Window / context
 #ifdef NC_NATIVE
     bool window;
@@ -219,6 +220,19 @@ unsigned char *nc__read_file(const char *path, int *out_size);
 
 // glTF ownership and drawing are private to the importer.
 NcModel nc__load_obj_model(const char *path);
+NcModel nc__load_m3d(const char *path);
+const NcGlyph *nc__font_find_glyph(const NcFont *font, int codepoint);
+typedef struct NcEffectParams {
+    float params[4], ambient[4], lights[8][4], colors[8][4];
+    unsigned auxiliary;
+} NcEffectParams;
+#ifdef NC_GPU
+extern NcEffectParams nc__effect;
+#endif
+bool nc__effect_allowed(unsigned first, unsigned second);
+void nc__effects_shutdown(void);
+bool nc__begin_distance(NcTexture texture, NcFontMode mode, float smoothing);
+void nc__end_effect(void);
 NcModel nc__load_iqm(const char *path);
 NcModel nc__load_gltf(const char *path);
 void nc__free_gltf(NcModel model);

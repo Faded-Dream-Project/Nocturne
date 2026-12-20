@@ -781,11 +781,15 @@ typedef struct NcGlyph {
     int yoffset;     // glyph top edge relative to the text line top, pixels
 } NcGlyph;
 
+typedef enum NcFontMode { NC_FONT_BITMAP, NC_FONT_SDF, NC_FONT_MSDF } NcFontMode;
+
 typedef struct NcFont {
     NcTexture texture; // atlas holding all glyphs
     int base_size;      // pixel size the glyphs were baked at
     NcGlyph *glyphs;    // sorted by codepoint
     int glyph_count;
+    NcFontMode mode;
+    float distance_range;
 } NcFont;
 
 // Load a TTF/OTF font file baked at the given pixel size, ASCII 32..126.
@@ -1523,6 +1527,72 @@ NcLight nc_make_directional_light(NcVec3 direction, NcColor color);
 NcLight nc_make_point_light(NcVec3 position, NcColor color, float range);
 NcLight nc_make_spot_light(NcVec3 position, NcVec3 direction, NcColor color,
                            float angle, float range);
+
+// Optional scene hierarchy. Parents precede children, -1 denotes a root.
+// A node with no mesh is a transform group. Hidden nodes hide their subtree.
+typedef struct NcSceneNode {
+    int parent;
+    bool hidden;
+    NcMeshDraw local;
+} NcSceneNode;
+int nc_draw_scene_graph(const NcSceneNode *nodes, int count, float max_distance);
+
+// Lighting coordinates are relative to the sprite's unscaled top-left in pixels.
+typedef struct NcSpriteLight {
+    NcVec3 position;
+    float radius;
+    NcColor color;
+} NcSpriteLight;
+bool nc_draw_lit_sprite(NcTexture diffuse, NcTexture normals, NcRect dest, NcColor ambient,
+                        const NcSpriteLight *lights, int count);
+// Composite the target's color and depth into the current drawing surface.
+bool nc_draw_ssao(NcRenderTexture source, float radius_pixels, float strength);
+
+// Orthogonal Tiled maps. The loader owns tileset textures. Layer indices are zero-based.
+typedef struct NcTileMap NcTileMap;
+typedef struct NcTileLayer {
+    const char *name;
+    int width, height;
+    NcVec2 offset;
+    float opacity;
+    bool visible;
+} NcTileLayer;
+NcTileMap *nc_load_tilemap(const char *path);
+void nc_unload_tilemap(NcTileMap *map);
+int nc_tilemap_layer_count(const NcTileMap *map);
+NcTileLayer *nc_tilemap_layer(NcTileMap *map, int layer);
+unsigned nc_tile_gid(const NcTileMap *map, int layer, int x, int y);
+void nc_update_tilemap(NcTileMap *map, float seconds);
+// Pass NULL to cull using the current camera and target, otherwise a visible world-space rectangle.
+int nc_draw_tilemap(const NcTileMap *map, const NcRect *view);
+bool nc_tilemap_collides(const NcTileMap *map, int layer, NcRect box);
+
+// UTF-8 byte lengths. Decode consumes one byte and returns U+FFFD on errors.
+int nc_utf8_decode(const char *s, int bytes, int *codepoint);
+int nc_utf8_encode(int codepoint, char out[5]);
+int nc_utf8_length(const char *text);
+bool nc_utf8_valid(const char *text);
+typedef enum NcTextAlign { NC_TEXT_LEFT, NC_TEXT_CENTER, NC_TEXT_RIGHT } NcTextAlign;
+typedef struct NcTextSpan {
+    const char *text;
+    float size;
+    NcColor color;
+} NcTextSpan;
+typedef struct NcTextStyle {
+    const NcFont *fonts; // fallback order, zero count uses the built-in font
+    int count;
+    float width, line_spacing;
+    NcTextAlign align;
+} NcTextStyle;
+NcFont nc_load_sdf_font(const char *path, int size, const int *codepoints, int count);
+// Read an msdf-atlas-gen JSON descriptor and its matching PNG.
+NcFont nc_load_msdf_font(const char *json_path, const char *image_path);
+NcVec2 nc_measure_rich_text(const NcTextSpan *spans, int count, NcTextStyle style);
+NcVec2 nc_draw_rich_text(const NcTextSpan *spans, int count, NcTextStyle style, NcVec2 origin);
+// Optional system shaping. Cache the returned texture until text/style changes.
+bool nc_text_shaping_available(void);
+NcTexture nc_shape_text(const NcTextSpan *spans, int count, const char *families,
+                        float width, NcTextAlign align);
 
 #ifdef __cplusplus
 }

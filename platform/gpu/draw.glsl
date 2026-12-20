@@ -41,6 +41,8 @@ void main() {
 }
 @end
 @fs fs
+layout(binding=1) uniform textureCube environment_map;
+layout(binding=1) uniform sampler env_smp;
 layout(binding=0) uniform texture2D tex;
 layout(binding=0) uniform sampler smp;
 layout(binding=3) uniform texture2D normal_map;
@@ -64,8 +66,16 @@ layout(binding=1) uniform lighting {
     vec4 material;    // x metallic, y roughness, z specular, w maps on
     vec4 emissive;    // rgb factor, a emissive map on
     vec4 ibl;         // rgb tint, a strength
-    vec4 shadow;      // x strength, y map on, z bias, w (unused)
-    mat4 light_view;  // world -> light clip for the shadow lookup
+    vec4 shadow;      // x strength, y light index + 1, z bias, w cascade count
+    mat4 light_view[4];
+    vec4 cascade_ends;
+    vec4 camera_dir;
+    vec4 cones[8];
+    vec4 map_flags;
+    vec4 fxParams;
+    vec4 fxAmbient;
+    vec4 fxLights[8];
+    vec4 fxColors[8];
 };
 in vec2 texcoord;
 in vec4 lit_color;
@@ -74,7 +84,60 @@ in vec3 norm;
 out vec4 result;
 vec3 sampleAt(vec2 uv) { return texture(sampler2D(tex,smp),uv).rgb; }
 float luma(vec3 c) { return dot(c,vec3(0.299,0.587,0.114)); }
+vec4 baseAt(vec2 uv) { return texture(sampler2D(tex,smp),uv); }
+vec3 auxAt(vec2 uv) { return texture(sampler2D(normal_map,orm_smp),uv).rgb; }
+// Shared 2D effects. The generator also emits the GL 1.20 fragment source.
+vec4 spriteEffect(vec2 uv, vec4 color) {
+    vec4 c = baseAt(uv);
+    if (fxParams.x <= 2.0) {
+        float d = c.r;
+        if (fxParams.x == 2.0)
+            d = max(min(c.r,c.g), min(max(c.r,c.g),c.b));
+        float a = smoothstep(0.5-fxParams.y, 0.5+fxParams.y, d);
+        return vec4(color.rgb, color.a*a);
+    }
+    if (fxParams.x == 3.0) {
+        vec3 n = normalize(auxAt(uv)*2.0-1.0);
+        vec3 illumination = fxAmbient.rgb * fxAmbient.a;
+        for (int i=0; i<8; i++) {
+            if (float(i) >= fxParams.w) break;
+            vec3 delta = fxLights[i].xyz - vec3(uv*fxParams.yz,0.0);
+            float dist = length(delta);
+            float weight = max(0.0,1.0-dist/fxLights[i].w);
+            float cosine = max(0.0,dot(n,delta)/max(dist,0.0001));
+            illumination += fxColors[i].rgb*fxColors[i].a*weight*weight*cosine;
+        }
+        return vec4(c.rgb*illumination, c.a);
+    }
+    // Screen-space depth obscurance with a low-discrepancy spiral kernel.
+    float z = auxAt(uv).r;
+    float occ = 0.0;
+    for (int i=0; i<16; i++) {
+        float angle = float(i)*2.399963;
+        vec2 ray = vec2(cos(angle),sin(angle))*sqrt((float(i)+0.5)/16.0);
+        float other = auxAt(clamp(uv+ray*fxParams.yz,0.0,1.0)).r;
+        float delta = (z-other)/max(1.0-z,0.0001);
+        occ += smoothstep(0.005,0.06,delta)*(1.0-smoothstep(1.0,4.0,delta));
+    }
+    return vec4(c.rgb*(1.0-clamp(occ*fxAmbient.x/16.0,0.0,1.0)),c.a);
+}
+// End shared 2D effects.
+
+float shadowVisibility() {
+    int slice = 0;
+    float depth = dot(world-eye.xyz,camera_dir.xyz);
+    for (int i=0; i<3; i++)
+        if (float(i+1) < shadow.w && depth > (i == 0 ? cascade_ends.x : i == 1 ? cascade_ends.y : cascade_ends.z)) slice++;
+    vec4 clip = light_view[slice] * vec4(world,1.0);
+    if (clip.w <= 0.0) return 1.0;
+    vec3 uvz = clip.xyz / clip.w * vec3(0.5,-0.5,0.5)+0.5;
+    if (any(lessThan(uvz,vec3(0.0))) || any(greaterThan(uvz,vec3(1.0)))) return 1.0;
+    uvz.x = (uvz.x + float(slice)) / shadow.w;
+    float z = texture(sampler2D(shadow_map,shadow_smp),uvz.xy).r;
+    return uvz.z-shadow.z > z ? 1.0-shadow.x : 1.0;
+}
 void main() {
+    if (fxParams.x > 0.0) { result = spriteEffect(texcoord,lit_color); return; }
     if (effect.z == 1.0) {
     vec4 c = texture(sampler2D(tex,smp), texcoord); vec2 p = texcoord - 0.5;
     float falloff = smoothstep(0.06, 0.48, dot(p, p));
@@ -131,65 +194,58 @@ void main() {
         float metallic = material.x;
         float roughness = material.y;
         float occlusion = 1.0;
-        if (material.w > 0.5) {
+        if (map_flags.x > 0.5) {
             vec3 nmap = texture(sampler2D(normal_map,orm_smp),texcoord).rgb * 2.0 - 1.0;
             vec3 refv = eye.xyz - world;
             vec3 tangent = normalize(cross(n, refv + vec3(0.001, 0.0, 0.0)));
             vec3 bitangent = cross(n, tangent);
             n = normalize(n + nmap.x * tangent * 0.75 + nmap.y * bitangent * 0.75);
+        }
+        if (map_flags.y > 0.5) {
             vec3 orm = texture(sampler2D(orm_map,map_smp),texcoord).rgb;
             occlusion = orm.r;
             roughness = orm.g;
             metallic = orm.b;
         }
         vec3 diffuse_albedo = base.rgb * (1.0 - metallic);
-        vec3 f0 = mix(vec3(0.04), base.rgb, metallic);
+        vec3 f0 = mix(vec3(0.04),base.rgb,metallic);
         vec3 v = normalize(eye.xyz - world);
-        vec3 total = vec3(0.0);
-        for (int i=0;i<8;i++) {
-            if (colors[i].w == 0) continue;
+        float nv = max(dot(n,v),0.001);
+        float a = max(roughness*roughness,0.0025);
+        float k = (roughness+1.0)*(roughness+1.0)/8.0;
+        vec3 total = ambient.xyz * ambient.w * occlusion * diffuse_albedo;
+        if (ibl.a > 0.0) {
+            vec3 env = texture(samplerCube(environment_map,env_smp),reflect(-v,n)).rgb;
+            vec3 sky = texture(samplerCube(environment_map,env_smp),n).rgb;
+            vec3 fresnel = f0 + (1.0-f0)*pow(1.0-min(nv,1.0),5.0);
+            total += ibl.a*occlusion*(mix(env,sky,roughness)*fresnel + sky*diffuse_albedo*0.35);
+        }
+        for (int i=0; i<8; i++) {
+            if (colors[i].w == 0.0) continue;
             vec3 d = sources[i].xyz;
-            float falloff = 1;
-            if (sources[i].w >= 0) {
+            float falloff = colors[i].a;
+            if (sources[i].w >= 0.0) {
                 d -= world;
-                if (sources[i].w > 0) {
-                    // Match the GL path's energy: squared falloff and the
-                    // light color's alpha as intensity.
-                    float t = max(0.0, 1.0 - length(d) / sources[i].w);
-                    falloff = t * t;
+                if (sources[i].w > 0.0) {
+                    float t = max(0.0, 1.0-length(d)/sources[i].w);
+                    falloff *= t*t;
                 }
             }
-            falloff *= colors[i].a;
             vec3 l = normalize(d);
-            vec3 h = normalize(v + l);
-            float ndl = max(0, dot(n, l));
-            // Blinn-Phong energy term scaled like the GL path: specular
-            // peak grows with lower roughness and the metal tint.
-            float shine = mix(8.0, 128.0, 1.0 - roughness);
-            float spec = pow(max(0, dot(n, h)), shine) * material.z;
-            vec3 spec_color = mix(vec3(1.0), base.rgb, metallic);
-            total += colors[i].rgb * ndl * falloff * (diffuse_albedo + spec_color * spec * (shine / 8.0 + 1.0) * 0.5);
-        }
-        // Ambient + IBL: the environment contributes the ambient response
-        // modulated by the IBL strength and tint. The ambient's alpha is
-        // its intensity (the GL path scales uAmbient.rgb by uAmbient.a;
-        // missing this made every native-rendered scene full-bright).
-        vec3 ambient_color = ambient.xyz * ambient.w * occlusion;
-        if (ibl.a > 0.0)
-            ambient_color += ibl.rgb * ibl.a * occlusion;
-        total += ambient_color * diffuse_albedo;
-        // Directional shadow: compare the light-space depth against the
-        // depth map. One directional light only (light 0), matching the GL
-        // path's single cascade.
-        if (shadow.y > 0.5 && colors[0].w != 0 && sources[0].w < 0) {
-            vec4 lc = light_view * vec4(world, 1.0);
-            vec2 suv = lc.xy / lc.w * 0.5 + 0.5;
-            if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0) {
-                float ref = lc.z / lc.w - shadow.z;
-                float dep = texture(sampler2D(shadow_map, shadow_smp), suv).r;
-                if (ref > dep)
-                    total *= (1.0 - shadow.x);
-            }
+            if (cones[i].w > -1.0)
+                falloff *= smoothstep(cones[i].w,cones[i].w+0.03,dot(-l,cones[i].xyz));
+            if (shadow.x > 0.0 && float(i+1) == shadow.y)
+                falloff *= shadowVisibility();
+            vec3 h = normalize(v+l);
+            float nl = max(0.0,dot(n,l));
+            float nh = max(0.0,dot(n,h));
+            float vh = clamp(dot(v,h),0.0,1.0);
+            float den = nh*nh*(a*a-1.0)+1.0;
+            float distribution = a*a/max(3.141593*den*den,0.000001);
+            float geometry = (nv/(nv*(1.0-k)+k)) * (nl/(nl*(1.0-k)+k));
+            vec3 fresnel = f0 + (1.0-f0)*pow(1.0-vh,5.0);
+            vec3 spec = material.z*distribution*geometry*fresnel/max(4.0*nv*nl,0.001);
+            total += colors[i].rgb * nl * falloff * (diffuse_albedo + spec);
         }
         base.rgb = total;
     }
@@ -234,3 +290,4 @@ in vec3 norm;
 void main() {}
 @end
 @program shadow vs depth_only
+@program shadow_skinned rigged depth_only

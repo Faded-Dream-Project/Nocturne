@@ -1,0 +1,90 @@
+{
+  "orientation": "orthogonal",
+  "width": 4,
+  "height": 2,
+  "tilewidth": 16,
+  "tileheight": 16,
+  "tilesets": [
+    {
+      "firstgid": 1,
+      "tilewidth": 16,
+      "tileheight": 16,
+      "columns": 3,
+      "tilecount": 3,
+      "image": "tiles.png",
+      "tiles": [
+        {
+          "id": 0,
+          "properties": [
+            {
+              "name": "solid",
+              "type": "bool",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": 1,
+          "animation": [
+            {
+              "tileid": 1,
+              "duration": 250
+            },
+            {
+              "tileid": 2,
+              "duration": 250
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "objectgroup": {
+            "objects": [
+              {
+                "x": 0,
+                "y": 0,
+                "width": 8,
+                "height": 16
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "layers": [
+    {
+      "type": "tilelayer",
+      "name": "Ground",
+      "width": 4,
+      "height": 2,
+      "data": [
+        1,
+        2,
+        3,
+        2147483651,
+        0,
+        1,
+        1,
+        0
+      ]
+    },
+    {
+      "type": "tilelayer",
+      "name": "Trim",
+      "width": 4,
+      "height": 2,
+      "offsety": 32,
+      "data": [
+        2,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

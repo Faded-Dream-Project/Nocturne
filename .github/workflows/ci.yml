@@ -531,11 +531,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev \
             libxi-dev libxkbcommon-dev xvfb xauth \
-            libvulkan-dev libvulkan1 libshaderc-dev mesa-vulkan-drivers
+            libvulkan-dev libvulkan1 libshaderc-dev mesa-vulkan-drivers libpango1.0-dev fonts-noto-core fonts-noto-color-emoji
 
       - name: Build library, examples and tests (ASan, Vulkan backend)
         run: |
-          cmake -S . -B build/vk -DNOCTURNE_BACKEND=vulkan -DNOCTURNE_BUILD_TESTS=ON \
+          cmake -S . -B build/vk -DNOCTURNE_BACKEND=vulkan -DNOCTURNE_BUILD_TESTS=ON -DNOCTURNE_PANGO=ON \
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer -O1"
           cmake --build build/vk --parallel "$(nproc)"

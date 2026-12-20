@@ -113,6 +113,7 @@ void nc__draw2d_set_default_size(int width, int height, bool offscreen)
         default_matrix = nc_mat4_ortho(0.0f, (float)width, 0.0f, (float)height, -1.0f, 1.0f);
     else
         default_matrix = nc_mat4_ortho(0.0f, (float)width, (float)height, 0.0f, -1.0f, 1.0f);
+    nc.active_view = (NcCamera2D){.zoom=1};
     nc__set_batch_matrix(&default_matrix);
 }
 
@@ -387,6 +388,7 @@ void nc__glop_draw2d_begin_frame(void)
     // viewport covers the framebuffer, so HiDPI scaling works out.
     default_matrix = nc_mat4_ortho(0.0f, (float)nc.window_width,
                                    (float)nc.window_height, 0.0f, -1.0f, 1.0f);
+    nc.active_view = (NcCamera2D){.zoom=1};
     nc__set_batch_matrix(&default_matrix);
 
     nc_gl.Viewport(0, 0, nc.fb_width, nc.fb_height);
@@ -499,6 +501,7 @@ void nc__glop_begin_mode2d(NcCamera2D camera)
     if (!nc.ready)
         return;
 
+    nc.active_view = camera;
     // screen = offset + rotate(-camera.rotation) * zoom * (world - target).
     // The base is the current default projection, so the camera works the
     // same on the window and inside a render-texture target.
@@ -514,5 +517,6 @@ void nc__glop_end_mode2d(void)
 {
     if (!nc.ready)
         return;
+    nc.active_view = (NcCamera2D){.zoom=1};
     nc__set_batch_matrix(&default_matrix);
 }

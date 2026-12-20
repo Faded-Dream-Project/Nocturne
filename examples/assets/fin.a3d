@@ -1,0 +1,15 @@
+3dmo 1
+Fin
+zlib
+Nocturne
+A triangle with three vertex colors.
+
+Vertex
+-1 0 0 1 #ff0088ff
+1 0 0 1 #ff44ffee
+0 1 0 1 #ffff6699
+
+Mesh
+0 1 2
+
+End

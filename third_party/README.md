@@ -9,6 +9,9 @@ upstream license file. Platform SDKs and optional native display libraries are d
 | stb | commit `6b5799bae8a1fe3792691ef4b72ae26434c3e799` | `stb_image.h` (image decoding), `stb_image_write.h` (PNG screenshots), `stb_truetype.h` (font baking), `stb_vorbis.c` (OGG decoding) | Public Domain / MIT | https://github.com/nothings/stb |
 | miniaudio | 0.11.26 (commit `877ea4a7c2601c7b0f2a44e83dfac42e6470fea6`) | Audio output device, mixing, WAV/MP3/FLAC decoding | MIT-0 | https://github.com/mackron/miniaudio |
 | cgltf | v1.15 | glTF and GLB parsing, buffer access, node transforms | MIT (in header) | https://github.com/jkuhlmann/cgltf |
+| Model 3D SDK | 1.0.0 | Binary and ASCII mesh decoding, including compressed chunks | MIT (in header) | https://gitlab.com/bztsrc/model3d |
+| cJSON | 1.7.18 | Shared parser for Tiled JSON and MSDF atlas metrics | MIT (in source) | https://github.com/DaveGamble/cJSON |
+| yxml | vendored C parser | Streaming TMX and TSX parsing with entity and nesting handling | MIT (in source) | https://dev.yorhel.nl/yxml |
 | Shaderc | 2025.2 (C headers) | Optional Vulkan SDK compiler for GLSL source and hot reload. Precompiled SPIR-V works without the shared library. | Apache-2.0 | https://github.com/google/shaderc |
 | sokol_gfx | commit `01538378638083c7e724b48126b5ae8f061c5616` | Native GPU resources, commands and pipelines | zlib (in header) | https://github.com/floooh/sokol |
 
@@ -88,3 +91,7 @@ Replace the directory contents with a newer upstream copy, keep the license
 files, update the table above with the new version/commit, and re-apply
 the local patches listed above. Nocturne code
 must build cleanly against the new version before it is committed.
+
+The optional PangoCairo system integration reuses installed font discovery,
+HarfBuzz shaping, bidirectional layout and emoji rendering. It avoids
+bundling a platform font stack and is disabled by default.

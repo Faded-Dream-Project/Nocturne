@@ -30,39 +30,82 @@
 // UTF-8 decoding and glyph lookup
 //----------------------------------------------------------------------------------
 
-// Decode one codepoint; returns the next position, or NULL on invalid input.
-static const char *nc__utf8_next(const char *s, int *codepoint)
+static bool nc__scalar(int cp)
 {
-    unsigned char c = (unsigned char)*s;
-    if (c < 0x80)
-    {
-        *codepoint = c;
-        return s + 1;
-    }
-
-    int extra = 0;
-    int value = 0;
-    if ((c & 0xE0) == 0xC0) { extra = 1; value = c & 0x1F; }
-    else if ((c & 0xF0) == 0xE0) { extra = 2; value = c & 0x0F; }
-    else if ((c & 0xF8) == 0xF0) { extra = 3; value = c & 0x07; }
-    else
-        return NULL; // invalid lead byte
-
-    for (int i = 0; i < extra; i++)
-    {
-        unsigned char cc = (unsigned char)s[1 + i];
-        if ((cc & 0xC0) != 0x80)
-            return NULL;
-        value = (value << 6) | (cc & 0x3F);
-    }
-    if (value > 0x10FFFF)
-        return NULL;
-
-    *codepoint = value;
-    return s + 1 + extra;
+    return cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff);
 }
 
-static const NcGlyph *nc__font_find_glyph(const NcFont *font, int codepoint)
+int nc_utf8_decode(const char *s, int bytes, int *out)
+{
+    if (!out || !s || bytes < 1)
+        return 0;
+    *out = 0xfffd;
+    unsigned c = (unsigned char)s[0];
+    int n = c < 128 ? 1 : c < 194 ? 0 : c < 224 ? 2 : c < 240 ? 3 : c < 245 ? 4 : 0;
+    if (!n || n > bytes)
+        return 1;
+    int cp = n == 1 ? (int)c : (int)(c & (127u >> n));
+    for (int i = 1; i < n; i++)
+    {
+        unsigned b = (unsigned char)s[i];
+        if ((b & 192) != 128)
+            return 1;
+        cp = (cp << 6) | (int)(b & 63);
+    }
+    if (!nc__scalar(cp) || (n == 3 && cp < 2048) || (n == 4 && cp < 65536))
+        return 1;
+    *out = cp;
+    return n;
+}
+
+int nc_utf8_encode(int cp, char out[5])
+{
+    if (!out || !nc__scalar(cp))
+        return 0;
+    int n = cp < 128 ? 1 : cp < 2048 ? 2 : cp < 65536 ? 3 : 4;
+    out[n] = 0;
+    for (int i = n - 1; i > 0; i--)
+    {
+        out[i] = (char)(128 | (cp & 63));
+        cp >>= 6;
+    }
+    out[0] = (char)(cp | (n == 1 ? 0 : n == 2 ? 192 : n == 3 ? 224 : 240));
+    return n;
+}
+
+static const char *nc__utf8_next(const char *s, int *cp)
+{
+    // A terminating zero cannot be a continuation byte.
+    return s + nc_utf8_decode(s, 4, cp);
+}
+
+bool nc_utf8_valid(const char *s)
+{
+    if (!s)
+        return false;
+    while (*s)
+    {
+        int cp;
+        const char *next = nc__utf8_next(s, &cp);
+        if (cp == 0xfffd && next == s + 1)
+            return false;
+        s = next;
+    }
+    return true;
+}
+
+int nc_utf8_length(const char *s)
+{
+    int n = 0, cp;
+    while (s && *s && n < 2147483647)
+    {
+        s = nc__utf8_next(s, &cp);
+        n++;
+    }
+    return n;
+}
+
+const NcGlyph *nc__font_find_glyph(const NcFont *font, int codepoint)
 {
     int lo = 0, hi = font->glyph_count - 1;
     while (lo <= hi)
@@ -84,7 +127,8 @@ static const NcGlyph *nc__font_find_glyph(const NcFont *font, int codepoint)
 
 static int nc__compare_codepoints(const void *a, const void *b)
 {
-    return *(const int *)a - *(const int *)b;
+    int x = *(const int *)a, y = *(const int *)b;
+    return (x > y) - (x < y);
 }
 
 NcFont nc_load_font_ex(const char *path, int size, const int *codepoints, int count)
@@ -126,6 +170,18 @@ NcFont nc_load_font_ex(const char *path, int size, const int *codepoints, int co
         nc_log(NC_LOG_ERROR, "nc_load_font_ex: %s is not a valid TTF/OTF font", path);
         free(cps);
         free(ttf);
+        return font;
+    }
+
+    int supported = 0;
+    for (int i = 0; i < unique; i++)
+        if (nc__scalar(cps[i]) && stbtt_FindGlyphIndex(&info, cps[i]))
+            cps[supported++] = cps[i];
+    unique = supported;
+    if (!unique)
+    {
+        free(ttf);
+        free(cps);
         return font;
     }
 
@@ -316,6 +372,8 @@ static void nc__draw_text_impl(NcFont font, int x, int y, float size, float spac
     if (font.base_size <= 0)
         return; // not even a default font (no window)
 
+    if (font.mode && !nc__begin_distance(font.texture, font.mode, font.base_size / (size * font.distance_range)))
+        return;
     vsnprintf(nc__text_buffer, sizeof(nc__text_buffer), fmt, args);
 
     float k = size / (float)font.base_size;
@@ -384,6 +442,8 @@ static void nc__draw_text_impl(NcFont font, int x, int y, float size, float spac
             cursor_x += g->xadvance * k + spacing;
         }
     }
+    if (font.mode)
+        nc__end_effect();
 }
 
 void nc_draw_text(int x, int y, NcColor color, const char *fmt, ...)
@@ -480,4 +540,90 @@ NcVec2 nc_measure_text_ex(NcFont font, const char *text, float size, float spaci
     NcVec2 out = { 0.0f, 0.0f };
     nc__measure_impl(font, text, size, spacing, &out.x, &out.y);
     return out;
+}
+
+NcFont nc_load_sdf_font(const char *path, int size, const int *codepoints, int count)
+{
+    NcFont font = {0};
+    if (!nc.ready || !path || !codepoints || count < 1 || count > 65536 || size < 4 || size > 256)
+        return font;
+    int bytes = 0;
+    unsigned char *data = nc__read_file(path, &bytes);
+    stbtt_fontinfo info;
+    if (!data || bytes < 12 || !stbtt_InitFont(&info, data, 0))
+    {
+        free(data);
+        return font;
+    }
+    int *sorted = malloc(sizeof(int) * (size_t)count);
+    NcGlyph *glyphs = calloc((size_t)count, sizeof(*glyphs));
+    int side = 256;
+    while (side < 4096 && (double)side * side < (double)count * (size + 16) * (size + 16))
+        side *= 2;
+    NcImage atlas = nc_gen_image_color(side, side, NC_BLACK);
+    if (!sorted || !glyphs || !atlas.pixels)
+        goto done;
+    memcpy(sorted, codepoints, sizeof(int) * (size_t)count);
+    qsort(sorted, count, sizeof(int), nc__compare_codepoints);
+    int ascent, x = 1, y = 1, row = 0, used = 0;
+    stbtt_GetFontVMetrics(&info, &ascent, NULL, NULL);
+    float scale = stbtt_ScaleForPixelHeight(&info, (float)size);
+    for (int i = 0; i < count; i++)
+    {
+        int cp = sorted[i];
+        if (!nc__scalar(cp) || (i && sorted[i-1] == cp) || !stbtt_FindGlyphIndex(&info, cp))
+            continue;
+        int advance, w, h, dx, dy;
+        stbtt_GetCodepointHMetrics(&info, cp, &advance, NULL);
+        NcGlyph *g = &glyphs[used++];
+        g->codepoint = cp;
+        g->xadvance = (int)(advance * scale + 0.5f);
+        unsigned char *sdf = stbtt_GetCodepointSDF(&info, scale, cp, 6, 128, 24, &w, &h, &dx, &dy);
+        if (!sdf)
+            continue;
+        if (x + w >= side)
+        {
+            x = 1;
+            y += row + 2;
+            row = 0;
+        }
+        if (x + w >= side || y + h >= side)
+        {
+            stbtt_FreeSDF(sdf, NULL);
+            goto done;
+        }
+        for (int j = 0; j < h; j++)
+            for (int k = 0; k < w; k++)
+            {
+                unsigned char v = sdf[j*w+k];
+                atlas.pixels[(y+j)*side+x+k] = (NcColor){v,v,v,255};
+            }
+        stbtt_FreeSDF(sdf, NULL);
+        g->rect = (NcRect){x,y,w,h};
+        g->xoffset = dx;
+        g->yoffset = dy + (int)(ascent * scale + 0.5f);
+        x += w + 2;
+        if (h > row)
+            row = h;
+    }
+    if (used)
+    {
+        font.texture = nc_load_texture_from_image(atlas);
+        if (font.texture.id)
+        {
+            nc_set_texture_filter(font.texture, NC_FILTER_LINEAR);
+            font.glyphs = glyphs;
+            font.glyph_count = used;
+            font.base_size = size;
+            font.mode = NC_FONT_SDF;
+            font.distance_range = 255.f / 24;
+            glyphs = NULL;
+        }
+    }
+done:
+    nc_unload_image(atlas);
+    free(data);
+    free(glyphs);
+    free(sorted);
+    return font;
 }

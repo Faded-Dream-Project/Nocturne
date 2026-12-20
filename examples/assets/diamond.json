@@ -1,0 +1,31 @@
+{
+  "atlas": {
+    "type": "msdf",
+    "width": 64,
+    "height": 64,
+    "size": 64,
+    "distanceRange": 8,
+    "yOrigin": "bottom"
+  },
+  "metrics": {
+    "ascender": 1
+  },
+  "glyphs": [
+    {
+      "unicode": 9670,
+      "advance": 1,
+      "atlasBounds": {
+        "left": 0,
+        "bottom": 0,
+        "right": 64,
+        "top": 64
+      },
+      "planeBounds": {
+        "left": 0,
+        "bottom": 0,
+        "right": 1,
+        "top": 1
+      }
+    }
+  ]
+}

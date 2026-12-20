@@ -12,6 +12,10 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
+if(@NOCTURNE_PANGO@)
+    find_dependency(PkgConfig)
+    pkg_check_modules(PANGO REQUIRED IMPORTED_TARGET pangocairo>=1.38)
+endif()
 if("@NOCTURNE_BACKEND@" STREQUAL "vulkan")
     find_dependency(Vulkan)
 endif()

@@ -233,3 +233,31 @@ int nc_draw_scene_atlas(const NcAtlasDraw *entries, int count, float max_distanc
     nc_unload_mesh(scratch);
     return submitted;
 }
+
+int nc_draw_scene_graph(const NcSceneNode *nodes, int count, float max_distance)
+{
+    if (!nodes || count < 1 || !nc__mode3d_active())
+        return 0;
+    NcMeshDraw *world = calloc((size_t)count, sizeof(*world));
+    bool *visible = calloc((size_t)count, sizeof(*visible));
+    int drawn = 0;
+    if (world && visible)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            int parent = nodes[i].parent;
+            if (nodes[i].hidden || parent < -1 || parent >= i || (parent >= 0 && !visible[parent]))
+                continue;
+            visible[i] = true;
+            world[i] = nodes[i].local;
+            if (parent >= 0)
+                world[i].transform = nc_mat4_multiply(world[parent].transform, world[i].transform);
+            // Use the transformed mesh bounds even under non-uniform parent scales.
+            world[i].bounds_radius = 0;
+        }
+        drawn = nc_draw_scene(world, count, max_distance);
+    }
+    free(visible);
+    free(world);
+    return drawn;
+}

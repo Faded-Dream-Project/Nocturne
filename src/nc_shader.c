@@ -379,6 +379,13 @@ void nc__glop_end_shader_mode(void)
 
 
 
+bool nc__effect_allowed(unsigned first, unsigned second)
+{
+    return !shader_mode_active && first && nc_gl.IsTexture(first) &&
+           (!second || nc_gl.IsTexture(second)) && first != rt.color && first != rt.depth &&
+           (!second || (second != rt.color && second != rt.depth));
+}
+
 bool nc__glop_draw_fullscreen_pass(NcTexture source, NcShader shader)
 {
     if (!nc.ready || shader_mode_active || nc__mode3d_active() || !nc__shader_slot(shader) ||

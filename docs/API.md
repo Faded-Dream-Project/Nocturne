@@ -600,17 +600,13 @@ depth atlas, each fitted to a slice of the camera's view depth; the scene
 records once per cascade between the begin and `nc_end_shadow_pass`,
 advancing tiles with `nc_next_shadow_cascade()`. Cascade transitions are
 hard (no blend), and splits = 1 is exactly the single-cascade pass.
-Example 31 demonstrates; GL only (native backends decline with a warning
-pending per-cascade selection in the sokol shader). Spot and point
+Example 31 demonstrates the shared GL and native cascade interface. Spot and point
 variants record a perspective depth map: `nc_begin_spot_shadow_pass(
 position, direction, angle, range)` for the cone and
 `nc_begin_point_shadow_pass(position, face, range)` for one face of a
 point light's surroundings; the recorded map applies to the enabled light
 that matches the pass origin. The next shadow pass replaces the previous map. The spot half-angle is in radians. Example 26 shows directional shadows with
-PBR and IBL; example 29 shows spot and point shadows. Spot lights
-(`nc_make_spot_light`) shade with a smooth cone; spot/point shadow passes
-are GL-only for now (native backends decline with one warning until the
-sokol shader learns per-light shadow selection).
+PBR and IBL; example 29 shows spot and point shadows. Spot lights use a smooth cone. Raw shadow depth readback is available on GL and Vulkan.
 
 ### Lighting
 
@@ -644,7 +640,7 @@ decimates a 48-segment sphere to three levels (2401 / 200 / 11 verts).
 IQM (Inter-Quake Model) v2 files load through `nc_load_model` (`.iqm`):
 one engine mesh per IQM mesh, position/UV/normal arrays onto the vertex
 layout, base pose (skin data is read but animated playback is
-glTF-only). Example 33 loads a two-mesh file. M3D is not supported.
+glTF-only). Example 33 loads a two-mesh file. Example 36 imports static Model 3D geometry alongside animated glTF.
 
 ## Images
 
@@ -842,3 +838,84 @@ target switching and readback. Keep queued draws ordered across state
 changes and resource destruction. Handle a zero texture as white for
 shape and mesh submissions. The host still owns presentation. This is
 an internal C interface and can change between releases.
+
+## Scenes and screen-space effects
+
+[Orbit](../examples/36_orbit.c) loads a textured glTF character, samples its
+animation and draws it in both the light and camera passes. Run the example
+from the repository root so the relative asset paths resolve.
+
+- `nc_load_model` accepts binary Model 3D (`.m3d`) and its ASCII form
+  (`.a3d`). It imports static triangle geometry, UVs, colors and normals
+  into one mesh. For animated characters use glTF. Load trusted asset files.
+- `nc_draw_scene_graph(nodes, count, max_distance)` consumes a parent-first
+  array. Give roots parent -1 and transform-only nodes an empty mesh.
+  Each child inherits the parent's transform and visibility. Missing or
+  forward parents hide that branch. The return value counts visible meshes
+  after world-space frustum and optional distance culling. The caller owns
+  meshes and textures.
+- `nc_draw_ssao(target, radius_pixels, strength)` composites a completed
+  render target using 16 nearby depth samples. Begin with 12 pixels and
+  strength 1. Draw outside shader and 3D modes to a different target.
+  Native backends need a single-sample source for depth access.
+- `nc_draw_lit_sprite(diffuse, normals, dest, ambient, lights, count)`
+  uses up to eight point lights. Coordinates and radius use source pixels,
+  with positive Z toward the viewer. Normal maps encode XYZ in RGB from
+  0 through 255. Alpha on the light colors controls intensity.
+
+## Tiled maps
+
+[Island](../examples/37_island.c) uses an external TSX tileset. The same
+scene is included as a TMJ with an inline tileset. The loader accepts finite
+orthogonal TMJ arrays and TMX CSV layers, atlas tilesets at the map tile
+size, external TSJ/TSX references, offsets, opacity, visibility, flip flags
+and animation durations. Paths resolve relative to the containing file.
+Infinite chunks, compressed layers and image collections are outside this
+import profile.
+
+```c
+NcTileMap *map = nc_load_tilemap("examples/assets/island.tmj");
+// Inside the drawing loop
+nc_update_tilemap(map, nc_get_frame_time());
+nc_begin_mode2d(camera);
+nc_draw_tilemap(map, NULL);
+nc_end_mode2d();
+// At shutdown
+nc_unload_tilemap(map);
+```
+
+A null view uses the current camera and target dimensions. Pass a world
+rectangle for a smaller viewport. `nc_tilemap_layer` returns borrowed
+metadata. Edit visibility, opacity or offset there. `nc_tile_gid` strips
+transform flags. `nc_tilemap_collides` tests a world-space box against the
+selected layer's solid tiles and tile-local collision rectangles, including
+flips. Set the boolean tile property `solid` for a full-cell collider.
+Collision uses the logical tile regardless of the displayed animation frame.
+
+## Unicode and rich text
+
+`nc_utf8_decode` reads one scalar from a byte range. Malformed input consumes
+one byte and yields U+FFFD. `nc_utf8_encode` writes up to four bytes plus a
+terminator. `nc_utf8_valid` rejects overlong encodings, surrogates and
+out-of-range values. `nc_utf8_length` counts scalars, including replacements.
+
+For portable layout, give `NcTextStyle` an ordered array of fonts. Each
+`NcTextSpan` supplies UTF-8 text, color and pixel height. Width zero disables
+wrapping. Positive widths break at spaces and then at glyph boundaries.
+`nc_measure_rich_text` and `nc_draw_rich_text` share layout and return the
+occupied size. Keep fonts alive until drawing completes. Use
+`nc_load_sdf_font` with a TrueType outline and codepoint list or
+`nc_load_msdf_font` with an msdf-atlas-gen JSON descriptor and linear RGB
+PNG. Release both with `nc_unload_font`. Rebuild clients after the new
+`NcFont` fields.
+
+For contextual shaping, install PangoCairo development files and enable
+`-DNOCTURNE_PANGO=ON` in CMake or `PANGO=1` with Make. Use a fresh build
+directory when changing this setting. `nc_shape_text` takes the same spans,
+a comma-separated list of system font families, width and alignment.
+Pango uses HarfBuzz for shaping, bidi layout and system font fallback.
+Arabic, Indic scripts and color emoji need fonts covering those characters.
+Cache the returned texture and unload it with `nc_unload_texture`.
+`nc_text_shaping_available()` reports build support. Without this option,
+`nc_shape_text` returns an empty texture and the portable renderer remains
+available.

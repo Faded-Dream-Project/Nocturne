@@ -212,7 +212,7 @@ static const char *NC_SHADER_3D_FS_P3 =
     "                               + uShadowOffset.x * float(cascade), scoord.y); \n"
     "                float refz = scoord.z - 0.0015; \n"
     "                float depth = texture2D(uShadowMap, uv).r; \n"
-    "                if (depth < refz) shadow = 1.0; \n"
+    "                if (depth < refz) shadow = uShadowStrength; \n"
     "            } \n"
     "        } \n"
     "        float ndotl = max(dot(normal, light_dir), 0.0); \n"
@@ -495,45 +495,9 @@ void nc__gl_resume_3d(void)
         nc_gl.UseProgram(renderer3d.shader);
 }
 
-void nc__glop_begin_mode3d(NcCamera3D camera)
+static void nc__upload_scene_uniforms(void)
 {
-    if (!nc.ready || renderer3d.active)
-        return;
-
-    nc__flush_batch(); // 2D first: the pipelines share attribute state
-    renderer3d.active = true;
-    renderer3d.camera = camera.position;
-    NcVec3 forward = nc_vec3_normalize(nc_vec3_sub(camera.target, camera.position));
-    renderer3d.billboard_right = nc_vec3_normalize(nc_vec3_cross(forward, camera.up));
-    renderer3d.billboard_up = nc_vec3_cross(renderer3d.billboard_right, forward);
-
-    // Aspect of whatever is being drawn to: the offscreen target when a
-    // texture mode is active, else the window.
-    int target_w = nc.window_width;
-    int target_h = nc.window_height;
-    if (nc__texture_mode_active())
-        nc__target_size(&target_w, &target_h);
-    float aspect = (target_h > 0) ? (float)target_w / (float)target_h : 1.0f;
-
-    NcMat4 proj = nc__projection3d(camera, aspect);
-    NcMat4 view = nc_mat4_look_at(camera.position, camera.target, camera.up);
-    if (nc__texture_mode_active())
-        proj.m[5] = -proj.m[5];
-    renderer3d.viewproj = nc_mat4_multiply(proj, view);
-    // Offscreen targets store bottom-up; negating NDC y keeps 3D content
-    // upright when the target texture is drawn later (same flip the 2D
-    // batch applies through its default projection).
-
-    nc_gl.Enable(GL_DEPTH_TEST);
-    nc_gl.UseProgram(renderer3d.shader);
-    nc_set_fog(renderer3d.fog_color, renderer3d.fog_start, renderer3d.fog_end);
-    nc_gl.UniformMatrix4fv(renderer3d.loc_viewproj, 1, GL_FALSE, renderer3d.viewproj.m);
-    nc_gl.Uniform1i(renderer3d.loc_texture, 0);
-
-    // Camera for specular highlights.
-    nc_gl.Uniform3f(renderer3d.loc_camera, camera.position.x, camera.position.y, camera.position.z);
-
-    // Upload the light batch once per mode3d block. More lights than the
+    // Upload the current light batch. More lights than the
     // batch: cull to the most relevant NC_LIGHT_BATCH. All enabled
     // directional lights come first (in slot order), then point lights by
     // contribution score (color energy / distance-to-origin over range),
@@ -631,10 +595,51 @@ void nc__glop_begin_mode3d(NcCamera3D camera)
         nc_gl.BindTexture(GL_TEXTURE_CUBE_MAP, 0);
     nc_gl.Uniform1i(renderer3d.loc_ibl, 1);
     nc_gl.ActiveTexture(GL_TEXTURE2);
-    if (renderer3d.shadow_texture)
+    if (renderer3d.shadow_texture && !renderer3d.in_shadow_pass)
         nc_gl.BindTexture(GL_TEXTURE_2D, renderer3d.shadow_texture);
     nc_gl.Uniform1i(renderer3d.loc_shadow_map, 2);
     nc_gl.ActiveTexture(GL_TEXTURE0);
+}
+
+void nc__glop_begin_mode3d(NcCamera3D camera)
+{
+    if (!nc.ready || renderer3d.active)
+        return;
+
+    nc__flush_batch(); // 2D first: the pipelines share attribute state
+    renderer3d.active = true;
+    renderer3d.camera = camera.position;
+    NcVec3 forward = nc_vec3_normalize(nc_vec3_sub(camera.target, camera.position));
+    renderer3d.billboard_right = nc_vec3_normalize(nc_vec3_cross(forward, camera.up));
+    renderer3d.billboard_up = nc_vec3_cross(renderer3d.billboard_right, forward);
+
+    // Aspect of whatever is being drawn to: the offscreen target when a
+    // texture mode is active, else the window.
+    int target_w = nc.window_width;
+    int target_h = nc.window_height;
+    if (nc__texture_mode_active())
+        nc__target_size(&target_w, &target_h);
+    float aspect = (target_h > 0) ? (float)target_w / (float)target_h : 1.0f;
+
+    NcMat4 proj = nc__projection3d(camera, aspect);
+    NcMat4 view = nc_mat4_look_at(camera.position, camera.target, camera.up);
+    if (nc__texture_mode_active())
+        proj.m[5] = -proj.m[5];
+    renderer3d.viewproj = nc_mat4_multiply(proj, view);
+    // Offscreen targets store bottom-up; negating NDC y keeps 3D content
+    // upright when the target texture is drawn later (same flip the 2D
+    // batch applies through its default projection).
+
+    nc_gl.Enable(GL_DEPTH_TEST);
+    nc_gl.UseProgram(renderer3d.shader);
+    nc_set_fog(renderer3d.fog_color, renderer3d.fog_start, renderer3d.fog_end);
+    nc_gl.UniformMatrix4fv(renderer3d.loc_viewproj, 1, GL_FALSE, renderer3d.viewproj.m);
+    nc_gl.Uniform1i(renderer3d.loc_texture, 0);
+
+    // Camera for specular highlights.
+    nc_gl.Uniform3f(renderer3d.loc_camera, camera.position.x, camera.position.y, camera.position.z);
+
+    nc__upload_scene_uniforms();
 }
 
 void nc__glop_end_mode3d(void)
@@ -969,34 +974,45 @@ void nc__glop_draw_grid(int slices, float spacing)
 
 void nc__glop_set_ambient_light(NcColor color)
 {
+    if (renderer3d.active)
+        nc__flush_mesh_batch();
     renderer3d.ambient = color;
+    if (renderer3d.active && !renderer3d.in_shadow_pass)
+        nc__upload_scene_uniforms();
 }
 
 void nc__glop_set_material(float metallic, float roughness, float specular)
 {
+    if (renderer3d.active)
+        nc__flush_mesh_batch();
     if (!isfinite(metallic) || !isfinite(roughness) || !isfinite(specular))
         return;
     renderer3d.material_metallic = nc_clamp(metallic, 0.0f, 1.0f);
     renderer3d.material_roughness = nc_clamp(roughness, 0.0f, 1.0f);
     renderer3d.material_specular = nc_clamp(specular, 0.0f, 1.0f);
+    if (renderer3d.active && !renderer3d.in_shadow_pass)
+        nc__upload_scene_uniforms();
 }
 
 void nc__glop_set_material_maps(const NcMaterialMaps *maps)
 {
-    if (!maps || (!maps->normal.id && !maps->orm.id && !maps->emissive.id))
-    {
-        memset(&renderer3d.maps, 0, sizeof(renderer3d.maps));
-        return;
-    }
-    renderer3d.maps = *maps;
+    if (renderer3d.active)
+        nc__flush_mesh_batch();
+    renderer3d.maps = maps ? *maps : (NcMaterialMaps){0};
+    if (renderer3d.active && !renderer3d.in_shadow_pass)
+        nc__upload_scene_uniforms();
 }
 
 void nc__glop_set_ibl(NcCubemap environment, float strength)
 {
+    if (renderer3d.active)
+        nc__flush_mesh_batch();
     if (strength < 0.0f || !isfinite(strength))
         strength = 0.0f;
     renderer3d.ibl = environment;
     renderer3d.ibl_strength = strength;
+    if (renderer3d.active && !renderer3d.in_shadow_pass)
+        nc__upload_scene_uniforms();
 }
 
 // Shadow pass: an orthographic depth-only render from the sun. The map is
@@ -1482,9 +1498,13 @@ int nc__glop_shadow_map_size(void)
 
 void nc__glop_set_light(int index, NcLight light)
 {
+    if (renderer3d.active)
+        nc__flush_mesh_batch();
     if (index < 0 || index >= NC_MAX_LIGHTS)
         return;
     renderer3d.lights[index] = light;
+    if (renderer3d.active && !renderer3d.in_shadow_pass)
+        nc__upload_scene_uniforms();
 }
 
 #define NC_PRIMITIVE(name) void nc__glop_##name

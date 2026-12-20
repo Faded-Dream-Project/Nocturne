@@ -17,7 +17,8 @@ Nocturne is under active development in phases (the full plan is the
 | 2 | Make it usable by others: zlib license, CI on every push (gcc/clang, sanitizers, valgrind, CMake), install support (pkg-config + `find_package`), amalgamation build, release pipeline | **done** |
 | 3 | Desktop, browser, Android NativeActivity, iOS UIKit, Linux DRM/KMS and Mesa software rendering | **implemented** |
 | 4 | GL/GLES/WebGL2, Vulkan, Metal, D3D11, shaders, render targets, instancing and render stats | **validation pending** |
-| 5 | glTF and GLB, skeletal animation, state machines, OBJ materials and mesh tools | **in progress** |
+| 5 | Animated glTF, OBJ, IQM, M3D, PBR, shadows, SSAO, scene graphs and sprite lighting | **implemented** |
+| 6 | Tiled maps, particles, Unicode, SDF/MSDF fonts, rich text and optional shaping | **implemented** |
 
 Display and touchscreen input work on a physical Android device with the
 debug APK. The [roadmap](docs/roadmap.md) tracks remaining checks for
@@ -342,6 +343,12 @@ containers and old hardware (see `docs/API.md`).
 | `examples/18_split_screen.c` | split-screen cameras, sprite animation, timers and tween sequences |
 | `examples/19_touch.c` | mobile multitouch, lifecycle callbacks and desktop mouse fallback |
 | `examples/20_model_states.c` | embedded glTF crystal with looping hover, jump input and an automatic return transition |
+| [36 Orbit](examples/36_orbit.c) | animated glTF robot, M3D fins, PBR lighting, shadows and SSAO |
+| [37 Island](examples/37_island.c) | animated Tiled layers, collisions, normal-mapped sprite and multilingual text |
+
+Enable optional system font shaping and emoji with `make PANGO=1 linux` or
+`cmake -S . -B build/shaped -DNOCTURNE_PANGO=ON`. This requires pkg-config,
+PangoCairo development files and fonts for the scripts you want to display.
 
 Each is built by `make` and prints its own instructions. `docs/API.md` is the
 full API tour.
@@ -385,13 +392,15 @@ third_party/        vendored GLFW, stb, miniaudio and cgltf — see third_party/
 
 ## Dependencies
 
-Four libraries are vendored in `third_party/` with
+Libraries are vendored in `third_party/` with
 their licenses (see `third_party/README.md` for versions and links):
 
 - **GLFW** (zlib) — windowing, context and input platform layer
 - **stb** (public domain) — image decoding, font baking, OGG decoding
 - **miniaudio** (MIT-0) — audio device, decoding, mixing
 - **cgltf** (MIT) — glTF and GLB parsing
+- **Model 3D SDK** (MIT) — M3D and A3D import
+- **cJSON and yxml** (MIT) — map and font metadata
 
 Nocturne resolves OpenGL functions itself. Native targets also use the
 platform SDKs and display libraries listed above.
