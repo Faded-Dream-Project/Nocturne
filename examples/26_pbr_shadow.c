@@ -78,7 +78,7 @@ int main(void)
     NcCubemap env = nc_load_cubemap(imgs);
     for (int i = 0; i < 6; i++)
         nc_unload_image(imgs[i]);
-    nc_set_ibl(env, 0.6f);
+    nc_set_ibl(env, 0.25f);
 
     NcCamera3D camera;
     camera.position = nc_vec3(4.5f, 3.5f, 5.5f);
@@ -88,9 +88,16 @@ int main(void)
     camera.projection = NC_CAMERA_PERSPECTIVE;
 
     bool shadows = true;
+    bool checked = false;
+    int frame = 0;
+    // Neutral gray receiver: a white ground under a white-ish sun and IBL
+    // clips to white and hides the shadow entirely (the first real-GPU
+    // retest saw exactly that). Gray keeps the lit/shadow delta visible.
     NcMesh ground = nc_gen_mesh_plane(1);
+    NcColor receiver = NC_COLOR(128, 128, 132, 255);
     while (!nc_window_should_close())
     {
+        frame++;
         nc_begin_drawing();
         if (nc_key_pressed(NC_KEY_SPACE))
             shadows = !shadows;
@@ -110,14 +117,14 @@ int main(void)
                                  nc_vec3(0, 1, 0), 6.0f);
             nc_draw_model_ex(model, nc_vec3(0, 0, 0), nc_vec3(0, 0, 0), 1,
                              NC_WHITE);
-            nc_draw_mesh(ground, nc_mat4_identity(), (NcTexture){0}, NC_WHITE);
-            nc_end_shadow_pass(0.65f);
+            nc_draw_mesh(ground, nc_mat4_scale(8, 1, 8), (NcTexture){0}, NC_WHITE);
+            nc_end_shadow_pass(0.75f);
         }
 
         nc_draw_model_ex(model, nc_vec3(0, 0, 0),
                          nc_vec3(0, (float)fmod(nc_get_time() * 30.0, 360.0), 0),
                          1, NC_WHITE);
-        nc_draw_mesh(ground, nc_mat4_identity(), (NcTexture){0}, NC_WHITE);
+        nc_draw_mesh(ground, nc_mat4_scale(8, 1, 8), (NcTexture){0}, receiver);
         nc_draw_grid(12, 1.0f);
         nc_end_mode3d();
 
@@ -129,6 +136,41 @@ int main(void)
                      shadows ? "on" : "off");
         nc_draw_text(20, 92, NC_ORANGE, "SPACE toggles shadows - ESC quits");
         nc_end_drawing();
+
+        // One-shot shadow check on the receiver: a pixel under the model
+        // (the ground a little toward the sun-opposite side) must be darker
+        // than a lit pixel far from it. Printed so the tester's real-GPU
+        // run can be compared with the llvmpipe/lavapipe numbers.
+        if (shadows && !checked && model.mesh_count && frame > 2)
+        {
+            checked = true;
+            // Darkest ground pixel in the band right of the model = the
+            // cast shadow (the sun comes from -x, -z); a bright reference
+            // pixel far right = lit floor. Model-independent, so a bobbing
+            // or turning character still finds its own shadow.
+            NcImage s = nc_load_image_from_screen();
+            NcColor *px = (NcColor *)s.pixels;
+            int y0 = (int)(s.height * 0.56f), y1 = (int)(s.height * 0.70f);
+            int x0 = s.width / 2, x1 = s.width / 2 + s.width / 3;
+            int best = -1, bx = 0, by = 0;
+            for (int y = y0; y < y1; y += 2)
+                for (int x = x0; x < x1; x += 2)
+                {
+                    NcColor p = px[y * s.width + x];
+                    if (p.a < 200 || p.r > 150)
+                        continue; // skip HUD/glyphs: ground-only zone
+                    int sum = p.r + p.g + p.b;
+                    if (best < 0 || sum < best)
+                        best = sum, bx = x, by = y;
+                }
+            NcColor dark = px[by * s.width + bx];
+            NcColor lite = px[(int)(s.height * 0.62f) * s.width + s.width - (int)(s.width * 0.06f)];
+            bool pass = (dark.r + dark.g + dark.b) < (lite.r + lite.g + lite.b) - 18;
+            printf("EX26 shadow=(%d,%d,%d)@(%d,%d) lit=(%d,%d,%d) %s\n",
+                   dark.r, dark.g, dark.b, bx, by, lite.r, lite.g, lite.b,
+                   pass ? "PASS" : "FAIL");
+            nc_unload_image(s);
+        }
 
         if (nc_key_pressed(NC_KEY_ESCAPE))
             break;

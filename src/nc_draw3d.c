@@ -1081,12 +1081,19 @@ static NcMat4 record_cascade_tile(NcVec3 dir, NcVec3 center, float extents)
     return nc_mat4_multiply(proj, view);
 }
 
-// The shader compares in the 0..1 depth range; GL's depth is -1..1 after
-// projection, so bias the matrix half a depth unit.
+// The shader samples the map with the matrix's output directly as texture
+// coordinates, so x, y and z must all arrive in 0..1: NDC is -1..1, hence
+// the half-scale-and-offset on all three axes (the old version only biased
+// z, so the lookup read NDC x in [-1,1] as a [0,1] u coordinate - the left
+// half of the view never matched and the right half sampled mirrored).
 static NcMat4 bias_light_matrix(NcMat4 viewproj)
 {
     NcMat4 bias = nc_mat4_identity();
+    bias.m[0] = 0.5f;
+    bias.m[5] = 0.5f;
     bias.m[10] = 0.5f;
+    bias.m[12] = 0.5f;
+    bias.m[13] = 0.5f;
     bias.m[14] = 0.5f;
     return nc_mat4_multiply(bias, viewproj);
 }
@@ -1190,8 +1197,15 @@ bool nc__glop_begin_shadow_pass(NcVec3 light_direction, NcVec3 center, float ext
     nc_gl.Viewport(0, 0, renderer3d.shadow_size, renderer3d.shadow_size);
     nc_gl.Clear(GL_DEPTH_BUFFER_BIT);
     // Draw with the light's view-projection for subsequent submissions.
+    // The uViewProj uniform must switch NOW (see the comment in
+    // begin_perspective_shadow): the shader still holds the camera matrix
+    // from begin_mode3d, and the end-of-pass flush renders the queued
+    // geometry with it - recording the camera's depth image instead of
+    // the light's (identical coverage for every light type, ~0.99 depths,
+    // shadows that barely darken: exactly what the real-GPU retest saw).
     renderer3d.saved_viewproj = renderer3d.viewproj;
     renderer3d.viewproj = renderer3d.shadow_viewproj;
+    nc_gl.UniformMatrix4fv(renderer3d.loc_viewproj, 1, GL_FALSE, renderer3d.viewproj.m);
     renderer3d.in_shadow_pass = true;
     nc__gl_check("begin_shadow_pass: bound");
     // Flag the first enabled directional light as the map's owner so the
@@ -1264,6 +1278,7 @@ bool nc__glop_begin_cascaded_shadow_pass(NcVec3 light_direction, NcVec3 center,
     nc_gl.Clear(GL_DEPTH_BUFFER_BIT);
     renderer3d.saved_viewproj = renderer3d.viewproj;
     renderer3d.viewproj = renderer3d.shadow_viewproj;
+    nc_gl.UniformMatrix4fv(renderer3d.loc_viewproj, 1, GL_FALSE, renderer3d.viewproj.m);
     renderer3d.in_shadow_pass = true;
     renderer3d.shadow_source = -1;
     for (int i = 0; i < NC_MAX_LIGHTS; i++)
@@ -1302,6 +1317,10 @@ bool nc__glop_next_shadow_cascade(void)
     renderer3d.shadow_mvp = bias_light_matrix(renderer3d.shadow_viewproj);
     renderer3d.shadow_mvps[next] = renderer3d.shadow_mvp;
     renderer3d.viewproj = renderer3d.shadow_viewproj;
+    // Same immediate upload as the pass begins: without it the tile renders
+    // with the previous cascade's matrix on the shader and the atlas gets
+    // wrong depths per tile (the CSM shadow lookup then never matches).
+    nc_gl.UniformMatrix4fv(renderer3d.loc_viewproj, 1, GL_FALSE, renderer3d.viewproj.m);
     // Viewport onto this tile's slice of the atlas.
     nc_gl.Viewport(next * renderer3d.shadow_size, 0,
                    renderer3d.shadow_size, renderer3d.shadow_size);
@@ -1332,11 +1351,17 @@ static bool begin_perspective_shadow(NcVec3 position, NcVec3 direction, float fo
     NcVec3 dir = nc_vec3_normalize(direction);
     NcVec3 target = nc_vec3_add(position, nc_vec3_scale(dir, range * 0.5f));
     NcMat4 view = nc_mat4_look_at(position, target, nc_vec3(0, 1, 0));
-    NcMat4 proj = nc_mat4_perspective(fov_y, 1.0f, 0.05f, range);
+    // A near plane of range/20 (not a fixed 0.05) keeps the depth range
+    // spread over the light's reach: with 0.05 every occluder crushed
+    // into the top ~1% of the depth range, which the tester saw as
+    // near-identical ~0.999 coverage counts for every projection.
+    NcMat4 proj = nc_mat4_perspective(fov_y, 1.0f, range * 0.05f, range);
     NcMat4 viewproj = nc_mat4_multiply(proj, view);
     renderer3d.shadow_viewproj = viewproj;
+    // Same xyz 0..1 remap as bias_light_matrix (see its comment).
     NcMat4 bias = nc_mat4_identity();
-    bias.m[10] = 0.5f; bias.m[14] = 0.5f;
+    bias.m[0] = 0.5f; bias.m[5] = 0.5f; bias.m[10] = 0.5f;
+    bias.m[12] = 0.5f; bias.m[13] = 0.5f; bias.m[14] = 0.5f;
     renderer3d.shadow_mvp = nc_mat4_multiply(bias, viewproj);
 
     nc__flush_mesh_batch();
@@ -1347,6 +1372,7 @@ static bool begin_perspective_shadow(NcVec3 position, NcVec3 direction, float fo
     nc_gl.Clear(GL_DEPTH_BUFFER_BIT);
     renderer3d.saved_viewproj = renderer3d.viewproj;
     renderer3d.viewproj = viewproj;
+    nc_gl.UniformMatrix4fv(renderer3d.loc_viewproj, 1, GL_FALSE, renderer3d.viewproj.m);
     renderer3d.in_shadow_pass = true;
     nc__gl_check("begin_perspective_shadow: bound");
     // Flag the first enabled light of the wanted type near this position.

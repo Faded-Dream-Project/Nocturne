@@ -27,6 +27,7 @@ int main(void)
     NcLight lamp = nc_make_point_light(nc_vec3(6, 3, 2), NC_COLOR(90, 140, 255, 255), 10.0f);
     nc_set_light(1, lamp);
 
+    bool checked = false;
     NcCamera3D camera;
     camera.position = nc_vec3(7, 4.5f, 8.0f);
     camera.target = nc_vec3(0, 0.5f, 0);
@@ -67,6 +68,7 @@ int main(void)
             nc_end_shadow_pass(0.5f);
         }
         nc_set_ambient_light(NC_COLOR(25, 25, 35, 255));
+        nc_draw_plane((NcVec3){ 0, 0, 0 }, (NcVec2){ 24, 24 }, NC_COLOR(120, 120, 126, 255));
         nc_draw_grid(10, 1.0f);
         nc_draw_mesh(sphere, nc_mat4_translate(0, 0.5f, 0), (NcTexture){0}, NC_WHITE);
         nc_draw_mesh(column, nc_mat4_translate(2.5f, 1.0f, -1.5f), (NcTexture){0}, NC_WHITE);
@@ -77,6 +79,26 @@ int main(void)
                      spot_on ? "on" : "off", point_on ? "on" : "off");
         nc_draw_text(20, 44, NC_LIME, "S spot, P point, ESC quits");
         nc_end_drawing();
+
+        // One-shot assertion: the ground beyond the sphere, opposite the
+        // spot's direction, lies inside the cone's shadow; a lit patch
+        // further out does not. The spot looks toward (0.4,-1,0.2) from
+        // (0,6,0), so the shadow of the origin sphere lands around the
+        // screen center-left, and the far right floor stays lit.
+        if (!checked)
+        {
+            checked = true;
+            NcImage s = nc_load_image_from_screen();
+            NcColor *px = (NcColor *)s.pixels;
+            int shadow_y = (int)(s.height * 0.62f);
+            NcColor dark = px[shadow_y * s.width + s.width / 2 - (int)(s.width * 0.06f)];
+            NcColor lite = px[shadow_y * s.width + s.width - (int)(s.width * 0.08f)];
+            bool pass = (dark.r + dark.g + dark.b) < (lite.r + lite.g + lite.b) - 18;
+            printf("EX29 shadow=(%d,%d,%d) lit=(%d,%d,%d) %s\n",
+                   dark.r, dark.g, dark.b, lite.r, lite.g, lite.b,
+                   pass ? "PASS" : "FAIL");
+            nc_unload_image(s);
+        }
 
         if (nc_key_pressed(NC_KEY_ESCAPE))
             break;

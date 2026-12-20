@@ -43,7 +43,10 @@ static void record_and_report(const char *name, bool pass)
         lo = fminf(lo, depth[i]);
         hi = fmaxf(hi, depth[i]);
         mean += depth[i];
-        occluded += depth[i] < 0.999f;
+        // A texel records geometry when it is clearly inside the projection's
+        // depth range: cleared texels sit at 1.0, and a correctly spread map
+        // puts occluders well below the near-empty 0.99+ band.
+        occluded += depth[i] < 0.98f;
     }
     mean /= got;
     printf("%-11s %4dx%-4d occluder texels %7d (%5.1f%%) min %.3f mean %.3f max %.3f\n",
@@ -120,10 +123,37 @@ int main(void)
             record_and_report("point", p);
         }
 
-        nc_draw_mesh(ground, nc_mat4_scale(20, 1, 20), (NcTexture){0}, NC_WHITE);
+        nc_draw_mesh(ground, nc_mat4_scale(20, 1, 20), (NcTexture){0},
+                     NC_COLOR(120, 120, 126, 255));
         nc_draw_mesh(sphere, nc_mat4_translate(0, 1, 0), (NcTexture){0}, NC_WHITE);
         nc_draw_grid(10, 1.0f);
         nc_end_mode3d();
+
+        // Shadow assertion on the visible frame: the patch behind the
+        // sphere (screen center, just below it) is darker than the floor
+        // at the frame's right edge. The sun comes from (-0.5,-1,-0.3),
+        // so the sphere's shadow lands center-right.
+        {            // Skip the first frame: the post-swap readback of frame one
+            // can still return cleared buffers on some drivers (the
+            // first-frame readback quirk example 35 documents).
+            static int frame = 0;
+            if (++frame > 2)
+            {
+            nc_end_drawing();
+            NcImage s = nc_load_image_from_screen();
+            NcColor *px = (NcColor *)s.pixels;
+            int y = (int)(s.height * 0.58f);
+            NcColor dark = px[y * s.width + s.width / 2 + (int)(s.width * 0.05f)];
+            NcColor lite = px[y * s.width + s.width - (int)(s.width * 0.07f)];
+            bool pass = (dark.r + dark.g + dark.b) < (lite.r + lite.g + lite.b) - 18;
+            printf("EX30 shadow=(%d,%d,%d) lit=(%d,%d,%d) %s\n",
+                   dark.r, dark.g, dark.b, lite.r, lite.g, lite.b,
+                   pass ? "PASS" : "FAIL");
+            nc_unload_image(s);
+            nc_begin_drawing();
+            nc_draw_text(20, 68, NC_ORANGE, "see console: per-pass map stats + shadow check");
+            }
+        }
 
         nc_draw_text(20, 20, NC_WHITE, "shadow map verification: R re-records, ESC quits");
         nc_draw_text(20, 44, NC_LIME, "console prints occluder coverage per pass");

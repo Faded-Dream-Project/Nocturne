@@ -33,6 +33,39 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Engine (0.3.0 track)
 
+- **GL shadows actually recorded light-space depth (major fix).** Every
+  shadow pass set `renderer3d.viewproj` to the light matrix but never
+  re-uploaded the `uViewProj` uniform, so the depth map recorded the
+  MAIN CAMERA's depth image instead of the light's. This is what the
+  real-GPU retest saw: identical occluder counts (1907 rows of 2048) for
+  different projections (all projections produced the same camera-depth
+  silhouette), depth values crushed at ~0.99, shadows that never visibly
+  darkened, and example 26's receiver blowing out to white. The uniform
+  is now uploaded at every pass begin and cascade advance. Verified by
+  pixel-probing: directional maps now show true ortho depths (~0.5 for
+  ground 16 units from the light), spot/point passes produce distinct
+  perspective depth bands, and a box-over-plane scene shows a visible
+  displaced shadow on the ground grid.
+- **Shadow lookup matrix biased on all axes.** `bias_light_matrix` only
+  remapped z; the shader then used NDC x (-1..1) directly as a texture
+  coordinate, so the left half of the view never matched a shadow and
+  the right half sampled mirrored texels. All of x, y, z now map to
+  0..1 (the perspective spot/point path built the same matrix inline and
+  is fixed the same way).
+- **Perspective shadow near plane scales with range.** A fixed 0.05
+  near plane over a 12-unit range crushed all depths into the top ~1%
+  of the range; the near plane is now range/20.
+- **Shadow examples 26/29/30/31 reworked for visible verification.** Each
+  has a neutral gray receiver plane and an end-of-frame pixel assertion
+  that reads a shadowed and a lit ground pixel and prints
+  `EXnn shadow=(r,g,b) lit=(r,g,b) PASS/FAIL`. All four PASS on llvmpipe
+  (software GL). Example 26's IBL strength dropped from 0.6 to 0.25 (the
+  white ground under the white-ish sun and IBL clipped to white, hiding
+  the shadow) and its ground is now gray; example 30's occluder metric
+  counts texels under 0.98 (the old 0.999 threshold counted the crushed
+  near-1.0 band) and its main view shows the sphere's shadow on a gray
+  ground.
+
 - **Native resource-table initialization (fixes example 21 double-free).**
   The GL device open called `nc__res_init()` but the native renderer never
   did, so every stale-handle token minted to 0 — which the unload guards

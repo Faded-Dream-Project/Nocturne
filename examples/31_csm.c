@@ -103,6 +103,7 @@ int main(void)
             report_atlas(splits);
         }
 
+        nc_draw_plane((NcVec3){ 0, 0, 0 }, (NcVec2){ 48, 48 }, NC_COLOR(120, 120, 126, 255));
         nc_draw_grid(16, 2.0f);
         for (int i = 0; i < 4; i++)
         {
@@ -111,6 +112,43 @@ int main(void)
             nc_draw_cylinder(nc_vec3(-6 + i * 4, 2, -6 + i * 5), 0.6f, 4.0f, NC_WHITE);
         }
         nc_end_mode3d();
+
+        // Shadow assertion: the nearest pillar (i = 0 at (-6,2,-6)) casts
+        // onto the floor to its right (sun from (-0.5,-1,-0.3)); the far
+        // left floor next to it stays lit.
+        {            // Skip the first frame: the post-swap readback of frame one
+            // can still return cleared buffers on some drivers (the
+            // first-frame readback quirk example 35 documents).
+            static int frame = 0;
+            if (++frame > 2)
+            {
+            nc_end_drawing();
+            NcImage s = nc_load_image_from_screen();
+            NcColor *px = (NcColor *)s.pixels;
+            // Darkest ground pixel in a band around the pillar bases =
+            // a cast shadow; the bottom-right floor near the camera is lit.
+            int best = -1, bx = 0, by = 0;
+            for (int y = (int)(s.height * 0.45f); y < (int)(s.height * 0.75f); y += 2)
+                for (int x = (int)(s.width * 0.2f); x < (int)(s.width * 0.8f); x += 2)
+                {
+                    NcColor p = px[y * s.width + x];
+                    if (p.a < 200 || p.r > 160)
+                        continue; // skip pillars/HUD: gray floor only
+                    int sum = p.r + p.g + p.b;
+                    if (best < 0 || sum < best)
+                        best = sum, bx = x, by = y;
+                }
+            NcColor dark = px[by * s.width + bx];
+            NcColor lite = px[(s.height - 4) * s.width + s.width - (int)(s.width * 0.10f)];
+            bool pass = (dark.r + dark.g + dark.b) < (lite.r + lite.g + lite.b) - 18;
+            printf("EX31 shadow=(%d,%d,%d)@(%d,%d) lit=(%d,%d,%d) %s\n",
+                   dark.r, dark.g, dark.b, bx, by, lite.r, lite.g, lite.b,
+                   pass ? "PASS" : "FAIL");
+            nc_unload_image(s);
+            nc_begin_drawing();
+            nc_draw_text(20, 68, NC_ORANGE, "see console: CSM shadow check per frame");
+            }
+        }
 
         nc_draw_text(20, 20, NC_WHITE, "cascades: %d  (+/- changes, 1 = single cascade)", splits);
         nc_draw_text(20, 44, NC_LIME, "four pillars, near to far; ESC quits");
