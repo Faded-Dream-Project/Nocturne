@@ -2,7 +2,7 @@
 
 **Mission:** Nocturne becomes the engine behind every Faded Dream Games Project (FDGP) game, and the best small C game library available: smaller, faster, safer, better tested and better documented than raylib, on every platform FDGP ships to.
 
-The repository contains 19 examples and six test programs. Checked items describe code or tooling present in the repository. Hardware validation, CI results and release milestones are tracked separately. The counts under Phase 1 describe the original foundation milestone.
+The repository contains 35 examples and seven test programs. Checked items describe code or tooling present in the repository. Hardware validation, CI results and release milestones are tracked separately. The counts under Phase 1 describe the original foundation milestone.
 
 ---
 
@@ -44,7 +44,7 @@ Nothing else matters if the library can't be legally used or reliably built.
 - [x] Install support: `pkg-config` file, CMake `find_package(Nocturne)` config, `make install` verified.
 - [x] Single-file "amalgamation" build option (`nocturne_all.c`) so a game can compile Nocturne as one translation unit.
 
-**Exit criteria** — A new user can clone, build and run all examples on Linux in under two minutes. The install job builds the examples and runs a separate consumer via pkg-config. The full timed example run remains unverified.
+**Exit criteria** — A new user can clone, build and run all examples on Linux in under two minutes. The install job builds the examples and runs a separate consumer via pkg-config. A fresh SSH clone, Clang build with CMake and Ninja, and startup of all 35 OpenGL examples took 38 seconds on the Linux machine below. A temporary linker wrapper closed each loop after at most ten frames. All examples exited successfully, although example 29 printed a failed pixel check and audio examples used silent fallback.
 
 ---
 
@@ -105,7 +105,8 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 - [x] IQM import (format v2 via `nc_load_model`, example 33, base pose only - animated playback is glTF-only). M3D support still open.
 
 - [ ] **PBR materials** (metallic-roughness): [x] albedo, normal, ORM and emissive maps (glTF import + `nc_set_material_maps`, example 27), [x] image-based lighting with environment maps (`nc_set_ibl`, example 26); still open: native-backend sampling of maps/IBL/shadows (sokol shader regeneration).
-- [ ] **Shadows (implemented, awaiting real-GPU confirmation):** spot and point shadows (GL: `nc_begin_spot_shadow_pass` / `nc_begin_point_shadow_pass`, perspective depth maps, per-light flags, example 29; native backends decline with a warning — GL-only until per-light shadow selection lands in the sokol shader). Directional cascaded shadow maps (multi-split) for the GL path (`nc_begin_cascaded_shadow_pass`, 1..4 splits in one atlas, per-cascade view-depth selection with hard transitions, example 31); native backends decline with a warning (per-cascade selection is not in the sokol shader yet). Shadow passes are verifiable without framebuffer readback: `nc_read_shadow_depth()` reads the depth map directly (example 30). The blank-frame-after-shadow-pass bug on real GPUs (un-restored viewport + draw-buffer state after the depth-only pass) is fixed; verified on llvmpipe by pixel readback, but a real-GPU run of examples 26/29/30/31 by the tester is still required before this item is done.
+- [ ] **Shadows on real GPUs.** OpenGL supports spot and single-face point passes (example 29), direct depth readback with `nc_read_shadow_depth()` (example 30), and one to four directional cascades in an atlas with hard transitions (example 31). Native backends decline spot, point and cascaded passes pending shader support. Resolve the example 29 failure below and confirm each light casts a visible shadow independently.
+
 - [x] More lights than the fixed slots with light culling: 64 slots, 8 shaded per draw by contribution (GL + native, example 28). SSAO still open.
 - [x] Perspective skybox using a cubemap.
 - [x] Linear distance fog, heightmap mesh generation, camera-facing billboards and planar decals.
@@ -118,6 +119,22 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 - [ ] Dynamic lights in 2D (normal-mapped sprites) for 2.5D games.
 
 **Exit criteria:** load an animated, textured glTF character with PBR lighting and a shadow, in a single short example.
+
+### Linux GPU validation (2026-12-20)
+
+Tested on X11 with one 1920×1080 display, a GeForce GTX 1050 Ti and NVIDIA driver 550.163.01.
+
+| Build | CTest programs passed | Observations |
+|---|---:|---|
+| Default OpenGL, GL 3.3 core, GLES 3 | 7/7 each | All three configurations passed the full suite. Shadow examples below used default OpenGL. |
+| Vulkan with the NVIDIA ICD | 4/7 | Core (including resize), audio, gamepad and model passed. Failures covered stencil and mirrored wrapping in test_2d (3), skybox, lighting and instancing in test_3d (10), and shaders, render targets and MSAA in test_shader (22). |
+
+All 35 Vulkan examples completed short startup runs. Example 32 showed the cube grid on both backends. At 800×520 with 5,000 cubes and eight lights, the smoothed frame time after 300 frames was 1.03 ms on OpenGL and 1.00 ms on Vulkan. These are single-run frame times including CPU work. Vulkan readback and rendering validation remain open.
+
+OpenGL window captures showed visible scenes in examples 26, 29, 30 and 31. Example 35 restored the 400×300 viewport after each shadow pass and reported no GL errors.
+
+- Examples 26, 30 and 31 passed their contrast checks. Example 30 read all three depth maps and example 31 reported occluders in all four cascades. Contrast alone cannot establish that the shadow caused the difference.
+- Example 29 repeatedly reported **FAIL** with shadow RGB (15, 16, 26) and lit RGB (20, 22, 33). In a temporary probe at frame five, the pixels below the top 90 rows were identical with neither pass, either pass alone, or both enabled. The GL implementation reuses one depth map and selects the last pass's light. Check single-pass shading as well as pass ordering before closing this item.
 
 ---
 
