@@ -96,6 +96,8 @@ NC_CMD(set_material, nc_set_material, (float metallic, float roughness, float sp
 NC_CMD(set_material_maps, nc_set_material_maps, (const NcMaterialMaps *maps), (maps))
 NC_CMD(set_ibl, nc_set_ibl, (NcCubemap environment, float strength), (environment, strength))
 NC_QUERY(bool, begin_shadow_pass, nc_begin_shadow_pass, (NcVec3 light_direction, NcVec3 center, float extents), (light_direction, center, extents))
+NC_QUERY(bool, begin_spot_shadow_pass, nc_begin_spot_shadow_pass, (NcVec3 position, NcVec3 direction, float angle, float range), (position, direction, angle, range))
+NC_QUERY(bool, begin_point_shadow_pass, nc_begin_point_shadow_pass, (NcVec3 position, NcVec3 face, float range), (position, face, range))
 NC_CMD(end_shadow_pass, nc_end_shadow_pass, (float strength), (strength))
 NC_CMD(set_light, nc_set_light, (int index, NcLight light), (index, light))
 NC_CMD(draw_billboard, nc_draw_billboard, (NcTexture texture, NcVec3 center, NcVec2 size, NcColor tint), (texture, center, size, tint))

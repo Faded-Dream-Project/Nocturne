@@ -1181,6 +1181,31 @@ static bool native_begin_shadow_pass(NcVec3 direction, NcVec3 center, float exte
     sg_begin_pass(&pass);
     return true;
 }
+// Spot/point shadow passes: the native shader's depth lookup assumes the
+// directional ortho matrix, so perspective passes decline (one warning)
+// until the sokol shader learns per-light shadow selection.
+static bool native_begin_spot_shadow_pass(NcVec3 position, NcVec3 direction, float angle, float range)
+{
+    (void)position; (void)direction; (void)angle; (void)range;
+    static bool warned;
+    if (!warned)
+    {
+        warned = true;
+        nc_log(NC_LOG_WARNING, "nc_begin_spot_shadow_pass: spot shadows are GL-only pending per-light shadow selection in the sokol shader");
+    }
+    return false;
+}
+static bool native_begin_point_shadow_pass(NcVec3 position, NcVec3 face, float range)
+{
+    (void)position; (void)face; (void)range;
+    static bool warned;
+    if (!warned)
+    {
+        warned = true;
+        nc_log(NC_LOG_WARNING, "nc_begin_point_shadow_pass: point shadows are GL-only pending per-light shadow selection in the sokol shader");
+    }
+    return false;
+}
 static void native_end_shadow_pass(float strength)
 {
     if (!gpu.in_shadow)

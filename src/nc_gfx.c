@@ -433,6 +433,21 @@ NcLight nc_make_point_light(NcVec3 position, NcColor color, float range)
     return light;
 }
 
+NcLight nc_make_spot_light(NcVec3 position, NcVec3 direction, NcColor color,
+                           float angle, float range)
+{
+    NcLight light;
+    memset(&light, 0, sizeof(light));
+    light.enabled = true;
+    light.type = NC_LIGHT_SPOT;
+    light.position = position;
+    light.direction = direction;
+    light.color = color;
+    light.angle = angle;
+    light.range = range;
+    return light;
+}
+
 NcVec2 nc_screen_to_world2d(NcCamera2D camera, NcVec2 screen)
 {
     if (!isfinite(camera.zoom) || camera.zoom == 0)

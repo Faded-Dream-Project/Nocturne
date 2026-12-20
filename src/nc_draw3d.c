@@ -77,6 +77,8 @@ static const char *NC_SHADER_3D_FS_P1 =
     "uniform float uUnlit;    \n"
     "uniform vec3 uLightPos[8];  \n"
     "uniform vec3 uLightDir[8];  \n"
+    "uniform float uLightAngle[8]; \n" // spot half-angle; 0 = not a spot
+    "uniform float uLightShadow[8]; \n" // 1 when this light samples the map
     "uniform vec4 uLightColor[8];\n"
     "uniform float uLightRange[8];\n"
     "uniform float uLightType[8];\n"
@@ -173,10 +175,16 @@ static const char *NC_SHADER_3D_FS_P3 =
     "                float d = clamp(dist / uLightRange[i], 0.0, 1.0); \n"
     "                atten = (1.0 - d) * (1.0 - d);       \n"
     "            }                 \n"
+    "            float nl = max(dist, 0.0001); \n"
+    "            float cosd = dot(-to_light / nl, uLightDir[i]); \n"
+    "            float cut = cos(clamp(uLightAngle[i], 0.017, 1.553)); \n"
+    "            atten *= mix(1.0, smoothstep(cut, cut + 0.03, cosd), \n"
+    "                        step(0.001, uLightAngle[i])); \n"
     "        }                     \n"
-    "        // Shadow factor from the cascade (0 = lit, 1 = in shadow).\n"
+    "        // Shadow factor from the cascade (0 = lit, 1 = in shadow),\n"
+    "        // for the lights flagged as shadowed by the last pass.\n"
     "        float shadow = 0.0; \n"
-    "        if (uShadowStrength > 0.0) { \n"
+    "        if (uShadowStrength > 0.0 && uLightShadow[i] > 0.5) { \n"
     "            vec4 sc = uShadowMvp * vec4(vWorldPos, 1.0); \n"
     "            vec3 scoord = sc.xyz / max(sc.w, 0.0001); \n"
     "            if (scoord.x >= 0.0 && scoord.x <= 1.0 && \n"
@@ -237,6 +245,7 @@ typedef struct NcDraw3D {
     int loc_metallic, loc_roughness, loc_specular;
     int loc_ibl, loc_ibl_strength;
     int loc_shadow_mvp, loc_shadow_map, loc_shadow_strength;
+    int loc_light_angle, loc_light_shadow;
     // Per-frame PBR/IBL/shadow state.
     float material_metallic, material_roughness, material_specular;
     NcMaterialMaps maps;          // normal/ORM/emissive (0 id = off)
@@ -251,6 +260,13 @@ typedef struct NcDraw3D {
     float shadow_strength;
     NcMat4 shadow_viewproj, saved_viewproj;
     bool in_shadow_pass;
+    // Which light the recorded map shades: -1 = none, else the slot whose
+    // type/position/direction matched the pass.
+    int shadow_source;
+    int light_culled[NC_LIGHT_BATCH]; // last upload's slot mapping
+    int light_culled_count;
+    NcVec3 shadow_position;   // spot/point pass origin for matching
+    NcVec3 shadow_face;       // spot/point pass aim (directional: zero)
     NcColor fog_color;
     float fog_start, fog_end;
     NcVec3 billboard_right, billboard_up;
@@ -300,7 +316,7 @@ static int nc__light_cull(int culled[NC_LIGHT_BATCH])
     for (int i = 0; i < NC_MAX_LIGHTS; i++)
     {
         const NcLight *l = &renderer3d.lights[i];
-        if (!l->enabled || l->type != NC_LIGHT_POINT)
+        if (!l->enabled || (l->type != NC_LIGHT_POINT && l->type != NC_LIGHT_SPOT))
             continue;
         NcVec3 to_scene = nc_vec3_sub(renderer3d.camera, l->position);
         float dist = nc_vec3_length(to_scene);
@@ -368,6 +384,8 @@ bool nc__draw3d_init(void)
     renderer3d.loc_ibl = nc_gl.GetUniformLocation(renderer3d.shader, "uIbl");
     renderer3d.loc_ibl_strength = nc_gl.GetUniformLocation(renderer3d.shader, "uIblStrength");
     renderer3d.loc_shadow_mvp = nc_gl.GetUniformLocation(renderer3d.shader, "uShadowMvp");
+    renderer3d.loc_light_angle = nc_gl.GetUniformLocation(renderer3d.shader, "uLightAngle");
+    renderer3d.loc_light_shadow = nc_gl.GetUniformLocation(renderer3d.shader, "uLightShadow");
     renderer3d.loc_shadow_map = nc_gl.GetUniformLocation(renderer3d.shader, "uShadowMap");
     renderer3d.loc_shadow_strength = nc_gl.GetUniformLocation(renderer3d.shader, "uShadowStrength");
     // Classic look by default: full diffuse response, fixed specular.
@@ -497,8 +515,12 @@ void nc__glop_begin_mode3d(NcCamera3D camera)
     float range[NC_LIGHT_BATCH];
     float type[NC_LIGHT_BATCH];
     float enabled[NC_LIGHT_BATCH];
+    float angle[NC_LIGHT_BATCH];
+    float shadowed[NC_LIGHT_BATCH];
     int culled[NC_LIGHT_BATCH];
     int batch_count = nc__light_cull(culled);
+    memcpy(renderer3d.light_culled, culled, sizeof culled);
+    renderer3d.light_culled_count = batch_count;
     for (int i = 0; i < NC_LIGHT_BATCH; i++)
     {
         int slot = i < batch_count ? culled[i] : -1;
@@ -509,6 +531,7 @@ void nc__glop_begin_mode3d(NcCamera3D camera)
             memset(dir[i], 0, sizeof dir[i]);
             memset(color[i], 0, sizeof color[i]);
             range[i] = type[i] = enabled[i] = 0;
+            angle[i] = shadowed[i] = 0;
             continue;
         }
         NcVec3 nd = nc_vec3_normalize(l->direction);
@@ -519,8 +542,10 @@ void nc__glop_begin_mode3d(NcCamera3D camera)
         color[i][2] = l->color.b / 255.0f;
         color[i][3] = l->color.a / 255.0f;
         range[i] = l->range;
-        type[i] = (l->type == NC_LIGHT_POINT) ? 1.0f : 0.0f;
+        type[i] = (l->type == NC_LIGHT_DIRECTIONAL) ? 0.0f : 1.0f;
         enabled[i] = l->enabled ? 1.0f : 0.0f;
+        angle[i] = l->type == NC_LIGHT_SPOT ? l->angle : 0.0f;
+        shadowed[i] = slot == renderer3d.shadow_source ? 1.0f : 0.0f;
     }
     nc_gl.Uniform3fv(renderer3d.loc_light_pos, NC_LIGHT_BATCH, &pos[0][0]);
     nc_gl.Uniform3fv(renderer3d.loc_light_dir, NC_LIGHT_BATCH, &dir[0][0]);
@@ -528,6 +553,8 @@ void nc__glop_begin_mode3d(NcCamera3D camera)
     nc_gl.Uniform1fv(renderer3d.loc_light_range, NC_LIGHT_BATCH, range);
     nc_gl.Uniform1fv(renderer3d.loc_light_type, NC_LIGHT_BATCH, type);
     nc_gl.Uniform1fv(renderer3d.loc_light_enabled, NC_LIGHT_BATCH, enabled);
+    nc_gl.Uniform1fv(renderer3d.loc_light_angle, NC_LIGHT_BATCH, angle);
+    nc_gl.Uniform1fv(renderer3d.loc_light_shadow, NC_LIGHT_BATCH, shadowed);
 
     // PBR material + maps + IBL + shadow cascade uniforms.
     nc_gl.Uniform1f(renderer3d.loc_metallic, renderer3d.material_metallic);
@@ -1017,7 +1044,85 @@ bool nc__glop_begin_shadow_pass(NcVec3 light_direction, NcVec3 center, float ext
     renderer3d.saved_viewproj = renderer3d.viewproj;
     renderer3d.viewproj = renderer3d.shadow_viewproj;
     renderer3d.in_shadow_pass = true;
+    // Flag the first enabled directional light as the map's owner so the
+    // shader shades only that light against the depth.
+    renderer3d.shadow_source = -1;
+    for (int i = 0; i < NC_MAX_LIGHTS; i++)
+        if (renderer3d.lights[i].enabled && renderer3d.lights[i].type == NC_LIGHT_DIRECTIONAL)
+        {
+            renderer3d.shadow_source = i;
+            break;
+        }
+    renderer3d.shadow_position = nc_vec3(0, 0, 0);
+    renderer3d.shadow_face = nc_vec3(0, 0, 0);
     return true;
+}
+
+// Perspective depth pass for spot and point lights: rendered from
+// `position` looking toward `direction`, fov from `angle` (or the point
+// default), far plane `range`. Reuses the directional cascade's
+// framebuffer and size.
+static bool begin_perspective_shadow(NcVec3 position, NcVec3 direction, float fov_y, float range, NcLightType want_type)
+{
+    if (!renderer3d.active || renderer3d.in_shadow_pass)
+        return false;
+    if (!isfinite(direction.x) || !isfinite(direction.y) || !isfinite(direction.z) ||
+        (direction.x == 0 && direction.y == 0 && direction.z == 0) ||
+        !isfinite(position.x) || !isfinite(position.y) || !isfinite(position.z) ||
+        !isfinite(range) || range <= 0 || !isfinite(fov_y) || fov_y <= 0.02f || fov_y >= 3.142f)
+        return false;
+    // The cascade creation path (2048 depth texture + fbo) is shared.
+    if (!renderer3d.shadow_fbo)
+        nc__glop_begin_shadow_pass(direction, position, 1.0f); // creates resources
+    if (!renderer3d.shadow_fbo)
+        return false;
+    if (renderer3d.in_shadow_pass) // the creation call opened a pass; close it
+        nc__glop_end_shadow_pass(0.0f);
+
+    NcVec3 dir = nc_vec3_normalize(direction);
+    NcVec3 target = nc_vec3_add(position, nc_vec3_scale(dir, range * 0.5f));
+    NcMat4 view = nc_mat4_look_at(position, target, nc_vec3(0, 1, 0));
+    NcMat4 proj = nc_mat4_perspective(fov_y, 1.0f, 0.05f, range);
+    NcMat4 viewproj = nc_mat4_multiply(proj, view);
+    renderer3d.shadow_viewproj = viewproj;
+    NcMat4 bias = nc_mat4_identity();
+    bias.m[10] = 0.5f; bias.m[14] = 0.5f;
+    renderer3d.shadow_mvp = nc_mat4_multiply(bias, viewproj);
+
+    nc__flush_mesh_batch();
+    nc_gl.BindFramebuffer(GL_FRAMEBUFFER, renderer3d.shadow_fbo);
+    nc_gl.Viewport(0, 0, renderer3d.shadow_size, renderer3d.shadow_size);
+    nc_gl.Clear(GL_DEPTH_BUFFER_BIT);
+    renderer3d.saved_viewproj = renderer3d.viewproj;
+    renderer3d.viewproj = viewproj;
+    renderer3d.in_shadow_pass = true;
+    // Flag the first enabled light of the wanted type near this position.
+    renderer3d.shadow_source = -1;
+    for (int i = 0; i < NC_MAX_LIGHTS; i++)
+    {
+        NcLight *l = &renderer3d.lights[i];
+        if (!l->enabled || l->type != want_type)
+            continue;
+        if (nc_vec3_length(nc_vec3_sub(l->position, position)) > 0.05f)
+            continue; // not this light
+        renderer3d.shadow_source = i;
+        break;
+    }
+    renderer3d.shadow_position = position;
+    renderer3d.shadow_face = dir;
+    return true;
+}
+
+bool nc__glop_begin_spot_shadow_pass(NcVec3 position, NcVec3 direction, float angle, float range)
+{
+    // Render the cone's full extent: fov = the half-angle doubled.
+    return begin_perspective_shadow(position, direction, 2.0f * angle, range, NC_LIGHT_SPOT);
+}
+
+bool nc__glop_begin_point_shadow_pass(NcVec3 position, NcVec3 face, float range)
+{
+    // One face of the point light's surroundings: 90-degree fov.
+    return begin_perspective_shadow(position, face, 1.5707963f, range, NC_LIGHT_POINT);
 }
 
 void nc__glop_end_shadow_pass(float strength)
@@ -1034,6 +1139,17 @@ void nc__glop_end_shadow_pass(float strength)
     nc__resolve_target();
     renderer3d.shadow_strength = nc_clamp(strength, 0.0f, 1.0f);
     nc_gl.Uniform1f(renderer3d.loc_shadow_strength, renderer3d.shadow_strength);
+    // Re-upload the per-light shadow flags and the light matrix: the pass
+    // selected which light the map shades and its projection after
+    // begin_mode3d already uploaded stale values.
+    nc_gl.UniformMatrix4fv(renderer3d.loc_shadow_mvp, 1, GL_FALSE, renderer3d.shadow_mvp.m);
+    float shadowed[NC_LIGHT_BATCH];
+    for (int i = 0; i < NC_LIGHT_BATCH; i++)
+    {
+        int slot = i < renderer3d.light_culled_count ? renderer3d.light_culled[i] : -1;
+        shadowed[i] = slot >= 0 && slot == renderer3d.shadow_source ? 1.0f : 0.0f;
+    }
+    nc_gl.Uniform1fv(renderer3d.loc_light_shadow, NC_LIGHT_BATCH, shadowed);
 }
 
 void nc__glop_set_light(int index, NcLight light)

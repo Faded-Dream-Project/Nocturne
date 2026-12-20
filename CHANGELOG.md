@@ -12,6 +12,15 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Engine (0.3.0 track)
 
+- **Spot lights and spot/point shadows.** `NcLight` gains `NC_LIGHT_SPOT`
+  with a half-angle cone (`nc_make_spot_light`), shaded smoothly in the
+  GL pipeline. `nc_begin_spot_shadow_pass` records a perspective depth map
+  of the cone; `nc_begin_point_shadow_pass` records one face of a point
+  light. The recorded map applies to the matching enabled light via
+  per-light shadow flags. Native backends accept the calls but decline
+  with one warning (GL-only until the sokol shader gains per-light
+  shadow selection). Example 29 demonstrates both passes.
+
 - **More than eight lights with culling.** `NC_MAX_LIGHTS` is 64 slots;
   the shader shades the `NC_LIGHT_BATCH` (8) most relevant lights per
   draw - enabled directionals first in slot order, then point lights by

@@ -577,8 +577,16 @@ factor; pass NULL to disable. The glTF loader imports all of them
 (example 27 toggles them at runtime).
 `nc_begin_shadow_pass(direction, center, extents)` re-records subsequent
 draws from the sun into a depth-only framebuffer; `nc_end_shadow_pass`
-returns to the camera and shades later draws against it. Example 26 shows
-an animated glTF with PBR, IBL and a shadow.
+returns to the camera and shades later draws against it. Spot and point
+variants record a perspective depth map: `nc_begin_spot_shadow_pass(
+position, direction, angle, range)` for the cone and
+`nc_begin_point_shadow_pass(position, face, range)` for one face of a
+point light's surroundings; the recorded map applies to the enabled light
+that matches the pass origin. Example 26 shows directional shadows with
+PBR and IBL; example 29 shows spot and point shadows. Spot lights
+(`nc_make_spot_light`) shade with a smooth cone; spot/point shadow passes
+are GL-only for now (native backends decline with one warning until the
+sokol shader learns per-light shadow selection).
 
 ### Lighting
 

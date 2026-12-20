@@ -1376,16 +1376,18 @@ void nc_set_fog(NcColor color, float start, float end);
 
 typedef enum NcLightType {
     NC_LIGHT_DIRECTIONAL = 0, // shines from a direction (like the sun)
-    NC_LIGHT_POINT               // shines from a position, fading with range
+    NC_LIGHT_POINT,               // shines from a position, fading with range
+    NC_LIGHT_SPOT                 // cone from a position toward a direction
 } NcLightType;
 
 typedef struct NcLight {
     bool enabled;
     NcLightType type;
-    NcVec3 position;  // point lights
-    NcVec3 direction; // directional lights (normalized internally)
+    NcVec3 position;  // point / spot lights
+    NcVec3 direction; // directional (normalized internally) / spot aim
     NcColor color;
-    float range;      // point light falloff distance (0 = infinite)
+    float range;      // point/spot falloff distance (0 = infinite)
+    float angle;      // spot half-angle in radians (ignored otherwise)
 } NcLight;
 
 // Environment light that is everywhere; default dark blue-gray.
@@ -1427,6 +1429,17 @@ void nc_set_ibl(NcCubemap environment, float strength);
 bool nc_begin_shadow_pass(NcVec3 light_direction, NcVec3 center, float extents);
 void nc_end_shadow_pass(float strength);
 
+// Spot and point shadows: one perspective depth map per pass recorded the
+// same way. A spot pass renders the cone from `position` toward
+// `direction` (half-angle `angle`, reach `range`); a point pass renders
+// ONE face of the light's surroundings (six passes give a full cubemap;
+// scenes usually need the face that faces the camera). Both sample like
+// the directional map: the recorded light must still be enabled, and its
+// type/position/direction select which shader light the map applies to.
+bool nc_begin_spot_shadow_pass(NcVec3 position, NcVec3 direction, float angle, float range);
+bool nc_begin_point_shadow_pass(NcVec3 position, NcVec3 face, float range);
+// end_shadow_pass(strength) closes any of the three passes.
+
 // Set a light slot (0..NC_MAX_LIGHTS-1). Unused slots are off.
 void nc_set_light(int index, NcLight light);
 
@@ -1441,6 +1454,8 @@ int nc_light_count(void);
 // Helpers that fill in sensible defaults.
 NcLight nc_make_directional_light(NcVec3 direction, NcColor color);
 NcLight nc_make_point_light(NcVec3 position, NcColor color, float range);
+NcLight nc_make_spot_light(NcVec3 position, NcVec3 direction, NcColor color,
+                           float angle, float range);
 
 #ifdef __cplusplus
 }
