@@ -5,3 +5,4 @@ build*/
 # sandbox-only local prefixes
 tools/
 core
+*.deb
