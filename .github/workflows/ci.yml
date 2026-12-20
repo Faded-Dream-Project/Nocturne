@@ -226,9 +226,9 @@ jobs:
         run: |
           $assets = Invoke-RestMethod "https://api.github.com/repos/pal1000/mesa-dist-win/releases/latest" |
             Select-Object -ExpandProperty assets
-          $asset = $assets | Where-Object { $_.name -match "^mesa-w64.*\.7z$" } |
+          $asset = $assets | Where-Object { $_.name -match "^mesa3d-.*-release-mingw\.7z$" } |
             Select-Object -First 1
-          if (-not $asset) { throw "no mesa-w64 .7z asset in the latest mesa-dist-win release" }
+          if (-not $asset) { throw "no release-mingw .7z asset in the latest mesa-dist-win release" }
           Invoke-WebRequest -UseBasicParsing $asset.browser_download_url -OutFile mesa.7z
           7z e mesa.7z -omesa -y "x64/opengl32.dll" > $null
           if (-not (Test-Path mesa/opengl32.dll)) { throw "opengl32.dll missing after extraction" }
