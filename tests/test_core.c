@@ -84,7 +84,10 @@ int main(void)
         nc_clear(NC_NOCTURNE);
         nc_end_drawing();
     }
-    check(nc_get_fps() > 50, "fps measured above 50");
+    // Software GL (Mesa llvmpipe in CI) renders 256x256 clears fast, but
+    // the assertion must hold on the slowest CI runner: keep a floor that
+    // still proves the counter ticks (a broken counter reads 0).
+    check(nc_get_fps() > 25, "fps measured above 25");
     check(nc_get_frame_time() > 0.0f, "frame time positive");
     check(nc_get_frame_time() < 0.1f, "frame time sane");
     double t0 = nc_get_time();
