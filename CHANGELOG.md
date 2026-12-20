@@ -12,6 +12,16 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Engine (0.3.0 track)
 
+- **Cascaded shadow maps.** `nc_begin_cascaded_shadow_pass` records 1..4
+  directional cascades into one depth atlas, each fitted to a slice of
+  the camera's view depth (split fractions ^1.5), tiles advanced with
+  `nc_next_shadow_cascade()`. The fragment's view depth (a new varying)
+  picks the tightest cascade at shade time; transitions are hard, no
+  blend. splits = 1 reproduces the classic single-cascade response
+  exactly. Example 31 shows four pillars across four cascades with an
+  atlas readback per tile. GL only; native backends decline with a
+  warning.
+
 - **Shadow verification by depth readback.** `nc_read_shadow_depth()` and
   `nc_shadow_map_size()` read the last shadow pass's depth map straight
   from its texture, giving a readback path that does not depend on

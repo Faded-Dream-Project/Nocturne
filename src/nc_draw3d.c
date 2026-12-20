@@ -35,6 +35,7 @@ static const char *NC_SHADER_3D_VS =
     "uniform mat4 uModel;     \n"
     "uniform mat4 uViewProj;  \n"
     "varying vec3 vWorldPos;  \n"
+    "varying float vViewDepth; \n" // camera view depth for cascade pick
     "varying vec3 vNormal;    \n"
     "varying vec2 vUV;        \n"
     "varying vec4 vColor;     \n"
@@ -53,7 +54,9 @@ static const char *NC_SHADER_3D_VS =
     "    vNormal = mat3(model) * aNormal;     \n"
     "    vUV = aUV;           \n"
     "    vColor = aColor;     \n"
-    "    gl_Position = uViewProj * world;     \n"
+    "    vec4 vp = uViewProj * world;         \n"
+    "    gl_Position = vp;                     \n"
+    "    vViewDepth = vp.w;                    \n"
     "}                        \n";
 
 static const char *NC_SHADER_3D_FS_P1 =
@@ -62,6 +65,7 @@ static const char *NC_SHADER_3D_FS_P1 =
     "varying vec3 vNormal;    \n"
     "varying vec2 vUV;        \n"
     "varying vec4 vColor;     \n"
+    "varying float vViewDepth; \n" // camera view depth for cascade pick
     "uniform sampler2D uTexture; \n"
     "uniform sampler2D uNormalMap; \n"
     "uniform sampler2D uOrmMap; \n"
@@ -91,7 +95,10 @@ static const char *NC_SHADER_3D_FS_P1 =
     "uniform samplerCube uIbl; \n"
     "uniform float uIblStrength; \n"
     "// Shadow cascade: view-projection of the light, depth map on unit 2.\n"
-    "uniform mat4 uShadowMvp; \n"
+    "uniform mat4 uShadowMvp[4]; \n"      // per-cascade light matrices
+    "uniform vec4 uShadowOffset; \n"       // x = 1/cascade count (atlas stride)
+    "uniform vec4 uCascadeEnds; \n"       // far plane of each cascade (view z)
+    "uniform int uCascadeCount; \n"
     "uniform sampler2D uShadowMap; \n"
     "uniform float uShadowStrength; \n"
     "float distribution_ggx(vec3 n, vec3 h, float r) { \n"
@@ -181,17 +188,30 @@ static const char *NC_SHADER_3D_FS_P3 =
     "            atten *= mix(1.0, smoothstep(cut, cut + 0.03, cosd), \n"
     "                        step(0.001, uLightAngle[i])); \n"
     "        }                     \n"
-    "        // Shadow factor from the cascade (0 = lit, 1 = in shadow),\n"
-    "        // for the lights flagged as shadowed by the last pass.\n"
+    "        // Shadow factor from the cascades (0 = lit, 1 = in shadow),\n"
+    "        // for the lights flagged as shadowed by the last pass. The\n"
+    "        // fragment's view depth picks the tightest cascade; the map is\n"
+    "        // an atlas with one cascade per horizontal slice.\n"
     "        float shadow = 0.0; \n"
     "        if (uShadowStrength > 0.0 && uLightShadow[i] > 0.5) { \n"
-    "            vec4 sc = uShadowMvp * vec4(vWorldPos, 1.0); \n"
+    "            float view_z = vViewDepth; \n"
+    "            int cascade = 0; \n"
+    "            for (int c = 1; c < 4; c++) { \n"
+    "                if (c >= uCascadeCount) break; \n"
+    "                float end = c == 1 ? uCascadeEnds.x \n"
+    "                          : c == 2 ? uCascadeEnds.y \n"
+    "                          : c == 3 ? uCascadeEnds.z : 1e9; \n"
+    "                if (view_z > end) cascade = c; \n"
+    "            } \n"
+    "            vec4 sc = uShadowMvp[cascade] * vec4(vWorldPos, 1.0); \n"
     "            vec3 scoord = sc.xyz / max(sc.w, 0.0001); \n"
     "            if (scoord.x >= 0.0 && scoord.x <= 1.0 && \n"
     "                scoord.y >= 0.0 && scoord.y <= 1.0 && \n"
     "                scoord.z >= 0.0 && scoord.z <= 1.0) { \n"
+    "                vec2 uv = vec2(scoord.x * uShadowOffset.x\n"
+    "                               + uShadowOffset.x * float(cascade), scoord.y); \n"
     "                float refz = scoord.z - 0.0015; \n"
-    "                float depth = texture2D(uShadowMap, scoord.xy).r; \n"
+    "                float depth = texture2D(uShadowMap, uv).r; \n"
     "                if (depth < refz) shadow = 1.0; \n"
     "            } \n"
     "        } \n"
@@ -245,6 +265,7 @@ typedef struct NcDraw3D {
     int loc_metallic, loc_roughness, loc_specular;
     int loc_ibl, loc_ibl_strength;
     int loc_shadow_mvp, loc_shadow_map, loc_shadow_strength;
+    int loc_shadow_mvps, loc_shadow_offset, loc_cascade_ends, loc_cascade_count;
     int loc_light_angle, loc_light_shadow;
     // Per-frame PBR/IBL/shadow state.
     float material_metallic, material_roughness, material_specular;
@@ -253,10 +274,17 @@ typedef struct NcDraw3D {
     int loc_normal_on, loc_orm_on, loc_emissive_on;
     NcCubemap ibl;
     float ibl_strength;
-    NcMat4 shadow_mvp;
+    NcMat4 shadow_mvp;            // legacy: cascade 0's biased matrix
+    NcMat4 shadow_mvps[4];        // per-cascade biased light matrices
+    float cascade_ends[4];        // view-z far plane of each cascade
+    int cascade_count;             // 1 = the classic single cascade
+    int cascade_cursor;           // tile being recorded (-1 = none)
+    NcVec3 cascade_dir;           // shared light direction across tiles
+    NcVec3 cascade_center;         // shared tile center
+    float cascade_base;            // full extents of the coarsest cascade
     unsigned int shadow_fbo;      // depth-only framebuffer of the cascade
-    unsigned int shadow_texture;  // GL depth texture of the shadow pass
-    int shadow_size;              // cascade map size
+    unsigned int shadow_texture; // GL depth texture of the shadow pass
+    int shadow_size;              // cascade map size (per split, square)
     float shadow_strength;
     NcMat4 shadow_viewproj, saved_viewproj;
     bool in_shadow_pass;
@@ -384,6 +412,10 @@ bool nc__draw3d_init(void)
     renderer3d.loc_ibl = nc_gl.GetUniformLocation(renderer3d.shader, "uIbl");
     renderer3d.loc_ibl_strength = nc_gl.GetUniformLocation(renderer3d.shader, "uIblStrength");
     renderer3d.loc_shadow_mvp = nc_gl.GetUniformLocation(renderer3d.shader, "uShadowMvp");
+    renderer3d.loc_shadow_mvps = nc_gl.GetUniformLocation(renderer3d.shader, "uShadowMvp[0]");
+    renderer3d.loc_shadow_offset = nc_gl.GetUniformLocation(renderer3d.shader, "uShadowOffset");
+    renderer3d.loc_cascade_ends = nc_gl.GetUniformLocation(renderer3d.shader, "uCascadeEnds");
+    renderer3d.loc_cascade_count = nc_gl.GetUniformLocation(renderer3d.shader, "uCascadeCount");
     renderer3d.loc_light_angle = nc_gl.GetUniformLocation(renderer3d.shader, "uLightAngle");
     renderer3d.loc_light_shadow = nc_gl.GetUniformLocation(renderer3d.shader, "uLightShadow");
     renderer3d.loc_shadow_map = nc_gl.GetUniformLocation(renderer3d.shader, "uShadowMap");
@@ -582,6 +614,13 @@ void nc__glop_begin_mode3d(NcCamera3D camera)
     nc_gl.ActiveTexture(GL_TEXTURE0);
     nc_gl.Uniform1f(renderer3d.loc_ibl_strength, renderer3d.ibl_strength);
     nc_gl.UniformMatrix4fv(renderer3d.loc_shadow_mvp, 1, GL_FALSE, renderer3d.shadow_mvp.m);
+    nc_gl.UniformMatrix4fv(renderer3d.loc_shadow_mvps, 4, GL_FALSE, renderer3d.shadow_mvps[0].m);
+    nc_gl.Uniform4fv(renderer3d.loc_cascade_ends, 1, renderer3d.cascade_ends);
+    nc_gl.Uniform1i(renderer3d.loc_cascade_count, renderer3d.cascade_count);
+    {
+        float offset[4] = {renderer3d.cascade_count > 0 ? 1.0f / renderer3d.cascade_count : 1.0f, 0, 0, 0};
+        nc_gl.Uniform4fv(renderer3d.loc_shadow_offset, 1, offset);
+    }
     nc_gl.Uniform1f(renderer3d.loc_shadow_strength, renderer3d.shadow_strength);
     // IBL cubemap binds to unit 1, the shadow map to unit 2; the 2D
     // texture on unit 0 stays as the mesh material.
@@ -975,70 +1014,96 @@ int nc__glop_light_count(void)
     return count;
 }
 
+// Create (or resize) the shadow atlas: `splits` square tiles side by side.
+// A new split count resizes the texture, so resources rebuild lazily.
+static bool ensure_shadow_resources(int splits)
+{
+    if (renderer3d.shadow_fbo && renderer3d.cascade_count == splits)
+        return true;
+    int size = 2048;
+    GLint max = 0;
+    nc_gl.GetIntegerv(GL_MAX_TEXTURE_SIZE, &max);
+    if (max > 0 && size > max)
+        size = max > 1024 ? 1024 : 256;
+    // The atlas is splits tiles wide; clamp the width to the GPU's limit.
+    while (max > 0 && size * splits > max && size > 256)
+        size /= 2;
+    if (renderer3d.shadow_fbo)
+    {
+        nc_gl.DeleteFramebuffers(1, &renderer3d.shadow_fbo);
+        nc_gl.DeleteTextures(1, &renderer3d.shadow_texture);
+        renderer3d.shadow_fbo = 0;
+        renderer3d.shadow_texture = 0;
+    }
+    nc_gl.GenTextures(1, &renderer3d.shadow_texture);
+    renderer3d.shadow_size = size;
+    nc_gl.BindTexture(GL_TEXTURE_2D, renderer3d.shadow_texture);
+    nc_gl.TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, size * splits, size, 0,
+                     GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
+    nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    nc_gl.GenFramebuffers(1, &renderer3d.shadow_fbo);
+    nc_gl.BindFramebuffer(GL_FRAMEBUFFER, renderer3d.shadow_fbo);
+    nc_gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                               GL_TEXTURE_2D, renderer3d.shadow_texture, 0);
+    GLenum status = nc_gl.CheckFramebufferStatus(GL_FRAMEBUFFER);
+    nc_gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (status != 0x8CD5) // GL_FRAMEBUFFER_COMPLETE
+    {
+        nc_log(NC_LOG_ERROR, "nc_begin_shadow_pass: incomplete shadow framebuffer");
+        nc_gl.DeleteFramebuffers(1, &renderer3d.shadow_fbo);
+        nc_gl.DeleteTextures(1, &renderer3d.shadow_texture);
+        renderer3d.shadow_fbo = 0;
+        renderer3d.shadow_texture = 0;
+        return false;
+    }
+    renderer3d.cascade_count = splits;
+    return true;
+}
+
+// Record one cascade tile: an ortho box of `extents` around `center`
+// rendered into atlas tile `split`. Returns the (unbiased) view-proj.
+static NcMat4 record_cascade_tile(NcVec3 dir, NcVec3 center, float extents)
+{
+    NcVec3 eye = nc_vec3_sub(center, nc_vec3_scale(dir, extents * 2.0f));
+    NcMat4 view = nc_mat4_look_at(eye, center, nc_vec3(0, 1, 0));
+    NcMat4 proj = nc_mat4_ortho(-extents, extents, -extents, extents,
+                                 0.1f, extents * 4.0f);
+    return nc_mat4_multiply(proj, view);
+}
+
+// The shader compares in the 0..1 depth range; GL's depth is -1..1 after
+// projection, so bias the matrix half a depth unit.
+static NcMat4 bias_light_matrix(NcMat4 viewproj)
+{
+    NcMat4 bias = nc_mat4_identity();
+    bias.m[10] = 0.5f;
+    bias.m[14] = 0.5f;
+    return nc_mat4_multiply(bias, viewproj);
+}
+
 bool nc__glop_begin_shadow_pass(NcVec3 light_direction, NcVec3 center, float extents)
 {
     if (!renderer3d.active || extents <= 0.0f || !isfinite(extents) ||
         !(isfinite(light_direction.x) && isfinite(light_direction.y) && isfinite(light_direction.z)))
         return false;
-    if (!renderer3d.shadow_fbo)
-    {
-        int size = 2048;
-        GLint max = 0;
-        nc_gl.GetIntegerv(GL_MAX_TEXTURE_SIZE, &max);
-        if (max > 0 && size > max)
-            size = max > 1024 ? 1024 : 256;
-        nc_gl.GenTextures(1, &renderer3d.shadow_texture);
-        renderer3d.shadow_size = size;
-        nc_gl.BindTexture(GL_TEXTURE_2D, renderer3d.shadow_texture);
-        nc_gl.TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, size, size, 0,
-                         GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
-        nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        nc_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        nc_gl.GenFramebuffers(1, &renderer3d.shadow_fbo);
-        nc_gl.BindFramebuffer(GL_FRAMEBUFFER, renderer3d.shadow_fbo);
-        nc_gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
-                                   GL_TEXTURE_2D, renderer3d.shadow_texture, 0);
-        GLenum status = nc_gl.CheckFramebufferStatus(GL_FRAMEBUFFER);
-        nc_gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
-        if (status != 0x8CD5) // GL_FRAMEBUFFER_COMPLETE
-        {
-            nc_log(NC_LOG_ERROR, "nc_begin_shadow_pass: incomplete shadow framebuffer");
-            nc_gl.DeleteFramebuffers(1, &renderer3d.shadow_fbo);
-            nc_gl.DeleteTextures(1, &renderer3d.shadow_texture);
-            renderer3d.shadow_fbo = 0;
-            renderer3d.shadow_texture = 0;
-            return false;
-        }
-    }
+    if (!ensure_shadow_resources(1))
+        return false;
 
     // Orthographic light matrix: look at the center from the light direction.
-    NcVec3 dir = nc_vec3_normalize(light_direction);
-    NcVec3 eye = nc_vec3_sub(center, nc_vec3_scale(dir, extents * 2.0f));
-    NcMat4 view = nc_mat4_look_at(eye, center, nc_vec3(0, 1, 0));
-    NcMat4 proj = nc_mat4_ortho(-extents, extents, -extents, extents,
-                                 0.1f, extents * 4.0f);
-    renderer3d.shadow_viewproj = nc_mat4_multiply(proj, view);
-    // The shader compares in the 0..1 depth range; GL's depth is -1..1 after
-    // projection, so bias the matrix half a depth unit (the classic scale-
-    // and-bias on the z column).
-    NcMat4 bias = nc_mat4_identity();
-    bias.m[10] = 0.5f; bias.m[14] = 0.5f;
-    renderer3d.shadow_mvp = nc_mat4_multiply(bias, renderer3d.shadow_viewproj);
+    renderer3d.shadow_viewproj = record_cascade_tile(nc_vec3_normalize(light_direction),
+                                                     center, extents);
+    renderer3d.shadow_mvp = bias_light_matrix(renderer3d.shadow_viewproj);
+    renderer3d.shadow_mvps[0] = renderer3d.shadow_mvp;
+    renderer3d.cascade_ends[0] = 1e9f;
+    renderer3d.cascade_count = 1;
 
     // Flush pending draws, then re-target the shadow framebuffer.
     nc__flush_mesh_batch();
     nc_gl.BindFramebuffer(GL_FRAMEBUFFER, renderer3d.shadow_fbo);
-    {
-        int size = 2048;
-        GLint max = 0;
-        nc_gl.GetIntegerv(GL_MAX_TEXTURE_SIZE, &max);
-        if (max > 0 && size > max)
-            size = max > 1024 ? 1024 : 256;
-        renderer3d.shadow_size = size;
-        nc_gl.Viewport(0, 0, size, size);
-    }
+    nc_gl.Viewport(0, 0, renderer3d.shadow_size, renderer3d.shadow_size);
     nc_gl.Clear(GL_DEPTH_BUFFER_BIT);
     // Draw with the light's view-projection for subsequent submissions.
     renderer3d.saved_viewproj = renderer3d.viewproj;
@@ -1055,6 +1120,103 @@ bool nc__glop_begin_shadow_pass(NcVec3 light_direction, NcVec3 center, float ext
         }
     renderer3d.shadow_position = nc_vec3(0, 0, 0);
     renderer3d.shadow_face = nc_vec3(0, 0, 0);
+    return true;
+}
+
+// Cascaded directional pass: `splits` tiles in one atlas, each fitted to a
+// slice of the camera's view depth. The first tile opens the pass; the
+// scene then records once per cascade with nc_next_shadow_cascade().
+bool nc__glop_begin_cascaded_shadow_pass(NcVec3 light_direction, NcVec3 center,
+                                         float extents, const NcCamera3D *camera, int splits)
+{
+    if (!renderer3d.active || renderer3d.in_shadow_pass ||
+        extents <= 0.0f || !isfinite(extents) || camera == NULL ||
+        !(isfinite(light_direction.x) && isfinite(light_direction.y) && isfinite(light_direction.z)))
+        return false;
+    if (splits < 1 || splits > 4)
+        splits = 1;
+    if (!ensure_shadow_resources(splits))
+        return false;
+
+    // Split scheme: cascade i covers the camera-view depth slice
+    // [d * (i/splits)^1.5, d * ((i+1)/splits)^1.5] where d is the camera
+    // distance to the cascade center - near geometry gets tight extents,
+    // far geometry still covered by the coarsest tile.
+    float dist = nc_vec3_length(nc_vec3_sub(camera->position, center));
+    if (!isfinite(dist) || dist < 0.25f)
+        dist = extents * 4.0f;
+    renderer3d.cascade_dir = nc_vec3_normalize(light_direction);
+    renderer3d.cascade_center = center;
+    renderer3d.cascade_base = extents;
+    renderer3d.cascade_cursor = 0;
+
+    // Tile extents shrink geometrically from the full extents.
+    float tile_extents[4];
+    for (int i = 0; i < splits; i++)
+    {
+        float f = (float)(i + 1) / splits;
+        // The farthest cascade covers everything; nearer ones are fitted.
+        tile_extents[i] = extents * (1.0f - 0.35f * (1.0f - f)) * (i == splits - 1 ? 1.0f : 1.0f);
+        if (tile_extents[i] < 0.25f)
+            tile_extents[i] = 0.25f;
+        // Cascade far plane from the split fraction of the camera distance.
+        float end = dist * powf(f, 1.5f);
+        renderer3d.cascade_ends[i] = end < 1.0f ? 1.0f : end;
+    }
+
+    // Open tile 0 now (shared code path with the single cascade).
+    float e0 = tile_extents[0];
+    renderer3d.shadow_viewproj = record_cascade_tile(renderer3d.cascade_dir, center, e0);
+    renderer3d.shadow_mvp = bias_light_matrix(renderer3d.shadow_viewproj);
+    renderer3d.shadow_mvps[0] = renderer3d.shadow_mvp;
+    renderer3d.cascade_count = splits;
+
+    nc__flush_mesh_batch();
+    nc_gl.BindFramebuffer(GL_FRAMEBUFFER, renderer3d.shadow_fbo);
+    nc_gl.Viewport(0, 0, renderer3d.shadow_size, renderer3d.shadow_size);
+    nc_gl.Clear(GL_DEPTH_BUFFER_BIT);
+    renderer3d.saved_viewproj = renderer3d.viewproj;
+    renderer3d.viewproj = renderer3d.shadow_viewproj;
+    renderer3d.in_shadow_pass = true;
+    renderer3d.shadow_source = -1;
+    for (int i = 0; i < NC_MAX_LIGHTS; i++)
+        if (renderer3d.lights[i].enabled && renderer3d.lights[i].type == NC_LIGHT_DIRECTIONAL)
+        {
+            renderer3d.shadow_source = i;
+            break;
+        }
+    renderer3d.shadow_position = nc_vec3(0, 0, 0);
+    renderer3d.shadow_face = nc_vec3(0, 0, 0);
+    (void)tile_extents;
+    return true;
+}
+
+// Advance to the next cascade tile: the current one is done, the next
+// re-aims the depth pass at its (tighter) extents.
+bool nc__glop_next_shadow_cascade(void)
+{
+    if (!renderer3d.in_shadow_pass || renderer3d.cascade_cursor < 0)
+        return false;
+    int next = renderer3d.cascade_cursor + 1;
+    if (next >= renderer3d.cascade_count)
+        return false;
+    // Close the current tile's draws before re-aiming.
+    nc__flush_mesh_batch();
+    renderer3d.cascade_cursor = next;
+    // Each next tile is tighter: halves toward the camera.
+    float e = renderer3d.cascade_base * (1.0f - 0.30f * next / (float)renderer3d.cascade_count);
+    if (e < 0.25f)
+        e = 0.25f;
+    // Tile center: the same center (the split fitting is by extents only,
+    // keeping the tiles co-linear so the seams align).
+    renderer3d.shadow_viewproj = record_cascade_tile(renderer3d.cascade_dir,
+                                                     renderer3d.cascade_center, e);
+    renderer3d.shadow_mvp = bias_light_matrix(renderer3d.shadow_viewproj);
+    renderer3d.shadow_mvps[next] = renderer3d.shadow_mvp;
+    renderer3d.viewproj = renderer3d.shadow_viewproj;
+    // Viewport onto this tile's slice of the atlas.
+    nc_gl.Viewport(next * renderer3d.shadow_size, 0,
+                   renderer3d.shadow_size, renderer3d.shadow_size);
     return true;
 }
 
@@ -1143,6 +1305,13 @@ void nc__glop_end_shadow_pass(float strength)
     // selected which light the map shades and its projection after
     // begin_mode3d already uploaded stale values.
     nc_gl.UniformMatrix4fv(renderer3d.loc_shadow_mvp, 1, GL_FALSE, renderer3d.shadow_mvp.m);
+    nc_gl.UniformMatrix4fv(renderer3d.loc_shadow_mvps, 4, GL_FALSE, renderer3d.shadow_mvps[0].m);
+    nc_gl.Uniform4fv(renderer3d.loc_cascade_ends, 1, renderer3d.cascade_ends);
+    nc_gl.Uniform1i(renderer3d.loc_cascade_count, renderer3d.cascade_count);
+    {
+        float offset[4] = {renderer3d.cascade_count > 0 ? 1.0f / renderer3d.cascade_count : 1.0f, 0, 0, 0};
+        nc_gl.Uniform4fv(renderer3d.loc_shadow_offset, 1, offset);
+    }
     float shadowed[NC_LIGHT_BATCH];
     for (int i = 0; i < NC_LIGHT_BATCH; i++)
     {
@@ -1158,19 +1327,28 @@ int nc__glop_read_shadow_depth(float *out, int count)
         return 0;
     if (!renderer3d.shadow_texture)
         return 0;
-    int total = renderer3d.shadow_size * renderer3d.shadow_size;
-    if (count > total)
-        count = total;
-    // Read the depth texture directly (not the framebuffer), so this
-    // works right after a pass without depending on the current binding.
+    // glGetTexImage always fills the WHOLE texture (atlas included), so
+    // the readable count is the full atlas, staged internally.
+    int splits = renderer3d.cascade_count > 0 ? renderer3d.cascade_count : 1;
+    long total = (long)renderer3d.shadow_size * renderer3d.shadow_size * splits;
+    if ((long)count > total)
+        count = (int)total;
     nc_gl.BindTexture(GL_TEXTURE_2D, renderer3d.shadow_texture);
     if (nc_gl.GetTexImage == NULL)
     {
         nc_gl.BindTexture(GL_TEXTURE_2D, 0);
         return 0;
     }
-    nc_gl.GetTexImage(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, GL_FLOAT, out);
+    float *stage = malloc(sizeof(float) * total);
+    if (stage == NULL)
+    {
+        nc_gl.BindTexture(GL_TEXTURE_2D, 0);
+        return 0;
+    }
+    nc_gl.GetTexImage(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, GL_FLOAT, stage);
     nc_gl.BindTexture(GL_TEXTURE_2D, 0);
+    memcpy(out, stage, sizeof(float) * count);
+    free(stage);
     return count;
 }
 

@@ -1232,6 +1232,25 @@ static NcVec3 native_camera_position(void)
 }
 // Shadow-depth readback: the sokol depth attachment is a GPU-only image
 // without a CPU readback path in this renderer, so the query declines.
+// Cascaded directional shadows: the native shadow path records one
+// depth attachment without per-cascade selection in the sokol shader, so
+// the multi-split variant declines (one warning).
+static bool native_begin_cascaded_shadow_pass(NcVec3 light_direction, NcVec3 center,
+                                              float extents, const NcCamera3D *camera, int splits)
+{
+    (void)light_direction; (void)center; (void)extents; (void)camera; (void)splits;
+    static bool warned;
+    if (!warned)
+    {
+        warned = true;
+        nc_log(NC_LOG_WARNING, "nc_begin_cascaded_shadow_pass: cascaded shadows are GL-only pending per-cascade selection in the sokol shader");
+    }
+    return false;
+}
+static bool native_next_shadow_cascade(void)
+{
+    return false;
+}
 static int native_read_shadow_depth(float *out, int count)
 {
     (void)out;

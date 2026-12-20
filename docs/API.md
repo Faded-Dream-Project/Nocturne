@@ -585,7 +585,15 @@ frame's darkening — that is the shading integral, not the map.
 
 `nc_begin_shadow_pass(direction, center, extents)` re-records subsequent
 draws from the sun into a depth-only framebuffer; `nc_end_shadow_pass`
-returns to the camera and shades later draws against it. Spot and point
+returns to the camera and shades later draws against it. For cascaded
+shadow maps, `nc_begin_cascaded_shadow_pass(direction, center, extents,
+&camera, splits)` records `splits` (1..4) cascades side by side in one
+depth atlas, each fitted to a slice of the camera's view depth; the scene
+records once per cascade between the begin and `nc_end_shadow_pass`,
+advancing tiles with `nc_next_shadow_cascade()`. Cascade transitions are
+hard (no blend), and splits = 1 is exactly the single-cascade pass.
+Example 31 demonstrates; GL only (native backends decline with a warning
+pending per-cascade selection in the sokol shader). Spot and point
 variants record a perspective depth map: `nc_begin_spot_shadow_pass(
 position, direction, angle, range)` for the cone and
 `nc_begin_point_shadow_pass(position, face, range)` for one face of a
