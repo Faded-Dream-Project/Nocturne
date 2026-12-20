@@ -37,6 +37,10 @@
 #include <pthread.h>
 #include <unistd.h> // sysconf for the default pool size
 #ifdef __APPLE__
+// The engine's _POSIX_C_SOURCE (set in nc_internal.h) hides the BSD types
+// (u_int) that sys/sysctl.h pulls through ucred.h; re-enable the Darwin
+// interface for this include chain.
+#define _DARWIN_C_SOURCE 1
 #include <sys/types.h>  // u_int for the sys/sysctl.h headers below
 #include <sys/sysctl.h> // sysctlbyname("hw.ncpu") on macOS
 #endif
