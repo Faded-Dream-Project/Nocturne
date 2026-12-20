@@ -1048,11 +1048,18 @@ static bool ensure_shadow_resources(int splits)
     nc_gl.BindFramebuffer(GL_FRAMEBUFFER, renderer3d.shadow_fbo);
     nc_gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
                                GL_TEXTURE_2D, renderer3d.shadow_texture, 0);
+    // Depth-only FBO: no color attachment, so the draw/read buffers must
+    // be GL_NONE before the completeness check or real drivers report
+    // FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER.
+    if (nc_gl.DrawBuffer)
+        nc_gl.DrawBuffer(GL_NONE);
+    if (nc_gl.ReadBuffer)
+        nc_gl.ReadBuffer(GL_NONE);
     GLenum status = nc_gl.CheckFramebufferStatus(GL_FRAMEBUFFER);
     nc_gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
     if (status != 0x8CD5) // GL_FRAMEBUFFER_COMPLETE
     {
-        nc_log(NC_LOG_ERROR, "nc_begin_shadow_pass: incomplete shadow framebuffer");
+        nc_log(NC_LOG_ERROR, "nc_begin_shadow_pass: incomplete shadow framebuffer (0x%x)", status);
         nc_gl.DeleteFramebuffers(1, &renderer3d.shadow_fbo);
         nc_gl.DeleteTextures(1, &renderer3d.shadow_texture);
         renderer3d.shadow_fbo = 0;
@@ -1084,6 +1091,79 @@ static NcMat4 bias_light_matrix(NcMat4 viewproj)
     return nc_mat4_multiply(bias, viewproj);
 }
 
+// ---- shadow-pass debug instrumentation -------------------------------
+// Enabled when the log level is DEBUG or TRACE: checks glGetError and
+// logs the GL state the shadow path touches (framebuffer binding, draw
+// buffer, viewport, depth mask). Real-GPU shadow failures leave this
+// trail in the log; state queries work on llvmpipe too.
+static void nc__gl_check(const char *where)
+{
+    if (nc_get_log_level() < NC_LOG_DEBUG)
+        return;
+    GLenum err = nc_gl.GetError();
+    if (err != GL_NO_ERROR)
+        nc_log(NC_LOG_ERROR, "GL error 0x%x at %s", err, where);
+    GLint fbo = 0, draw = 0, vp[4] = {0};
+    GLboolean mask = 0;
+    nc_gl.GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fbo);
+    nc_gl.GetIntegerv(GL_DRAW_BUFFER, &draw);
+    nc_gl.GetBooleanv(GL_DEPTH_WRITEMASK, &mask);
+    nc_gl.GetIntegerv(GL_VIEWPORT, vp);
+    nc_log(NC_LOG_DEBUG, "%s: fbo=%u drawbuf=0x%x depthmask=%d viewport=%d,%d %dx%d",
+           where, fbo, draw, mask, vp[0], vp[1], vp[2], vp[3]);
+}
+
+static bool nc__shadow_framebuffer_ready(void)
+{
+    GLenum status = nc_gl.CheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (status == 0x8CD5)
+        return true;
+    nc_log(NC_LOG_ERROR, "nc_begin_shadow_pass: shadow framebuffer incomplete (0x%x)", status);
+    return false;
+}
+
+// Bind the shadow FBO for a depth-only pass: color outputs off
+// (glDrawBuffer/glReadBuffer GL_NONE - without this a depth-only FBO is
+// incomplete on real drivers and every subsequent draw errors out), then
+// verify completeness. unbind_shadow_fbo() restores the drawing target
+// (window or active render texture) and its color draw buffer.
+static void bind_shadow_fbo(void)
+{
+    nc_gl.BindFramebuffer(GL_FRAMEBUFFER, renderer3d.shadow_fbo);
+    if (nc_gl.DrawBuffer)
+        nc_gl.DrawBuffer(GL_NONE);
+    if (nc_gl.ReadBuffer)
+        nc_gl.ReadBuffer(GL_NONE);
+    nc__shadow_framebuffer_ready();
+}
+
+static void unbind_shadow_fbo(void)
+{
+    // The drawing target again: window or the active render texture. The
+    // resolver re-binds the framebuffer; the viewport must come back to
+    // the target's pixels (a 2048x2048 shadow viewport left on the window
+    // clips every later draw into the bottom-left corner), and the color
+    // draw buffer returns from GL_NONE to the target's color output.
+    nc__restore_target();
+    int width = nc.window_width, height = nc.window_height;
+    if (nc__texture_mode_active())
+    {
+        nc__target_size(&width, &height);
+        if (nc_gl.DrawBuffer)
+            nc_gl.DrawBuffer(GL_COLOR_ATTACHMENT0);
+        if (nc_gl.ReadBuffer)
+            nc_gl.ReadBuffer(GL_COLOR_ATTACHMENT0);
+    }
+    else
+    {
+        if (nc_gl.DrawBuffer)
+            nc_gl.DrawBuffer(GL_BACK);
+        if (nc_gl.ReadBuffer)
+            nc_gl.ReadBuffer(GL_BACK);
+    }
+    nc_gl.Viewport(0, 0, width, height);
+}
+
 bool nc__glop_begin_shadow_pass(NcVec3 light_direction, NcVec3 center, float extents)
 {
     if (!renderer3d.active || extents <= 0.0f || !isfinite(extents) ||
@@ -1100,15 +1180,20 @@ bool nc__glop_begin_shadow_pass(NcVec3 light_direction, NcVec3 center, float ext
     renderer3d.cascade_ends[0] = 1e9f;
     renderer3d.cascade_count = 1;
 
-    // Flush pending draws, then re-target the shadow framebuffer.
+    // Flush pending draws, then re-target the shadow framebuffer. The
+    // shadow texture must not stay bound as a sampler while it is this
+    // FBO's depth attachment (feedback loop): drop it from unit 2.
     nc__flush_mesh_batch();
-    nc_gl.BindFramebuffer(GL_FRAMEBUFFER, renderer3d.shadow_fbo);
+    nc_gl.ActiveTexture(GL_TEXTURE2);
+    nc_gl.BindTexture(GL_TEXTURE_2D, 0);
+    bind_shadow_fbo();
     nc_gl.Viewport(0, 0, renderer3d.shadow_size, renderer3d.shadow_size);
     nc_gl.Clear(GL_DEPTH_BUFFER_BIT);
     // Draw with the light's view-projection for subsequent submissions.
     renderer3d.saved_viewproj = renderer3d.viewproj;
     renderer3d.viewproj = renderer3d.shadow_viewproj;
     renderer3d.in_shadow_pass = true;
+    nc__gl_check("begin_shadow_pass: bound");
     // Flag the first enabled directional light as the map's owner so the
     // shader shades only that light against the depth.
     renderer3d.shadow_source = -1;
@@ -1172,7 +1257,9 @@ bool nc__glop_begin_cascaded_shadow_pass(NcVec3 light_direction, NcVec3 center,
     renderer3d.cascade_count = splits;
 
     nc__flush_mesh_batch();
-    nc_gl.BindFramebuffer(GL_FRAMEBUFFER, renderer3d.shadow_fbo);
+    nc_gl.ActiveTexture(GL_TEXTURE2);
+    nc_gl.BindTexture(GL_TEXTURE_2D, 0);
+    bind_shadow_fbo();
     nc_gl.Viewport(0, 0, renderer3d.shadow_size, renderer3d.shadow_size);
     nc_gl.Clear(GL_DEPTH_BUFFER_BIT);
     renderer3d.saved_viewproj = renderer3d.viewproj;
@@ -1188,6 +1275,7 @@ bool nc__glop_begin_cascaded_shadow_pass(NcVec3 light_direction, NcVec3 center,
     renderer3d.shadow_position = nc_vec3(0, 0, 0);
     renderer3d.shadow_face = nc_vec3(0, 0, 0);
     (void)tile_extents;
+    nc__gl_check("begin_cascaded_shadow_pass: bound");
     return true;
 }
 
@@ -1252,12 +1340,15 @@ static bool begin_perspective_shadow(NcVec3 position, NcVec3 direction, float fo
     renderer3d.shadow_mvp = nc_mat4_multiply(bias, viewproj);
 
     nc__flush_mesh_batch();
-    nc_gl.BindFramebuffer(GL_FRAMEBUFFER, renderer3d.shadow_fbo);
+    nc_gl.ActiveTexture(GL_TEXTURE2);
+    nc_gl.BindTexture(GL_TEXTURE_2D, 0);
+    bind_shadow_fbo();
     nc_gl.Viewport(0, 0, renderer3d.shadow_size, renderer3d.shadow_size);
     nc_gl.Clear(GL_DEPTH_BUFFER_BIT);
     renderer3d.saved_viewproj = renderer3d.viewproj;
     renderer3d.viewproj = viewproj;
     renderer3d.in_shadow_pass = true;
+    nc__gl_check("begin_perspective_shadow: bound");
     // Flag the first enabled light of the wanted type near this position.
     renderer3d.shadow_source = -1;
     for (int i = 0; i < NC_MAX_LIGHTS; i++)
@@ -1297,8 +1388,12 @@ void nc__glop_end_shadow_pass(float strength)
     renderer3d.viewproj = renderer3d.saved_viewproj;
     nc_gl.UniformMatrix4fv(renderer3d.loc_viewproj, 1, GL_FALSE, renderer3d.viewproj.m);
     // Back to the drawing target (the active render texture or the window):
-    // the resolver re-binds the right framebuffer and viewport.
+    // the target resolver re-binds the right framebuffer and viewport, and
+    // the unbind helper restores the color draw buffer the depth-only pass
+    // switched to GL_NONE (missing this is what blanked every draw after a
+    // shadow pass on real GPUs).
     nc__resolve_target();
+    unbind_shadow_fbo();
     renderer3d.shadow_strength = nc_clamp(strength, 0.0f, 1.0f);
     nc_gl.Uniform1f(renderer3d.loc_shadow_strength, renderer3d.shadow_strength);
     // Re-upload the per-light shadow flags and the light matrix: the pass
@@ -1319,6 +1414,11 @@ void nc__glop_end_shadow_pass(float strength)
         shadowed[i] = slot >= 0 && slot == renderer3d.shadow_source ? 1.0f : 0.0f;
     }
     nc_gl.Uniform1fv(renderer3d.loc_light_shadow, NC_LIGHT_BATCH, shadowed);
+    // The lit draws sample the fresh depth map on unit 2 again.
+    nc_gl.ActiveTexture(GL_TEXTURE2);
+    nc_gl.BindTexture(GL_TEXTURE_2D, renderer3d.shadow_texture);
+    nc_gl.ActiveTexture(GL_TEXTURE0);
+    nc__gl_check("end_shadow_pass: restored");
 }
 
 int nc__glop_read_shadow_depth(float *out, int count)

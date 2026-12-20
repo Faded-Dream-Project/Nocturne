@@ -38,6 +38,14 @@ typedef ptrdiff_t GLintptr;
 #define GL_STENCIL_TEST 0x0B90
 #define GL_STENCIL 0x1802
 #define GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE 0x8217
+#define GL_DRAW_BUFFER 0x0BA0
+#define GL_NO_ERROR 0
+#define GL_VIEWPORT 0x0BA2
+#define GL_DEPTH_WRITEMASK 0x0B74
+#define GL_DRAW_FRAMEBUFFER_BINDING 0x8CA6
+#define GL_NONE 0
+#define GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER 0x8CDB
+#define GL_MAX_TEXTURE_UNITS 0x84E2 // active texture limit query (not used directly)
 #define GL_STENCIL_BITS 0x0D57
 #define GL_STENCIL_BUFFER_BIT 0x0400
 #define GL_KEEP 0x1E00
@@ -234,6 +242,9 @@ typedef void (*nc_PFNGLUNIFORMMATRIX4FVPROC)(GLint location, GLsizei count, GLbo
                                              const GLfloat *value);
 typedef void (*nc_PFNGLREADPIXELSPROC)(GLint x, GLint y, GLsizei width, GLsizei height,
                                        GLenum format, GLenum type, void *pixels);
+typedef void (*nc_PFNGLDRAWBUFFERPROC)(GLenum mode);
+typedef void (*nc_PFNGLGETBOOLEANVPROC)(GLenum pname, GLboolean *params);
+typedef void (*nc_PFNGLREADBUFFERPROC)(GLenum mode);
 typedef void (*nc_PFNGLGETTEXIMAGEPROC)(GLenum target, GLint level, GLenum format,
                                          GLenum type, void *pixels);
 typedef void (*nc_PFNGLFINISHPROC)(void);
@@ -331,6 +342,9 @@ typedef struct NcGl {
     nc_PFNGLUNIFORM4FVPROC Uniform4fv;
     nc_PFNGLUNIFORMMATRIX4FVPROC UniformMatrix4fv;
     nc_PFNGLREADPIXELSPROC ReadPixels;
+    nc_PFNGLDRAWBUFFERPROC DrawBuffer;
+    nc_PFNGLREADBUFFERPROC ReadBuffer;
+    nc_PFNGLGETBOOLEANVPROC GetBooleanv;
     nc_PFNGLGETTEXIMAGEPROC GetTexImage;
     nc_PFNGLFINISHPROC Finish;
     nc_PFNGLGENRENDERBUFFERSPROC GenRenderbuffers;

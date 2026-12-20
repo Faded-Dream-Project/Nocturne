@@ -38,6 +38,11 @@ void nc_set_log_level(NcLogLevel level)
     nc_log_level = level;
 }
 
+NcLogLevel nc_get_log_level(void)
+{
+    return nc_log_level;
+}
+
 void nc__log_raw(NcLogLevel level, const char *fmt, va_list args)
 {
     if (level < nc_log_level || nc_log_level == NC_LOG_NONE)

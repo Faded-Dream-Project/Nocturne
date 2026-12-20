@@ -575,6 +575,12 @@ factor; pass NULL to disable. The glTF loader imports all of them
 (`normalTexture`, `occlusionTexture`/`metallicRoughnessTexture`,
 `emissiveTexture` + `emissiveFactor`) and applies them per part
 (example 27 toggles them at runtime).
+Diagnostics: `nc_debug_gl_state(&state)` snapshots the GL state the
+shadow path touches (framebuffer binding, draw buffer, viewport, depth
+mask, glGetError) and `nc_read_screen_pixel(x, y)` reads one pixel of
+the current frame; example 35 prints the state after every shadow-pass
+stage plus the center pixel, for real-GPU verification runs.
+
 `nc_read_shadow_depth(out, count)` reads the last shadow pass's depth map
 directly from its texture — the nearest recorded occluder per texel as
 0 (far plane) to 1 (near plane); `nc_shadow_map_size()` gives the square

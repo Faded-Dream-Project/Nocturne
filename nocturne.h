@@ -153,6 +153,9 @@ typedef enum NcLogLevel {
 
 // Set the minimum level that gets printed (default NC_LOG_INFO).
 void nc_set_log_level(NcLogLevel level);
+// Current log level (debug instrumentation like the GL state trail is
+// emitted only at NC_LOG_DEBUG and above).
+NcLogLevel nc_get_log_level(void);
 
 // Print a log line: nc_log(NC_LOG_WARNING, "file missing: %s", path);
 void nc_log(NcLogLevel level, const char *fmt, ...);
@@ -480,6 +483,24 @@ void nc_image_draw_pixel(NcImage *image, int x, int y, NcColor color);
 
 // Grab the current drawing surface as an image (top row first).
 NcImage nc_load_image_from_screen(void);
+// Read one pixel of the current frame (window or bound render target).
+// Cheaper than a full-screen nc_load_image_from_screen() for probes.
+NcColor nc_read_screen_pixel(int x, int y);
+// Snapshot of the GL state the shadow path touches, for diagnostics
+// (example 35 prints it after every shadow-pass stage on real GPUs):
+// framebuffer binding, draw buffer, viewport, depth mask, glGetError.
+// Fills the struct through the GL driver and returns false when the
+// queries are unavailable (non-GL backends). The values are read AFTER
+// the call you are diagnosing, in the context that call left behind.
+typedef struct NcGLState {
+    unsigned int framebuffer; // GL_FRAMEBUFFER_BINDING
+    unsigned int draw_buffer; // GL_DRAW_BUFFER (0x405 = GL_BACK etc.)
+    int viewport_w, viewport_h;
+    int depth_mask;           // 1 = depth writes on
+    unsigned int gl_error;    // glGetError() at query time (0 = clean)
+} NcGLState;
+bool nc_debug_gl_state(NcGLState *out);
+
 
 // Free an image (safe to call twice).
 void nc_unload_image(NcImage image);

@@ -128,6 +128,9 @@ bool nc__gl_load(void)
     NC_GL_LOAD(UniformMatrix4fv, UNIFORMMATRIX4FV, "glUniformMatrix4fv");
     NC_GL_LOAD(ReadPixels, READPIXELS, "glReadPixels");
     NC_GL_LOAD(GetTexImage, GETTEXIMAGE, "glGetTexImage");
+    NC_GL_LOAD(DrawBuffer, DRAWBUFFER, "glDrawBuffer");
+    NC_GL_LOAD(GetBooleanv, GETBOOLEANV, "glGetBooleanv");
+    NC_GL_LOAD(ReadBuffer, READBUFFER, "glReadBuffer");
     NC_GL_LOAD(Finish, FINISH, "glFinish");
     // Framebuffer objects: core since GL 3.0, exported as *EXT before that.
     // Try the core name first, then the EXT one; either resolves on every
@@ -408,6 +411,49 @@ fail:
 // (Nocturne's screen-space convention; GL reads bottom-up, so rows flip).
 // Works against whatever render target is currently bound: the window or
 // an nc_begin_texture_mode() offscreen target.
+
+// One-pixel probe: the same flip as the full read, for a 1x1 rect.
+NcColor nc__glop_read_screen_pixel(int x, int y)
+{
+    NcColor out = {0, 0, 0, 0};
+    unsigned char rgba[4] = {0, 0, 0, 0};
+    int target_height = nc.fb_height;
+    bool offscreen = nc__target_size(NULL, &target_height);
+    if (offscreen)
+    {
+        nc__resolve_target();
+        nc_gl.ReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        nc__restore_target();
+    }
+    else
+        nc_gl.ReadPixels(x, target_height - y - 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    out.r = rgba[0];
+    out.g = rgba[1];
+    out.b = rgba[2];
+    out.a = rgba[3];
+    return out;
+}
+
+// GL state snapshot for the shadow-pass diagnostics (example 35).
+bool nc__glop_debug_gl_state(NcGLState *out)
+{
+    if (out == NULL)
+        return false;
+    GLint fbo = 0, draw = 0, vp[4] = {0};
+    GLboolean mask = 0;
+    nc_gl.GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fbo);
+    nc_gl.GetIntegerv(GL_DRAW_BUFFER, &draw);
+    nc_gl.GetIntegerv(GL_VIEWPORT, vp);
+    nc_gl.GetBooleanv(GL_DEPTH_WRITEMASK, &mask);
+    out->framebuffer = (unsigned int)fbo;
+    out->draw_buffer = (unsigned int)draw;
+    out->viewport_w = vp[2];
+    out->viewport_h = vp[3];
+    out->depth_mask = mask ? 1 : 0;
+    out->gl_error = nc_gl.GetError();
+    return true;
+}
+
 void nc__glop_read_pixels_rgba(int x, int y, int width, int height, void *out)
 {
     unsigned char *pixels = (unsigned char *)malloc((size_t)width * height * 4);

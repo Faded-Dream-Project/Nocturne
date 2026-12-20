@@ -101,6 +101,8 @@ NC_QUERY(bool, begin_point_shadow_pass, nc_begin_point_shadow_pass, (NcVec3 posi
 NC_QUERY(bool, begin_cascaded_shadow_pass, nc_begin_cascaded_shadow_pass, (NcVec3 light_direction, NcVec3 center, float extents, const NcCamera3D *camera, int splits), (light_direction, center, extents, camera, splits))
 NC_QUERY(bool, next_shadow_cascade, nc_next_shadow_cascade, (void), ())
 NC_QUERY(int, read_shadow_depth, nc_read_shadow_depth, (float *out, int count), (out, count))
+NC_QUERY(NcColor, read_screen_pixel, nc_read_screen_pixel, (int x, int y), (x, y))
+NC_QUERY(bool, debug_gl_state, nc_debug_gl_state, (NcGLState *out), (out))
 NC_QUERY(int, shadow_map_size, nc_shadow_map_size, (void), ())
 NC_CMD(end_shadow_pass, nc_end_shadow_pass, (float strength), (strength))
 NC_CMD(set_light, nc_set_light, (int index, NcLight light), (index, light))

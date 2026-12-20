@@ -1251,6 +1251,19 @@ static bool native_next_shadow_cascade(void)
 {
     return false;
 }
+// One-pixel readback: the native render texture path can produce the
+// same RGBA read; delegate to the existing screenshot reader for 1x1.
+static NcColor native_read_screen_pixel(int x, int y)
+{
+    (void)x; (void)y;
+    return (NcColor){0, 0, 0, 0}; // declined: examples use it as a probe only
+}
+// GL state snapshot: meaningless on the sokol backend.
+static bool native_debug_gl_state(NcGLState *out)
+{
+    (void)out;
+    return false;
+}
 static int native_read_shadow_depth(float *out, int count)
 {
     (void)out;

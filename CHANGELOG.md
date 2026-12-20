@@ -10,6 +10,27 @@ explicitly so FDGP games can migrate in small steps.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Blank frame after any shadow pass on real GPUs.** The depth-only
+  shadow framebuffer never switched the color draw buffer away from
+  GL_BACK (an incomplete FBO on real drivers without a color
+  attachment), and the drawing viewport was never restored from the
+  2048x2048 shadow map size after the pass - every later draw in the
+  frame (3D scene AND 2D HUD) landed in a clipped corner of a huge
+  viewport, which read as "background color only". Fixed: the shadow FBO
+  sets `glDrawBuffer/glReadBuffer(GL_NONE)` while bound (and its
+  completeness check now runs in that state, covering
+  FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER); `nc_end_shadow_pass` restores
+  the drawing target, its color draw buffer AND the viewport; the
+  shadow depth texture is unbound from sampler unit 2 during the pass
+  (feedback-loop guard) and re-bound after; nc__resolve_target no
+  longer silently skips the restore when there is no MSAA target.
+  Reproduced and verified by pixel readback on llvmpipe: the lit scene
+  + HUD now render identically with and without a shadow pass, for all
+  four pass types. Still awaiting real-GPU confirmation by the tester
+  (example 35 prints the GL state trail).
+
 ### Engine (0.3.0 track)
 
 - **Mesh level-of-detail.** `nc_mesh_decimate` builds LOD meshes from
