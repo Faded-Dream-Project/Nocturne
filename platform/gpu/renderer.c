@@ -1206,7 +1206,11 @@ static bool native_begin_shadow_pass(NcVec3 direction, NcVec3 center, float exte
         return false;
     if (!gpu.shadow_pipeline.id || !gpu.shadow_target)
         return false; // shader or target failed at startup
-    native_flush_batch();
+    // End the window/target pass before opening the depth-only one: sokol
+    // allows one open pass, and leaving gpu.pass set here meant every draw
+    // after the shadow pass recorded into an already-ended pass (blank
+    // frames after shadows on the native backends).
+    finish_pass();
     gpu.light_view = shadow_viewproj(direction, center, extents);
     // Enter the depth-only pass: no color target, store depth.
     gpu.in_shadow = true;

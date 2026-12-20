@@ -85,8 +85,8 @@ int main(void)
         // further out does not. The spot looks toward (0.4,-1,0.2) from
         // (0,6,0), so the shadow of the origin sphere lands around the
         // screen center-left, and the far right floor stays lit.
-        if (!checked)
-        {
+        if (!checked && spot_pass)
+        { // only when the spot pass actually recorded (native declines it)
             checked = true;
             NcImage s = nc_load_image_from_screen();
             NcColor *px = (NcColor *)s.pixels;

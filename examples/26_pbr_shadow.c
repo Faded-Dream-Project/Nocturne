@@ -157,8 +157,11 @@ int main(void)
                 for (int x = x0; x < x1; x += 2)
                 {
                     NcColor p = px[y * s.width + x];
-                    if (p.a < 200 || p.r > 150)
-                        continue; // skip HUD/glyphs: ground-only zone
+                    // Ground-only zone: skip HUD glyphs and the model's
+                    // ember-red material (r dominant) so the shadow pixel
+                    // found is a receiver pixel.
+                    if (p.a < 200 || p.r > 150 || (p.r > 90 && p.r > 2 * p.g && p.r > 2 * p.b))
+                        continue;
                     int sum = p.r + p.g + p.b;
                     if (best < 0 || sum < best)
                         best = sum, bx = x, by = y;

@@ -33,6 +33,17 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Engine (0.3.0 track)
 
+- **Native: shadow pass left the window pass open (blank frames after
+  shadows).** `native_begin_shadow_pass` flushed the mesh batch but never
+  ended the open color pass, so sokol opened the depth-only pass on top of
+  it while the engine still believed the color pass was live; every draw
+  after the shadow pass recorded into an already-ended pass and produced
+  nothing. The fix ends the current pass before the depth-only one. With
+  this the native backends (D3D11/Vulkan/Metal) render lit scenes after a
+  directional shadow pass; the shadow-example assertions PASS on Mesa
+  lavapipe for 26/30/31, and 29 correctly declines its spot/point passes
+  (per-light selection is still GL-only).
+
 - **GL shadows actually recorded light-space depth (major fix).** Every
   shadow pass set `renderer3d.viewproj` to the light matrix but never
   re-uploaded the `uViewProj` uniform, so the depth map recorded the

@@ -142,12 +142,25 @@ int main(void)
             nc_end_drawing();
             NcImage s = nc_load_image_from_screen();
             NcColor *px = (NcColor *)s.pixels;
-            int y = (int)(s.height * 0.58f);
-            NcColor dark = px[y * s.width + s.width / 2 + (int)(s.width * 0.05f)];
-            NcColor lite = px[y * s.width + s.width - (int)(s.width * 0.07f)];
+            // Darkest gray-floor pixel right of center (the sphere's
+            // shadow lands there; the sun comes from -x). The far-right
+            // floor near the frame edge is lit.
+            int best = -1, bx = 0, by = 0;
+            for (int y = (int)(s.height * 0.50f); y < (int)(s.height * 0.66f); y += 2)
+                for (int x = s.width / 2; x < (int)(s.width * 0.8f); x += 2)
+                {
+                    NcColor p = px[y * s.width + x];
+                    if (p.a < 200 || p.r > 150)
+                        continue; // skip the white sphere: gray floor only
+                    int sum = p.r + p.g + p.b;
+                    if (best < 0 || sum < best)
+                        best = sum, bx = x, by = y;
+                }
+            NcColor dark = px[by * s.width + bx];
+            NcColor lite = px[(int)(s.height * 0.58f) * s.width + s.width - (int)(s.width * 0.07f)];
             bool pass = (dark.r + dark.g + dark.b) < (lite.r + lite.g + lite.b) - 18;
-            printf("EX30 shadow=(%d,%d,%d) lit=(%d,%d,%d) %s\n",
-                   dark.r, dark.g, dark.b, lite.r, lite.g, lite.b,
+            printf("EX30 shadow=(%d,%d,%d)@(%d,%d) lit=(%d,%d,%d) %s\n",
+                   dark.r, dark.g, dark.b, bx, by, lite.r, lite.g, lite.b,
                    pass ? "PASS" : "FAIL");
             nc_unload_image(s);
             nc_begin_drawing();
