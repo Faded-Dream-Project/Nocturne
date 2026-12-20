@@ -366,7 +366,144 @@ static bool mixer_checks(void)
     return mixing;
 }
 
-int main(void)
+// Capture a single impulse response. Only inspect the results after closing
+// the engine, which joins the mixer thread even on a silent backend.
+static struct {
+    unsigned generated, observed, first, second;
+    float peak;
+} impulse;
+
+static void emit_impulse(float *out, unsigned frames, unsigned rate, void *user)
+{
+    (void)rate;
+    (void)user;
+    if (!impulse.generated && frames)
+        out[0] = 0.25f;
+    impulse.generated += frames;
+}
+
+static void observe_echo(float *out, unsigned frames, unsigned rate, void *user)
+{
+    (void)rate;
+    (void)user;
+    for (unsigned i = 0; i < frames; ++i)
+    {
+        ++impulse.observed;
+        if (out[2 * i] > 0.05f)
+        {
+            if (!impulse.first)
+                impulse.first = impulse.observed;
+            else if (!impulse.second)
+                impulse.second = impulse.observed;
+            if (out[2 * i] > impulse.peak)
+                impulse.peak = out[2 * i];
+        }
+    }
+}
+
+// At 48 kHz, a 400 Hz tone has exactly 120 frames per cycle. Measure
+// positive crossings after the pitch shifter's first 50 ms window.
+static unsigned tone_frames, active_frames, crossings;
+static float previous;
+
+static void emit_tone(float *out, unsigned frames, unsigned rate, void *user)
+{
+    (void)user;
+    for (unsigned i = 0; i < frames; ++i)
+        out[2 * i] = (float)sine_at(tone_frames++ % 120, 400, rate) * 0.1f;
+}
+
+static void observe_pitch(float *out, unsigned frames, unsigned rate, void *user)
+{
+    (void)user;
+    for (unsigned i = 0; i < frames; ++i)
+    {
+        float value = out[2 * i];
+        if (tone_frames > rate / 20 + frames)
+        {
+            ++active_frames;
+            if (previous <= 0 && value > 0)
+                ++crossings;
+        }
+        previous = value;
+    }
+}
+
+static void extra_audio_checks(bool mixing)
+{
+    check(!nc_set_bus(NC_BUS_SFX, (NcBusSettings){.delay_feedback = 1}) &&
+          !nc_set_bus(NC_BUS_SFX, (NcBusSettings){.delay_seconds = NAN}) &&
+          !nc_set_bus(NC_BUS_SFX, (NcBusSettings){.pitch_semitones = 13}) &&
+          !nc_set_bus(NC_BUS_SFX, (NcBusSettings){.reverb = -1}) &&
+          !nc_set_bus(NC_BUS_SFX, (NcBusSettings){.distortion = INFINITY}),
+          "invalid bus effects rejected");
+    check(!nc_open_audio_stream(NC_BUS_COUNT, fill_constant, NULL).data &&
+          !nc_open_audio_stream(NC_BUS_SFX, NULL, NULL).data, "invalid streams rejected");
+    float level = 0.125f;
+    check(nc_set_bus(NC_BUS_VOICE, (NcBusSettings){.volume = 1, .pitch_semitones = 7,
+                                                   .reverb = 1}), "wet reverb and pitch enabled");
+    NcAudioStream stream = nc_open_audio_stream(NC_BUS_VOICE, fill_constant, &level);
+    check(stream.data != NULL, "procedural stream opens");
+    if (mixing)
+    {
+        wait_s(0.25);
+        nc_bus_peak(NC_BUS_VOICE);
+        wait_s(0.1);
+        check(nc_bus_peak(NC_BUS_VOICE) > level * 1.5f, "reverb reflections build up on a pitched stream");
+    }
+    nc_close_audio_stream(stream);
+    nc_close_audio_stream(stream);
+    nc_set_bus(NC_BUS_VOICE, (NcBusSettings){.volume = 1});
+
+    NcSound sound = nc_load_sound(NC_TEST_DIR "nc_test_music.wav");
+    check(!nc_set_sound_voice_limit(sound, 9) && nc_set_sound_voice_limit(sound, 1) &&
+          nc_play_sound_priority(sound, 4) && !nc_play_sound_priority(sound, 3) &&
+          nc_play_sound_priority(sound, 4) && nc_play_sound_priority(sound, 5),
+          "only equal or higher priority can steal a full pool");
+    nc_stop_sound(sound);
+    NcCamera3D camera = {.target = {0, 0, -1}, .up = {0, 1, 0}};
+    NcAudioSource src = {.position = {0, 0, -30}, .velocity = {0, 0, 1},
+                         .min_distance = 1, .max_distance = 100, .rolloff = 1, .doppler = 1};
+    check(!nc_set_audio_listener((NcCamera3D){0}, (NcVec3){0}) &&
+          nc_set_audio_listener(camera, (NcVec3){0}) &&
+          !nc_set_sound_3d(sound, &(NcAudioSource){0}) && nc_set_sound_3d(sound, &src),
+          "3D listener and source validated");
+    nc_play_sound(sound);
+    if (mixing)
+    {
+        wait_s(0.15);
+        nc_bus_peak(NC_BUS_SFX);
+        wait_s(0.1);
+        float far_peak = nc_bus_peak(NC_BUS_SFX);
+        src.position.z = -1;
+        nc_set_sound_3d(sound, &src);
+        wait_s(0.15);
+        check(far_peak > 0 && nc_bus_peak(NC_BUS_SFX) > 5 * far_peak,
+              "distance attenuates spatial audio");
+    }
+    nc_set_sound_3d(sound, NULL);
+    nc_unload_sound(sound);
+
+    const char *path = NC_TEST_DIR "nc_test_music.wav";
+    check(!nc_load_music_loop(path, 1, 0).data && !nc_load_music_loop(path, 1, 5).data,
+          "invalid and out-of-file loop points rejected");
+    NcMusic a = nc_load_music_loop(path, 0.05, 0.15), b = nc_load_music(path);
+    nc_play_music(a);
+    wait_s(0.35);
+    float pos = nc_get_music_time_played(a);
+    check(nc_music_is_playing(a) && pos >= 0.049f && pos <= 0.151f,
+          "intro plays once, loop wraps at custom boundary");
+    check(!nc_crossfade_music(a, a, 1) && !nc_crossfade_music(a, b, NAN) &&
+          nc_crossfade_music(a, b, 0.1f), "crossfade validates and starts");
+    wait_s(0.25);
+    check(!nc_music_is_playing(a) && nc_music_is_playing(b), "crossfade stops only outgoing track");
+    nc_play_music(a);
+    check(nc_music_is_playing(a), "faded track can restart");
+    nc_unload_music(a);
+    nc_unload_music(b);
+}
+
+int main(int argc, char **argv)
 {
     printf("== audio ==\n");
     nc_set_log_level(NC_LOG_WARNING);
@@ -375,10 +512,30 @@ int main(void)
     write_wav(NC_TEST_DIR "nc_test_music.wav", 4.0, 22050);
 
     mixer_before_init();
+    check(!nc_init_audio_ex((NcAudioConfig){.sample_rate = 1}) &&
+          !nc_init_audio_ex((NcAudioConfig){.playback = "__missing_nocturne_device__"}),
+          "invalid sample rate and unknown device rejected");
     nc_init_audio();
     check(nc_is_audio_ready(), "audio engine ready (null backend if no device)");
+    check(nc_audio_sample_rate() && !nc_init_audio_ex((NcAudioConfig){0}), "engine configuration locked while open");
+    NcAudioDevice device;
+    check(nc_audio_devices(false, &device, 1) >= 0 && nc_audio_devices(true, NULL, 0) >= 0,
+          "playback and capture enumeration");
+    nc_audio_devices_changed();
+    check(!nc_start_recording(NULL, 48000, NULL, NULL), "recording requires callback");
+    nc_stop_recording();
+    // Optional native decoder fixtures can be passed on the command line.
+    for (int i = 1; i < argc; ++i)
+    {
+        NcSound effect = nc_load_sound(argv[i]);
+        NcMusic track = nc_load_music(argv[i]);
+        check(effect.data && track.data && nc_get_music_time_length(track) > 0, argv[i]);
+        nc_unload_music(track);
+        nc_unload_sound(effect);
+    }
     bool mixing = mixer_checks();
     filter_checks(mixing);
+    extra_audio_checks(mixing);
 
     // --- sound effects ---
     NcSound bad = nc_load_sound(NC_TEST_DIR "does_not_exist.wav");
@@ -482,12 +639,26 @@ int main(void)
     check(!nc_is_audio_ready(), "engine closes");
 
     // Audio can be reinitialized after closing.
-    nc_init_audio();
-    check(nc_is_audio_ready(), "engine reopens");
+    check(nc_init_audio_ex((NcAudioConfig){.sample_rate = 48000, .period_frames = 256}) &&
+          nc_audio_sample_rate() == 48000, "engine reopens with requested format");
+    check(nc_set_bus(NC_BUS_SFX, (NcBusSettings){.volume = 1, .distortion = 0.5f,
+              .delay_seconds = 0.025f, .delay_feedback = 0.5f, .delay_mix = 1,
+              .processor = observe_echo}), "echo configured");
+    check(nc_open_audio_stream(NC_BUS_SFX, emit_impulse, NULL).data != NULL, "impulse stream opens");
+    check(nc_set_bus(NC_BUS_MUSIC, (NcBusSettings){.volume = 1, .pitch_semitones = 12,
+              .processor = observe_pitch}) && nc_open_audio_stream(NC_BUS_MUSIC, emit_tone, NULL).data,
+          "octave pitch shifter configured");
+    wait_s(0.25);
     NcSound again = nc_load_sound(NC_TEST_DIR "nc_test_sfx.wav");
     check(again.data != NULL, "sounds load again after reopen");
     nc_close_audio();
 
+    if (active_frames > 2400)
+        check(fabs(48000.0 * crossings / active_frames - 800) < 25, "400 Hz shifts up to 800 Hz");
+    if (impulse.generated)
+        check(impulse.second - impulse.first == 1200 && impulse.peak > 0.7f,
+              "distortion drives impulse and echo repeats exactly 25 ms later");
+    check(!nc_audio_sample_rate() && !nc_audio_devices_changed(), "device state clears on close");
     remove(NC_TEST_DIR "nc_test_sfx.wav");
     remove(NC_TEST_DIR "nc_test_music.wav");
 

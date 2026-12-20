@@ -3,10 +3,13 @@
 // mute run on the audio thread; nc_bus_peak reads the post-volume peak from
 // any thread.
 
+#include "nc_audio_fx.inc"
+
 typedef struct NcMixNode
 {
     ma_node_base node;
     ma_spinlock lock;
+    NcBusFx fx;
     NcBusSettings settings;
     unsigned rate;
     float peak;
@@ -155,6 +158,7 @@ static void nc__mix_frames(ma_node *node, const float **inputs, ma_uint32 *in_co
     // Built-in filter before the user processor, so the callback can add
     // nonlinear shaping after filtering; volume and mute still come last.
     nc__apply_filter(b, &s, out, frames);
+    nc__apply_fx(&b->fx, &s, out, frames);
     if (s.processor)
         s.processor(out, frames, b->rate, s.user);
 
@@ -184,6 +188,7 @@ static void nc__close_buses(void)
         // release the filter buffers the audio thread was reading.
         if (b->attached)
             ma_node_uninit(&b->node, NULL);
+        nc__fx_free(&b->fx);
         if (b->lpf_ready)
             ma_lpf2_uninit(&b->lpf, NULL);
         if (b->hpf_ready)
@@ -210,6 +215,8 @@ static bool nc__open_buses(void)
         NcMixNode *b = nc__mix + i;
         b->settings.volume = 1;
         b->rate = rate;
+        if (!nc__fx_init(&b->fx, rate))
+            goto fail;
         ma_lpf2_config lpf_config =
             ma_lpf2_config_init(ma_format_f32, 2, rate, init_cutoff, 0.707107);
         if (ma_lpf2_init(&lpf_config, NULL, &b->lpf) != MA_SUCCESS)
@@ -245,6 +252,13 @@ bool nc_set_bus(NcBus bus, NcBusSettings settings)
     if (settings.filter != NC_BUS_FILTER_NONE &&
         (!isfinite(settings.cutoff) || settings.cutoff < 20.0f || settings.cutoff > 20000.0f ||
          !isfinite(settings.q) || settings.q < 0.1f || settings.q > 10.0f))
+        return false;
+    if (!(settings.distortion >= 0 && settings.distortion <= 1 &&
+          settings.pitch_semitones >= -12 && settings.pitch_semitones <= 12 &&
+          settings.delay_seconds >= 0 && settings.delay_seconds <= 1 &&
+          settings.delay_mix >= 0 && settings.delay_mix <= 1 &&
+          settings.delay_feedback >= 0 && settings.delay_feedback <= 0.95f &&
+          settings.reverb >= 0 && settings.reverb <= 1))
         return false;
     NcMixNode *b = nc__mix + bus;
     ma_spinlock_lock(&b->lock);

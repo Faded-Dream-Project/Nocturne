@@ -1003,6 +1003,19 @@ typedef struct NcMusic { struct NcMusicData *data; } NcMusic;
 // first load, or to know early that audio is unavailable.
 void nc_init_audio(void);
 
+// Device names are copied; returns total available, even if capacity is zero.
+typedef struct NcAudioDevice { char name[256]; bool is_default; } NcAudioDevice;
+typedef struct NcAudioConfig {
+    const char *playback; // NULL = system default
+    unsigned sample_rate, period_frames; // zero = backend default
+} NcAudioConfig;
+int nc_audio_devices(bool capture, NcAudioDevice *out, int capacity);
+bool nc_init_audio_ex(NcAudioConfig config); // only while closed
+unsigned nc_audio_sample_rate(void);
+// Poll occasionally on the control thread. Reports topology changes, stops
+// and reroutes; close/reopen to select a replacement device if necessary.
+bool nc_audio_devices_changed(void);
+
 // Close the audio device and unload every sound/music still registered.
 void nc_close_audio(void);
 
@@ -1012,7 +1025,7 @@ void nc_close_audio(void);
 bool nc_is_audio_ready(void);
 
 // Supported file formats: WAV, MP3, FLAC, OGG (as provided by miniaudio and
-// stb_vorbis; see third_party/README.md).
+// stb_vorbis), plus .opus (libopusfile), .xm and .mod (libopenmpt).
 
 // Load a sound effect from a file.
 NcSound nc_load_sound(const char *path);
@@ -1029,8 +1042,21 @@ void nc_set_sound_volume(NcSound sound, float volume); // 0..1
 void nc_set_sound_pitch(NcSound sound, float pitch);   // 1 = normal
 void nc_set_sound_pan(NcSound sound, float pan);       // -1..1
 
-// Load a music stream from a file. Playback streams from disk, so loading
-// is fast and memory use stays small regardless of track length.
+// Each sound has 1..8 voices (default 8). Higher priorities win; ties
+// replace the oldest. Changing the limit stops that sound's current voices.
+bool nc_set_sound_voice_limit(NcSound sound, int limit);
+bool nc_play_sound_priority(NcSound sound, int priority);
+typedef struct NcAudioSource {
+    NcVec3 position, velocity; // metres and metres/sec
+    float min_distance, max_distance, rolloff, doppler;
+} NcAudioSource;
+// NULL restores ordinary stereo playback. Applies to every copy.
+bool nc_set_sound_3d(NcSound sound, const NcAudioSource *source);
+
+// Standard formats stream from disk. Optional formats and custom loops
+// decode to memory. Loop interval [begin,end) in seconds, after the intro.
+NcMusic nc_load_music_loop(const char *path, double begin, double end);
+bool nc_crossfade_music(NcMusic from, NcMusic to, float seconds);
 NcMusic nc_load_music(const char *path);
 void nc_unload_music(NcMusic music);
 void nc_play_music(NcMusic music);
@@ -1065,6 +1091,16 @@ typedef enum NcBus {
 // Nocturne. `user` is the pointer from NcBusSettings.
 typedef void (*NcAudioProcessor)(float *stereo, unsigned frames, unsigned rate, void *user);
 
+// Pull stream: fill interleaved stereo floats at the engine rate. Same
+// real-time restrictions as NcAudioProcessor. Closing waits for callbacks.
+typedef struct NcAudioStream { struct NcStreamData *data; } NcAudioStream;
+NcAudioStream nc_open_audio_stream(NcBus bus, NcAudioProcessor generate, void *user);
+void nc_close_audio_stream(NcAudioStream stream);
+// One microphone at a time. Input is mono float PCM on the capture thread.
+typedef void (*NcAudioCapture)(const float *mono, unsigned frames, unsigned rate, void *user);
+bool nc_start_recording(const char *device, unsigned rate, NcAudioCapture capture, void *user);
+void nc_stop_recording(void);
+
 // Built-in filter on a bus, applied after mixing and before the user
 // processor. Low-pass keeps frequencies below cutoff, high-pass keeps
 // frequencies above it; both are second-order (12 dB/octave). `q` shapes
@@ -1083,6 +1119,12 @@ typedef struct NcBusSettings {
     NcBusFilter filter;      // built-in filter before processor; default NONE
     float cutoff;            // Hz in 20..20000 when filter != NONE
     float q;                 // 0.1..10 when filter != NONE; 0.707 Butterworth
+    float distortion;        // 0..1 drive
+    float pitch_semitones;   // -12..12, independent of tempo
+    float delay_seconds;     // 0..1 (zero disables)
+    float delay_mix;         // 0..1
+    float delay_feedback;    // 0..0.95
+    float reverb;            // 0..1 wet mix
 } NcBusSettings;
 
 // Set a bus. The settings are copied, so the struct may go out of scope, but
@@ -1179,6 +1221,9 @@ typedef struct NcCamera3D {
     float fov_y;      // vertical field of view, degrees (perspective only)
     NcCameraProjection projection;
 } NcCamera3D;
+
+// Update each frame with the current camera and listener velocity (m/s).
+bool nc_set_audio_listener(NcCamera3D camera, NcVec3 velocity);
 
 // Draw the world through a 3D camera. Everything between these two calls
 // is 3D geometry; 2D drawing (HUD, text) resumes after nc_end_mode3d().

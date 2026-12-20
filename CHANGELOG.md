@@ -12,6 +12,13 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Added
 
+- **Playback and capture.** Optional native XM/MOD and Opus decoders,
+  procedural stereo streams, mono microphone callbacks, device selection,
+  hotplug polling and configurable sample rate and period size.
+- **Spatial audio and mixing.** Camera3D listeners, moving sources with
+  Doppler and attenuation, voice limits and priorities, music crossfades,
+  loop points, and bus pitch shift, distortion, delay and reverb. See the
+  [audio guide](docs/API.md#audio) for dependencies and callback lifetimes.
 - **Mixer buses.** `NcBus` groups voices into `NC_BUS_SFX`, `NC_BUS_MUSIC`
   and `NC_BUS_VOICE`; `nc_set_bus` sets per-bus volume (0..4), mute and an
   optional user processor that runs on the audio thread, `nc_bus_peak`

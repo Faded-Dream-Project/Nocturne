@@ -152,15 +152,17 @@ Metal and D3D11 share generated shaders. They still require device validation.
 
 ---
 
-## Phase 7 — Audio
+## Phase 7 — Audio (done)
 
-- [ ] More formats: tracker modules (XM, MOD), Opus; keep WAV/MP3/FLAC/OGG.
+- [x] WAV/MP3/FLAC/OGG plus native XM and MOD (optional libopenmpt) and Opus (optional libopusfile).
 - [x] **Mixer buses / groups** (music, sfx, voice) with per-bus volume (0..4), mute, an optional user processor and peak metering (`nc_set_bus`, `nc_bus_peak`, `nc_route_sound`, `nc_route_music`, example 38).
-- [ ] **Built-in DSP effects (partial).** Low-pass and high-pass filters are done on mixer buses (`NcBusSettings.filter`, `cutoff`, `q`; example 38). Reverb, delay, distortion and pitch shift are still open; user-supplied processor callbacks are available on buses.
-- [ ] **3D spatial audio** (position, velocity/doppler, attenuation, listener tied to Camera3D).
-- [ ] Raw audio streams (procedural/synth audio), recording from the microphone.
-- [ ] Sound pooling and voice limiting/priorities, crossfade between music tracks, seamless loops with loop points.
-- [ ] Audio device selection, hotplug handling, sample-rate/latency control.
+- [x] **Built-in DSP effects:** low/high-pass filters, reverb, delay, distortion and tempo-independent pitch shift on mixer buses.
+- [x] **3D spatial audio:** source position, velocity, Doppler and distance attenuation with a Camera3D listener.
+- [x] Raw stereo synth streams and mono microphone recording callbacks.
+- [x] Pooled sound voices with limits and priorities, music crossfades and sample-aligned loop points.
+- [x] Playback and capture device selection, hotplug polling and reroute notifications, sample-rate and period control.
+
+See the [audio guide](API.md#audio) and [example 38](../examples/38_mixer.c). Linux checks included generated XM, MOD and Opus fixtures, a virtual PulseAudio monitor for capture and device changes, and the silent backend. Physical hotplug and microphone hardware remain unverified.
 
 ---
 

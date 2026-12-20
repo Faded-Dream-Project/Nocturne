@@ -6,7 +6,8 @@
     Two sound effects and a looping music track are generated at startup, so
     the example needs no asset files. Each plays through its own bus; the SFX
     bus runs a low-pass filter (F changes its type, UP/DOWN sweeps cutoff) and
-    a soft-clip processor on the audio thread.
+    a soft-clip processor on the audio thread. E toggles echo and reverb;
+    P shifts the pitch of a voice moving across the listener's field.
 */
 
 #include "nocturne.h"
@@ -125,6 +126,12 @@ int main(void)
     make_sound(&blip, RATE / 8, 880.0, 2.0);
     make_sound(&voice_sound, RATE / 3, 196.0, 0.7);
     nc_route_sound(voice_sound, NC_BUS_VOICE);
+    nc_set_sound_voice_limit(voice_sound, 2);
+    NcCamera3D listener = {.target = {0, 0, -1}, .up = {0, 1, 0}};
+    nc_set_audio_listener(listener, (NcVec3){0});
+    NcAudioSource source = {.position = {0, 0, -2}, .min_distance = 2,
+                            .max_distance = 20, .rolloff = 1, .doppler = 1};
+    float phase = 0;
 
 #ifdef _WIN32
     char track[MAX_PATH];
@@ -137,8 +144,7 @@ int main(void)
     const char *track = "/tmp/nocturne_mixer.wav";
 #endif
     write_pad(track);
-    NcMusic music = nc_load_music(track);
-    nc_set_music_looping(music, true);
+    NcMusic music = nc_load_music_loop(track, 0.5, 1.5);
     nc_route_music(music, NC_BUS_MUSIC);
     nc_play_music(music);
 
@@ -147,6 +153,23 @@ int main(void)
         nc_begin_drawing();
         nc_clear(NC_NOCTURNE);
 
+        phase += nc_get_frame_time();
+        source.position.x = 4 * sinf(phase);
+        source.velocity.x = 4 * cosf(phase);
+        nc_set_sound_3d(voice_sound, &source);
+        if (nc_key_pressed(NC_KEY_E))
+        {
+            sfx.delay_seconds = 0.18f;
+            sfx.delay_feedback = 0.45f;
+            sfx.delay_mix = sfx.delay_mix ? 0 : 0.4f;
+            sfx.reverb = sfx.delay_mix ? 0.3f : 0;
+            nc_set_bus(NC_BUS_SFX, sfx);
+        }
+        if (nc_key_pressed(NC_KEY_P))
+        {
+            voice.pitch_semitones = voice.pitch_semitones ? 0 : 7;
+            nc_set_bus(NC_BUS_VOICE, voice);
+        }
         if (nc_key_pressed(NC_KEY_ONE))
             nc_play_sound(blip);
         if (nc_key_pressed(NC_KEY_TWO))
@@ -236,7 +259,11 @@ int main(void)
         else
             nc_draw_text(20, 228, NC_GRAY, "SFX filter: %s, cutoff %.0f Hz, Q %.2f",
                          filter_name(sfx.filter), sfx.cutoff, sfx.q);
-        nc_draw_text(20, 254, NC_DARKGRAY, "%d fps - ESC quits", nc_get_fps());
+        nc_draw_text(20, 254, NC_GRAY, "E echo + reverb: %s    P voice pitch: %+.0f semitones",
+                     sfx.delay_mix ? "on" : "off", voice.pitch_semitones);
+        nc_draw_text(20, 280, NC_GRAY, "Voice position: %+.1f m    %u Hz", source.position.x,
+                     nc_audio_sample_rate());
+        nc_draw_text(20, 310, NC_DARKGRAY, "%d fps - ESC quits", nc_get_fps());
 
         nc_end_drawing();
         if (nc_key_pressed(NC_KEY_ESCAPE))

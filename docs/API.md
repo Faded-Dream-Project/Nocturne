@@ -341,6 +341,96 @@ The audio device is opened lazily; `nc_init_audio()` and
 `nc_close_audio()` control it explicitly. Without an audio device the
 engine runs silently (null backend).
 
+### Formats, loops and crossfades
+
+WAV, MP3, FLAC and Ogg Vorbis are built in. Native builds also recognize
+`.xm` and `.mod` via **libopenmpt** and `.opus` via **libopusfile**. These
+shared libraries are loaded only when needed. On Debian install the runtime
+packages providing `libopenmpt.so.0` and `libopusfile.so.0`; on macOS use
+`libopenmpt.0.dylib` and `libopusfile.0.dylib`; on Windows place
+`libopenmpt.dll` and `libopusfile-0.dll` and their dependencies beside the
+executable. Missing codecs, including on the web, return a null handle.
+Optional formats decode up front to 48 kHz stereo PCM (256 MiB limit).
+
+```c
+// Play the first two seconds once, then repeat [2, 10) without polling.
+NcMusic exploration = nc_load_music_loop("forest.ogg", 2.0, 10.0);
+NcMusic battle = nc_load_music("battle.flac");
+nc_play_music(exploration);
+// Later, start battle from zero and stop exploration after 1.5 seconds.
+nc_crossfade_music(exploration, battle, 1.5f);
+```
+
+Custom loops decode the whole file to memory, even for built-in formats.
+Points are rounded to source frames; choose matching waveform boundaries
+for a click-free loop. `nc_set_music_looping(track, false)` disables the
+loop. For long tracks without custom points use `nc_load_music` to stream
+built-in formats. Crossfades require distinct tracks, a playing source and
+0 < duration <= 3600 seconds. Both handles remain owned by the caller.
+
+### Spatial audio and voice limits
+
+```c
+// Update once per frame. Positions are metres, velocities metres/second.
+nc_set_audio_listener(camera, camera_velocity);
+NcAudioSource source = {.position = car_position, .velocity = car_velocity,
+    .min_distance = 1, .max_distance = 100, .rolloff = 1, .doppler = 1};
+nc_set_sound_3d(motor, &source);
+```
+
+Use a mono source for directional effects. Inverse-distance attenuation is
+clamped at `min_distance` and `max_distance`; set `doppler` to zero to
+disable the velocity effect. Pass NULL to restore non-spatial playback.
+All voices of a sound share its spatial settings. Each sound pools eight
+voices. `nc_set_sound_voice_limit(sound, n)` limits this to 1..8 and stops
+current copies if the limit changes. `nc_play_sound_priority(sound, p)`
+uses an idle voice or replaces the lowest priority, oldest first on ties.
+It returns false if all active voices outrank `p`. Ordinary plays use 0.
+
+### Devices, procedural streams and recording
+
+```c
+NcAudioDevice outputs[8];
+int count = nc_audio_devices(false, outputs, 8); // true lists inputs
+NcAudioConfig config = {.playback = count ? outputs[0].name : NULL,
+                        .sample_rate = 48000, .period_frames = 256};
+if (!nc_init_audio_ex(config)) nc_init_audio(); // retry system default
+```
+
+Call before loading audio. Zero selects the backend default for rate
+(8000..192000 Hz) or period (up to 8192 frames). Smaller periods request
+lower latency; hardware buffering can add latency. `nc_audio_sample_rate()`
+returns the mixer rate. Names are copied; the first matching name wins.
+Explicit selection fails rather than silently switching devices. Poll
+`nc_audio_devices_changed()` occasionally on the control thread, not in an
+audio callback. It compares device lists and consumes stop/reroute events.
+Backends may reroute automatically. To switch manually, close audio, reopen
+with the new name and reload handles; closing invalidates all handles.
+
+With audio open, `nc_open_audio_stream(bus, generate, user)` starts a
+procedural source. Its callback receives zeroed interleaved stereo floats:
+
+```c
+static void synth(float *pcm, unsigned frames, unsigned rate, void *user)
+{
+    double *phase = user;
+    for (unsigned i = 0; i < frames; ++i) {
+        pcm[2*i] = pcm[2*i+1] = (float)(0.1 * sin(*phase));
+        *phase += 6.28318530718 * 440.0 / rate;
+        if (*phase >= 6.28318530718) *phase -= 6.28318530718;
+    }
+}
+```
+
+`nc_start_recording(name, rate, capture, user)` opens one microphone
+(NULL for default, 0 for native rate). The capture callback receives
+`const float *mono, unsigned frames, unsigned rate, void *user`. Request
+platform permission first. A failed open returns false. Use a preallocated
+queue for samples you want to save; don't write files, allocate, block or
+call Nocturne on either callback thread. Keep user data alive until
+`nc_close_audio_stream(stream)` or `nc_stop_recording()` returns. Closing
+audio stops both kinds of callback.
+
 ### Mixer buses
 
 Sounds and music play through one of three stereo mixer buses, so a whole
@@ -360,8 +450,17 @@ float sfx_level = nc_bus_peak(NC_BUS_SFX); // peak since the previous call
 
 Bus settings: `volume` (0..4), `mute`, an optional built-in `filter`, and an
 optional `processor` callback with its `user` pointer. The pipeline on the
-audio thread is: mixed voices, built-in filter, user processor, then volume
-and mute. `filter` is a second-order `NC_BUS_FILTER_LOWPASS` or
+audio thread is: mixed voices, filter, pitch shift, distortion, delay,
+reverb, user processor, volume and mute. All new effects default to off:
+
+- `pitch_semitones` (-12..12) shifts pitch without changing tempo using
+  two overlapping 50 ms delay windows. This adds latency when enabled.
+- `distortion` (0..1) drives a soft clipper.
+- `delay_seconds` (0..1) and `delay_mix` (0..1) must both be nonzero for
+  echo. `delay_feedback` (0..0.95) sets the repeat level.
+- `reverb` (0..1) mixes in four staggered feedback reflections.
+
+`filter` is a second-order `NC_BUS_FILTER_LOWPASS` or
 `NC_BUS_FILTER_HIGHPASS` with `cutoff` in 20..20000 Hz and `q` in 0.1..10
 (0.707 is Butterworth/flat); cutoff is clamped below the engine's Nyquist
 limit, and `NC_BUS_FILTER_NONE` disables the filter and ignores both values.
@@ -382,7 +481,8 @@ for invalid or unloaded handles.
 
 Example [38 Mixer](../examples/38_mixer.c) routes a blip, a looping music
 pad and a voice-like sound to the three buses, applies a live low/high-pass
-filter and a soft-clip processor to SFX, and meters them live.
+filter and a soft-clip processor to SFX, and meters them live. Toggle echo
+and reverb with E and shift the moving voice up a fifth with P.
 
 ## Particles
 
