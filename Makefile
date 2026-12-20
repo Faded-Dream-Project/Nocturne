@@ -25,9 +25,13 @@ GLFW_PLATFORM_DEF = -D_GLFW_WIN32
 # Windows system libraries: OpenGL (WGL), GDI/user32 (windows), shell32,
 # IMM/OLE (GLFW clipboard), winmm (joystick/time), WASAPI (miniaudio).
 LIBS = -lopengl32 -lgdi32 -luser32 -lshell32 -limm32 -lole32 -loleaut32 -luuid -lwinmm
-# Fully static binaries: no MinGW runtime DLLs to ship next to the game.
+# Fully static binaries: no MinGW runtime DLLs (libgcc/libwinpthread)
+# to ship next to the game. The exe link rules repeat the static flags so
+# a caller-supplied LDFLAGS=... cannot accidentally drop them and produce
+# binaries that die with 0xC0000135 on a machine without MinGW runtimes.
 LDFLAGS += -static
 EXE = .exe
+WIN_STATIC = -static -static-libgcc
 endif
 
 ifeq ($(PLATFORM),web)
@@ -268,12 +272,12 @@ $(OBJ)/miniaudio/miniaudio.o: third_party/miniaudio/miniaudio.c
 $(BUILD)/examples/%$(EXE): examples/%.c $(BUILD)/libnocturne.a
 	@mkdir -p $(BUILD)/examples
 	@echo "  LD  $@"
-	$(Q)$(CC) $(NC_FLAGS) $(CFLAGS) $< $(BUILD)/libnocturne.a $(LDFLAGS) $(LIBS) -o $@
+	$(Q)$(CC) $(NC_FLAGS) $(CFLAGS) $< $(BUILD)/libnocturne.a $(LDFLAGS) $(WIN_STATIC) $(LIBS) -o $@
 
 $(BUILD)/tests/%$(EXE): tests/%.c $(BUILD)/libnocturne.a
 	@mkdir -p $(BUILD)/tests
 	@echo "  LD  $@"
-	$(Q)$(CC) $(NC_FLAGS) $(CFLAGS) $< $(BUILD)/libnocturne.a $(LDFLAGS) $(LIBS) -o $@
+	$(Q)$(CC) $(NC_FLAGS) $(CFLAGS) $< $(BUILD)/libnocturne.a $(LDFLAGS) $(WIN_STATIC) $(LIBS) -o $@
 
 # Version read from nocturne.h, so the installed .pc can never drift.
 # (No "#" and no parens in the $(shell ...) command: Apple still ships

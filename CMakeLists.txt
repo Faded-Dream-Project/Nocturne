@@ -21,6 +21,14 @@ else()
 endif()
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
+# MinGW builds link the C runtime and winpthreads statically: a dynamically
+# linked libwinpthread-1.dll kills every example on machines without the
+# MinGW runtime installed (0xC0000135). Applies to the library target and,
+# through INTERFACE, to everything that links it. MSVC ignores these.
+if(WIN32 AND NOT MSVC)
+    add_link_options(-static -static-libgcc)
+endif()
+
 option(NOCTURNE_BUILD_EXAMPLES "Build the example programs" ON)
 option(NOCTURNE_BUILD_TESTS "Build the test programs" ON)
 

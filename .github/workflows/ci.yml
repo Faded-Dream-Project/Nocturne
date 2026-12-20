@@ -174,6 +174,70 @@ jobs:
           done
           file build/windows/examples/01_hello_window.exe
 
+      # The produced binaries must run on machines without a MinGW runtime:
+      # no libwinpthread-1.dll / libgcc / libstdc++ DLL dependencies. Every
+      # import must be a Windows system DLL (kernel32, user32, msvcrt, ...).
+      - name: Verify no MinGW runtime DLL dependencies
+        run: |
+          bad=0
+          for exe in build/windows/examples/*.exe build/windows/tests/*.exe; do
+            deps=$(objdump -p "$exe" | awk '/DLL Name/{print $3}')
+            for dep in $deps; do
+              case "$dep" in
+                libwinpthread*|libgcc*|libstdc++*|libwinpthread*) echo "FAIL: $exe depends on $dep"; bad=1;;
+              esac
+            done
+          done
+          if [ "$bad" -ne 0 ]; then
+            echo "Non-system DLL dependencies found: 0xC0000135 on end-user machines."
+            exit 1
+          fi
+          echo "All Windows binaries depend only on system DLLs."
+
+  windows-native:
+    name: Windows native (MSYS2 MinGW + Mesa llvmpipe)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      # Real Windows execution of the full test suite: MSYS2's MinGW
+      # toolchain builds the same static binaries the cross-build makes,
+      # then Mesa's llvmpipe opengl32.dll (dropped next to the tests) gives
+      # every WGL window a software GL 4.x context - no GPU on the runner.
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: mingw64
+          update: false
+          install: make mingw-w64-x86_64-gcc
+
+      - name: Build library, examples and tests
+        shell: msys2 {0}
+        run: make -j"$(nproc)" PLATFORM=windows STRICT=1 all tests
+
+      # Mesa llvmpipe for Windows: the opengl32.dll next to the binaries
+      # becomes the GL driver (DLL search order: application dir first).
+      - name: Fetch Mesa llvmpipe GL driver
+        shell: pwsh
+        run: |
+          $release = "https://github.com/pal1000/mesa-dist-win/releases"
+          $asset = Invoke-WebRequest -UseBasicParsing "$release/latest" -MaximumRedirection 5 |
+            Select-Object -ExpandProperty Content
+          # Latest release page; parse the first mesa-w64 asset link.
+          $match = [regex]::Match($asset, 'href="(.*mesa-w64[^"]*\.7z)"')
+          if (-not $match.Success) { throw "no mesa-w64 asset found on $release/latest" }
+          $url = "https://github.com" + $match.Groups[1].Value
+          Invoke-WebRequest -UseBasicParsing $url -OutFile mesa.7z
+          7z e mesa.7z -omesa -y "x64\opengl32.dll" > $null
+          Get-ChildItem mesa
+
+      - name: Run the test suite under llvmpipe
+        shell: msys2 {0}
+        run: |
+          cp mesa/opengl32.dll build/windows/tests/opengl32.dll
+          cp mesa/opengl32.dll build/windows/examples/opengl32.dll
+          bash tests/run_tests.sh build/windows
+
   msvc:
     name: Windows / MSVC x64
     runs-on: windows-2022

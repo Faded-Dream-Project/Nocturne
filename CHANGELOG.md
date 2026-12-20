@@ -33,6 +33,22 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Engine (0.3.0 track)
 
+- **Windows binaries no longer need MinGW runtime DLLs.** The
+  executables' link rules now force `-static -static-libgcc` on Windows
+  (repeated after the caller's LDFLAGS, so an override cannot drop
+  them), and CMake MinGW builds pass the same flags through
+  add_link_options. A dynamically linked build pulled
+  `libwinpthread-1.dll` (0xC0000135 on machines without the MinGW
+  runtime) - reproduced locally and verified fixed for both the win32
+  and posix thread models. CI now runs `objdump -p` over every built
+  Windows binary and fails the job if any non-system DLL appears.
+- **A real Windows test job.** `windows-native` (GitHub-hosted
+  windows-latest): MSYS2 MinGW builds the suite, Mesa's llvmpipe
+  `opengl32.dll` is dropped next to the binaries as the GL driver, and
+  the full test suite runs - the first time tests execute on Windows in
+  CI (tests/run_tests.sh gained a Windows branch: GLFW/Win32 opens
+  windows directly, no DISPLAY needed).
+
 - **Mesh level-of-detail.** `nc_mesh_decimate` builds LOD meshes from
   CPU-side source arrays via grid clustering (snap-to-cell, weld
   duplicates, drop degenerate triangles); `nc_lod_pick` selects between

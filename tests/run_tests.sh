@@ -14,6 +14,7 @@ set -u
 
 platform=linux
 if [[ $(uname -s) == Darwin ]]; then platform=macos; fi
+if [[ $(uname -s) == MINGW* || $(uname -s) == MSYS* ]]; then platform=windows; fi
 BUILD="${1:-build/$platform}"
 ONLY="${2:-}"
 cd "$(dirname "$0")/.."
@@ -24,9 +25,13 @@ WRAP="${NC_TEST_WRAPPER:-}"
 
 run_one()
 {
-    if [ "$(uname -s)" = "Darwin" ]; then
+    if [ "$(uname -s)" = "Darwin" ] || [ "$platform" = "windows" ]; then
         # macOS has no $DISPLAY and no Xvfb, but the WindowServer runs
-        # every GUI app - including GLFW windows - directly.
+        # every GUI app - including GLFW windows - directly. Windows
+        # likewise needs no DISPLAY: GLFW/Win32 opens real windows
+        # (GitHub-hosted runners have a desktop session), and the GL
+        # driver is whatever opengl32.dll the loader finds (the system
+        # one, or Mesa's llvmpipe placed next to the tests).
         # shellcheck disable=SC2086
         if [ -n "$WRAP" ]; then $WRAP "$@"; else "$@"; fi
     elif [ -n "${WAYLAND_DISPLAY:-}" ]; then
