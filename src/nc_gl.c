@@ -480,15 +480,27 @@ void nc__glop_read_pixels_rgba(int x, int y, int width, int height, void *out)
     {
         // Which buffer holds the frame depends on WHEN this runs:
         // mid-frame (inside begin/end_drawing) the back buffer is live;
-        // after glfwSwapBuffers, X11 Mesa copies (the back stays valid)
-        // while Windows Mesa flips (the frame lands in the front and the
-        // back reads as zero). Read the back buffer first; a post-swap
-        // read that comes back entirely zero retries on the front - a
-        // flipped-away buffer reads as zero, a rendered frame never
-        // does (a clear-to-black frame has non-zero alpha anyway).
+        // after glfwSwapBuffers the pair's state is driver-specific -
+        // X11 Mesa swaps by copy (the back stays valid), the Windows
+        // llvmpipe build flips (the presented image lands in the front
+        // and the back keeps stale content). Read the platform's
+        // surviving buffer first, then fall back to the other when that
+        // read is entirely zero (a cleared buffer; a rendered frame has
+        // non-zero alpha at minimum).
         bool live_back = nc.drawing_open;
+        // Windows: post-swap the fresh frame is the just-presented front.
+        // X11/Wayland: the swap is a copy; the back buffer stays valid.
+#ifdef _WIN32
+        GLenum first = live_back ? GL_BACK : GL_FRONT;
+#else
+        GLenum first = GL_BACK;
+#endif
+        if (nc_gl.ReadBuffer && first != GL_BACK)
+            nc_gl.ReadBuffer(first);
         nc_gl.ReadPixels(x, target_height - y - height, width, height,
                          GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        if (nc_gl.ReadBuffer && first != GL_BACK)
+            nc_gl.ReadBuffer(GL_BACK);
         if (!live_back && nc_gl.ReadBuffer)
         {
             long sum = 0;
@@ -496,19 +508,21 @@ void nc__glop_read_pixels_rgba(int x, int y, int width, int height, void *out)
                 sum += pixels[i];
             if (sum == 0)
             {
-                unsigned char *front = malloc((size_t)width * height * 4);
-                if (front != NULL)
+                // The preferred buffer was cleared: the other one.
+                GLenum other = first == GL_BACK ? GL_FRONT : GL_BACK;
+                unsigned char *other_pixels = malloc((size_t)width * height * 4);
+                if (other_pixels != NULL)
                 {
-                    nc_gl.ReadBuffer(GL_FRONT);
+                    nc_gl.ReadBuffer(other);
                     nc_gl.ReadPixels(x, target_height - y - height, width, height,
-                                     GL_RGBA, GL_UNSIGNED_BYTE, front);
+                                     GL_RGBA, GL_UNSIGNED_BYTE, other_pixels);
                     nc_gl.ReadBuffer(GL_BACK);
-                    long front_sum = 0;
+                    long other_sum = 0;
                     for (size_t i = 0; i < (size_t)width * height * 4; i++)
-                        front_sum += front[i];
-                    if (front_sum > 0)
-                        memcpy(pixels, front, (size_t)width * height * 4);
-                    free(front);
+                        other_sum += other_pixels[i];
+                    if (other_sum > 0)
+                        memcpy(pixels, other_pixels, (size_t)width * height * 4);
+                    free(other_pixels);
                 }
             }
         }
