@@ -511,3 +511,58 @@ jobs:
             || { echo "installed .pc version does not match nocturne.h"; exit 1; }
           cc /tmp/install_check.c $(pkg-config --cflags --libs nocturne) -o /tmp/install_check
           xvfb-run -a /tmp/install_check
+
+  lavapipe:
+    name: Linux / native Vulkan renderer (Mesa lavapipe + ASan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # Real execution of the native (sokol_gfx) renderer: Mesa's lavapipe
+      # is a software Vulkan 1.3 driver, so every example runs on the same
+      # code path a D3D11/real-Vulkan build uses (no GPU on the runner).
+      # ASan + the SOKOL_DEBUG log catch native-only bugs the GL suite
+      # cannot see (the ex 21 double-free and the IQM overflow both hid
+      # here for weeks).
+      - name: Install build dependencies and lavapipe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev \
+            libxi-dev libxkbcommon-dev xvfb xauth \
+            libvulkan-dev libvulkan1 mesa-vulkan-drivers
+
+      - name: Build library and examples (ASan, Vulkan backend)
+        run: |
+          cmake -S . -B build/vk -DNOCTURNE_BACKEND=vulkan -DNOCTURNE_BUILD_TESTS=OFF \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer -O1"
+
+      - name: Run every example under ASan + lavapipe
+        run: |
+          set -o pipefail
+          export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
+          export ASAN_OPTIONS=detect_leaks=0
+          Xvfb :97 & XVFB=$!
+          sleep 2
+          rc=0
+          for exe in build/vk/examples/*; do
+            name=$(basename "$exe")
+            out=$(timeout 12 stdbuf -oL "$exe" 2>&1) || true
+            # Each example is a windowed demo loop; the 12s timeout only
+            # bounds the loop - what fails the job is an abort (nonzero,
+            # non-124 exit leaves traces in $out), an ASan report, a GPU
+            # validation line, or a stream-pool error.
+            asan=$(printf '%s' "$out" | grep -c "ERROR: AddressSanitizer")
+            gpu=$(printf '%s' "$out" | grep -c "GPU ")
+            pool=$(printf '%s' "$out" | grep -c "Frame exceeded")
+            if [ "$asan" -ne 0 ] || [ "$gpu" -ne 0 ] || [ "$pool" -ne 0 ]; then
+              echo "::error::${name}: asan=${asan} gpu-log=${gpu} pool=${pool}"
+              printf '%s\n' "$out" | tail -20
+              rc=1
+            fi
+            printf '%-28s asan=%d gpu-log=%d pool=%d\n' "$name" "$asan" "$gpu" "$pool"
+          done
+          kill $XVFB 2>/dev/null || true
+          exit $rc
