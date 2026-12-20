@@ -33,6 +33,21 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Engine (0.3.0 track)
 
+- **Readable sokol diagnostics + four latent native bugs fixed.** Native
+  builds now compile the GPU sources with SOKOL_DEBUG, so the sokol_gfx
+  logger passes real message text (the old "GPU N: see sokol_gfx.h"
+  placeholder is gone) and the harmless "D3D11 Feature Level 0" warning
+  is suppressed. The readable log immediately surfaced four genuine bugs,
+  all fixed and verified on a software-Vulkan (lavapipe) run of every
+  example: the draw shader's sampler slots 1-5 were left unbound on the
+  screen blit and 2D draws (a validation error and undefined sampling on
+  D3D11/Vulkan); the shadow pass reused its sampled depth view as the
+  depth-stencil attachment (sokol requires a dedicated view); the
+  custom-shader patch overwrote the ORM texture-sampler pair (leaving a
+  sampler unreferenced) and used colliding SPIR-V binding numbers. All
+  35 examples now run clean (zero GPU log errors) on lavapipe except a
+  model double-free in example 21 that is documented below and remains
+  open.
 - **Native renderer lighting parity (GL semantics).** Three energy
   differences between the GL shader and `platform/gpu/draw.glsl` made
   native-rendered scenes (D3D11/Vulkan/Metal) wrong in ways the tester

@@ -6,6 +6,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <limits.h>
+#include <string.h>
 
 enum
 {
@@ -685,21 +686,29 @@ static void submit(Pipeline key, sg_bindings bindings, int count, int instances,
     }
     bindings.views[0] = t->view;
     bindings.samplers[0] = t->sampler;
-    if (!key.screen && !key.sky)
+    // The 'draw' shader declares sampler slots beyond the material texture
+    // (maps on 3/4/5, shadow on 2, the placeholder cube on 1): every draw
+    // through that shader - including the screen blit - must bind all of
+    // them or sokol's validation flags a missing binding (and Vulkan
+    // samples unbound descriptors).
     {
-        // Material maps on views 3/4/5; the shadow depth on view 2. The
-        // slots match the generated shader desc exactly.
-        Texture *normal = lookup(gpu.maps.normal.id);
-        Texture *orm = lookup(gpu.maps.orm.id);
-        Texture *emissive = lookup(gpu.maps.emissive.id);
-        bindings.views[3] = normal ? normal->view : lookup(gpu.white)->view;
-        bindings.samplers[3] = normal ? normal->sampler : lookup(gpu.white)->sampler;
-        bindings.views[4] = orm ? orm->view : lookup(gpu.white)->view;
-        bindings.samplers[4] = orm ? orm->sampler : lookup(gpu.white)->sampler;
-        bindings.views[5] = emissive ? emissive->view : lookup(gpu.white)->view;
-        bindings.samplers[5] = emissive ? emissive->sampler : lookup(gpu.white)->sampler;
-        bindings.views[2] = gpu.shadow_target ? gpu.shadow_target->view : lookup(gpu.white)->view;
-        bindings.samplers[2] = gpu.shadow_target ? gpu.shadow_target->sampler : lookup(gpu.white)->sampler;
+        if (!key.sky)
+        {
+            Texture *white = lookup(gpu.white);
+            Texture *ibl = lookup(gpu.ibl.id);
+            if (!ibl || !ibl->cube)
+                ibl = lookup(gpu.white_cube);
+            bindings.views[1] = ibl ? ibl->view : white->view;
+            bindings.samplers[1] = ibl ? ibl->sampler : white->sampler;
+            bindings.views[2] = gpu.shadow_target ? gpu.shadow_target->view : white->view;
+            bindings.samplers[2] = gpu.shadow_target ? gpu.shadow_target->sampler : white->sampler;
+            bindings.views[3] = lookup(gpu.maps.normal.id) ? lookup(gpu.maps.normal.id)->view : white->view;
+            bindings.samplers[3] = lookup(gpu.maps.normal.id) ? lookup(gpu.maps.normal.id)->sampler : white->sampler;
+            bindings.views[4] = lookup(gpu.maps.orm.id) ? lookup(gpu.maps.orm.id)->view : white->view;
+            bindings.samplers[4] = lookup(gpu.maps.orm.id) ? lookup(gpu.maps.orm.id)->sampler : white->sampler;
+            bindings.views[5] = lookup(gpu.maps.emissive.id) ? lookup(gpu.maps.emissive.id)->view : white->view;
+            bindings.samplers[5] = lookup(gpu.maps.emissive.id) ? lookup(gpu.maps.emissive.id)->sampler : white->sampler;
+        }
     }
     sg_apply_bindings(&bindings);
     camera_t camera;
@@ -1146,7 +1155,13 @@ static bool create_shadow_pass(void)
     Texture *target = lookup(id);
     if (!target)
         return false;
-    target->attachments.depth_stencil = target->view; // sampled view doubles as the attachment
+    // A dedicated attachment view: the sampled view (view 2 during lit
+    // draws) and the depth-stencil attachment must be distinct view
+    // objects on the native backends (sokol validates the type).
+    target->attachments.depth_stencil = sg_make_view(&(sg_view_desc){
+        .depth_stencil_attachment.image = target->image,
+        .depth_stencil_attachment.mip_level = 0,
+    });
     if (sg_query_view_state(target->attachments.depth_stencil) != SG_RESOURCESTATE_VALID)
     {
         release_texture(id);
@@ -1374,11 +1389,20 @@ static void log_message(const char *tag, uint32_t level, uint32_t item, const ch
 {
     (void)tag;
     (void)file;
-    (void)line;
     (void)user;
+    // Sokol's own noise: harmless on every D3D11 machine we have seen - a
+    // Feature Level 0 device still runs the whole pipeline, and UAV slots are
+    // not what Nocturny uses; surfacing it as a warning only confuses users.
+    if (message && strstr(message, "D3D11 Feature Level 0"))
+        return;
     if (level < 3)
-        nc_log(level < 2 ? NC_LOG_ERROR : NC_LOG_WARNING, "GPU %u: %s", item,
-               message ? message : "see sokol_gfx.h");
+    {
+        if (message)
+            nc_log(level < 2 ? NC_LOG_ERROR : NC_LOG_WARNING, "GPU %u: %s", item, message);
+        else
+            nc_log(level < 2 ? NC_LOG_ERROR : NC_LOG_WARNING,
+                   "GPU %u: (no message text; see the SG_LOGITEM id in sokol_gfx.h)", item);
+    }
 }
 static bool native_init(void)
 {
@@ -1522,12 +1546,28 @@ static sg_shader compile_native(const char *vs, size_t vn, const char *fs, size_
         else
             stages[i]->source = code[i];
     }
+    // The custom-effect shaders sample one 2D texture (view 0) and one cube
+    // (view 1). The pairs array in the generated desc is index-packed (0,
+    // 3, 4, 2, 5 - see draw.glsl.h), so the cube pair must be appended at
+    // the first free index, not written over pairs[1] (which holds the ORM
+    // map pair; clobbering it left a sampler unreferenced and tripped
+    // sokol's shader-desc validation).
+    // spirv binding numbers must stay unique across views AND samplers: the
+    // draw desc already occupies 0..5 (views) and 32..37 (samplers), so the
+    // cube view takes 6 and its sampler 38 (HLSL t5/s6, MSL slots 5/6).
     d.views[1].texture = d.views[0].texture;
     d.views[1].texture.image_type = SG_IMAGETYPE_CUBE;
-    d.views[1].texture.hlsl_register_t_n = d.views[1].texture.msl_texture_n =
-        d.views[1].texture.spirv_set1_binding_n = 1;
-    d.texture_sampler_pairs[1] = d.texture_sampler_pairs[0];
-    d.texture_sampler_pairs[1].view_slot = 1;
+    d.views[1].texture.hlsl_register_t_n = 5;
+    d.views[1].texture.msl_texture_n = 5;
+    d.views[1].texture.spirv_set1_binding_n = 6;
+    d.samplers[1].stage = SG_SHADERSTAGE_FRAGMENT;
+    d.samplers[1].sampler_type = SG_SAMPLERTYPE_FILTERING;
+    d.samplers[1].hlsl_register_s_n = 6;
+    d.samplers[1].msl_sampler_n = 6;
+    d.samplers[1].spirv_set1_binding_n = 38;
+    d.texture_sampler_pairs[5].stage = SG_SHADERSTAGE_FRAGMENT;
+    d.texture_sampler_pairs[5].view_slot = 1;
+    d.texture_sampler_pairs[5].sampler_slot = 1;
     sg_shader shader = sg_make_shader(&d);
     if (sg_query_shader_state(shader) == SG_RESOURCESTATE_VALID)
         return shader;

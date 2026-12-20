@@ -21,7 +21,11 @@ if(NOT APPLE)
 endif()
 set(NOCTURNE_RENDERER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/platform/gpu/renderer.c")
 function(nc_enable_device)
-    target_compile_definitions(nocturne PUBLIC NC_BACKEND_${NC_DEVICE_NAME} PRIVATE NC_GPU SOKOL_${NC_DEVICE_NAME})
+    # SOKOL_DEBUG keeps sokol's log-message table compiled in so the logger
+    # callback receives real text in release builds too (assert() inside sokol
+    # is still disabled by NDEBUG), and the device layer uses the same define to
+    # request VK_EXT_debug_utils so the extension function pointers exist.
+    target_compile_definitions(nocturne PUBLIC NC_BACKEND_${NC_DEVICE_NAME} PRIVATE NC_GPU SOKOL_${NC_DEVICE_NAME} SOKOL_DEBUG)
     target_include_directories(nocturne PRIVATE src third_party/sokol)
     target_link_libraries(nocturne PUBLIC ${NC_DEVICE_LIBS})
 endfunction()

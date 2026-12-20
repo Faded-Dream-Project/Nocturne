@@ -1,4 +1,10 @@
 #define SOKOL_IMPL
+// SOKOL_DEBUG (set by the build system for the GPU sources) keeps the library's
+// log-message table compiled in, so the logger callback in renderer.c receives
+// real text instead of a NULL the release build cannot turn into anything
+// readable ("see sokol_gfx.h" was the old placeholder). The device layer keys
+// its VK_EXT_debug_utils instance request off the same define, so the extension
+// function pointers sokol loads under SOKOL_DEBUG actually exist.
 #include "sokol_gfx.h"
 #include "../../nocturne.h"
 
