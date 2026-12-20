@@ -12,6 +12,14 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Engine (0.3.0 track)
 
+- **More than eight lights with culling.** `NC_MAX_LIGHTS` is 64 slots;
+  the shader shades the `NC_LIGHT_BATCH` (8) most relevant lights per
+  draw - enabled directionals first in slot order, then point lights by
+  contribution score - on both the GL and native paths.
+  `nc_light_count()` reports the enabled total. With eight or fewer
+  lights the response is unchanged. Example 28: a nine-lamp ring plus
+  the sun, orbiting camera.
+
 - **Native shader pipeline restored.** `platform/gpu/draw.glsl` is
   compiled to the committed `draw.glsl.h` by sokol-shdc (built from
   source; see docs/native-shaders.md) with new variants: PBR material

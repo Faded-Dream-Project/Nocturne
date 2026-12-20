@@ -1372,7 +1372,7 @@ void nc_set_fog(NcColor color, float start, float end);
 // 3D: lighting
 //----------------------------------------------------------------------------------
 
-#define NC_MAX_LIGHTS 8
+#define NC_MAX_LIGHTS 64
 
 typedef enum NcLightType {
     NC_LIGHT_DIRECTIONAL = 0, // shines from a direction (like the sun)
@@ -1429,6 +1429,14 @@ void nc_end_shadow_pass(float strength);
 
 // Set a light slot (0..NC_MAX_LIGHTS-1). Unused slots are off.
 void nc_set_light(int index, NcLight light);
+
+// Number of enabled lights in the table (0 when no window / mode3d off).
+// The shader shades the 8 most relevant lights per draw: every enabled
+// directional light first (in slot order), then point lights by a
+// contribution score, so scenes with more than NC_LIGHT_BATCH lights
+// degrade gracefully instead of dropping later slots entirely.
+int nc_light_count(void);
+#define NC_LIGHT_BATCH 8
 
 // Helpers that fill in sensible defaults.
 NcLight nc_make_directional_light(NcVec3 direction, NcColor color);

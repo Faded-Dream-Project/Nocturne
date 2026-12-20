@@ -588,6 +588,14 @@ nc_set_light(0, nc_make_directional_light((NcVec3){ 0.4f, -1, 0.3f }, NC_WHITE))
 nc_set_light(1, nc_make_point_light((NcVec3){ 2, 2, 0 }, NC_ORANGE, 8.0f));
 ```
 
+There are `NC_MAX_LIGHTS` (64) light slots. The shader shades the
+`NC_LIGHT_BATCH` (8) most relevant per draw: every enabled directional
+light first in slot order, then point lights by a contribution score
+(color energy over range, distance to the camera). `nc_light_count()`
+reports how many lights are enabled. With eight or fewer enabled lights
+the response is identical to the classic fixed slots. Example 28 orbits
+a nine-lamp ring with the sun and watches the culling trade lights off.
+
 `nc_world_to_screen3d(camera, world)` projects a point to window
 coordinates ((-1, -1) when behind the camera).
 

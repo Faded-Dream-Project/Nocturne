@@ -708,6 +708,7 @@ static void submit(Pipeline key, sg_bindings bindings, int count, int instances,
     if (!key.sky)
     {
         lighting_t light = gpu.lights;
+        light_cull(&light); // fill the 8 slots from the light table
         light.ambient[3] = unlit ? 0 : 1;
         if (!renderer3d.active || key.screen)
             light.limits[0] = light.limits[1] = 0;
@@ -977,20 +978,82 @@ static void native_set_ambient_light(NcColor color)
     native_flush_batch();
     rgba(gpu.lights.ambient, color);
 }
+// Light table beyond the shader batch: NC_MAX_LIGHTS stored, the uniform
+// block's 8 filled by culling (all enabled directionals first in slot
+// order, then point lights by contribution), mirroring the GL path.
+static NcLight light_table[NC_MAX_LIGHTS];
 static void native_set_light(int index, NcLight light)
 {
     if ((unsigned)index >= NC_MAX_LIGHTS)
         return;
     native_flush_batch();
-    float *source = gpu.lights.sources[index];
-    bool point = light.type == NC_LIGHT_POINT;
-    NcVec3 v = point ? light.position : nc_vec3_scale(light.direction, -1);
-    source[0] = v.x;
-    source[1] = v.y;
-    source[2] = v.z;
-    source[3] = point ? fmaxf(light.range, 0) : -1;
-    rgba(gpu.lights.colors[index], light.color);
-    gpu.lights.colors[index][3] = light.enabled;
+    light_table[index] = light;
+    light_table[index].direction = light.type == NC_LIGHT_POINT
+                                       ? nc_vec3(0, 0, 0)
+                                       : nc_vec3_normalize(light.direction);
+}
+// Fill the 8 uniform slots from the table; returns the selected count.
+static int light_cull(lighting_t *out)
+{
+    int count = 0;
+    for (int i = 0; i < NC_MAX_LIGHTS && count < NC_LIGHT_BATCH; i++)
+        if (light_table[i].enabled && light_table[i].type == NC_LIGHT_DIRECTIONAL)
+            count++;
+    // (slot order pass; fill happens below)
+    int batch[NC_LIGHT_BATCH];
+    count = 0;
+    for (int i = 0; i < NC_MAX_LIGHTS && count < NC_LIGHT_BATCH; i++)
+        if (light_table[i].enabled && light_table[i].type == NC_LIGHT_DIRECTIONAL)
+            batch[count++] = i;
+    int candidates[NC_MAX_LIGHTS];
+    float scores[NC_MAX_LIGHTS];
+    int n = 0;
+    if (count < NC_LIGHT_BATCH)
+    {
+        for (int i = 0; i < NC_MAX_LIGHTS; i++)
+        {
+            const NcLight *l = &light_table[i];
+            if (!l->enabled || l->type != NC_LIGHT_POINT)
+                continue;
+            NcVec3 to_scene = nc_vec3_sub((NcVec3){gpu.lights.eye[0], gpu.lights.eye[1], gpu.lights.eye[2]},
+                                           l->position);
+            float dist = nc_vec3_length(to_scene);
+            float energy = (l->color.r + l->color.g + l->color.b) / 765.0f * (l->color.a / 255.0f);
+            float r = l->range > 0.0f ? l->range : 1.0f;
+            scores[n] = energy / (1.0f + dist / r);
+            candidates[n] = i;
+            n++;
+        }
+        for (int a = 0; a < n; a++)
+            for (int b = a; b > 0 && scores[b] > scores[b - 1]; b--)
+            {
+                int ti = candidates[b]; candidates[b] = candidates[b - 1]; candidates[b - 1] = ti;
+                float ts = scores[b]; scores[b] = scores[b - 1]; scores[b - 1] = ts;
+            }
+        for (int k = 0; k < n && count < NC_LIGHT_BATCH; k++)
+            batch[count++] = candidates[k];
+    }
+    for (int i = 0; i < NC_LIGHT_BATCH; i++)
+    {
+        float *source = out->sources[i];
+        float *col = out->colors[i];
+        if (i >= count)
+        {
+            memset(source, 0, sizeof(float) * 4);
+            memset(col, 0, sizeof(float) * 4);
+            continue;
+        }
+        const NcLight *l = &light_table[batch[i]];
+        bool point = l->type == NC_LIGHT_POINT;
+        NcVec3 v = point ? l->position : nc_vec3_scale(l->direction, -1);
+        source[0] = v.x;
+        source[1] = v.y;
+        source[2] = v.z;
+        source[3] = point ? fmaxf(l->range, 0) : -1;
+        rgba(col, l->color);
+        col[3] = l->enabled;
+    }
+    return count;
 }
 // PBR material parameters for subsequent 3D draws. The sokol shader does
 // not sample them yet (regenerating draw.glsl needs sokol-shdc), so the

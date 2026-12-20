@@ -106,7 +106,7 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 
 - [ ] **PBR materials** (metallic-roughness): [x] albedo, normal, ORM and emissive maps (glTF import + `nc_set_material_maps`, example 27), [x] image-based lighting with environment maps (`nc_set_ibl`, example 26); still open: native-backend sampling of maps/IBL/shadows (sokol shader regeneration).
 - [ ] **Shadows:** directional cascaded shadow maps, spot/point shadows.
-- [ ] More lights than the current fixed slots, light culling, SSAO.
+- [x] More lights than the fixed slots with light culling: 64 slots, 8 shaded per draw by contribution (GL + native, example 28). SSAO still open.
 - [x] Perspective skybox using a cubemap.
 - [x] Linear distance fog, heightmap mesh generation, camera-facing billboards and planar decals.
 - [x] Runtime indexed mesh upload, same-size vertex updates, normal and tangent generation, local bounds and transformed bounding boxes.

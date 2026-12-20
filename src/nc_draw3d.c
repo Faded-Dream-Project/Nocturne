@@ -284,6 +284,44 @@ NcVec3 nc__glop_camera_position(void)
     return renderer3d.camera;
 }
 
+static int nc__light_cull(int culled[NC_LIGHT_BATCH])
+{
+    int count = 0;
+    for (int i = 0; i < NC_MAX_LIGHTS && count < NC_LIGHT_BATCH; i++)
+        if (renderer3d.lights[i].enabled && renderer3d.lights[i].type == NC_LIGHT_DIRECTIONAL)
+            culled[count++] = i;
+    if (count == NC_LIGHT_BATCH)
+        return count;
+    // Score the remaining point lights: energy over range, distance to
+    // the camera's look-at point as a proxy for scene relevance.
+    int candidates[NC_MAX_LIGHTS];
+    float scores[NC_MAX_LIGHTS];
+    int n = 0;
+    for (int i = 0; i < NC_MAX_LIGHTS; i++)
+    {
+        const NcLight *l = &renderer3d.lights[i];
+        if (!l->enabled || l->type != NC_LIGHT_POINT)
+            continue;
+        NcVec3 to_scene = nc_vec3_sub(renderer3d.camera, l->position);
+        float dist = nc_vec3_length(to_scene);
+        float energy = (l->color.r + l->color.g + l->color.b) / 765.0f *
+                       (l->color.a / 255.0f);
+        float r = l->range > 0.0f ? l->range : 1.0f;
+        scores[n] = energy / (1.0f + dist / r);
+        candidates[n] = i;
+        n++;
+    }
+    for (int a = 0; a < n; a++) // stable insertion sort by descending score
+        for (int b = a; b > 0 && scores[b] > scores[b - 1]; b--)
+        {
+            int ti = candidates[b]; candidates[b] = candidates[b - 1]; candidates[b - 1] = ti;
+            float ts = scores[b]; scores[b] = scores[b - 1]; scores[b - 1] = ts;
+        }
+    for (int k = 0; k < n && count < NC_LIGHT_BATCH; k++)
+        culled[count++] = candidates[k];
+    return count;
+}
+
 bool nc__glop_mode3d_active(void)
 {
     return renderer3d.active;
@@ -445,19 +483,34 @@ void nc__glop_begin_mode3d(NcCamera3D camera)
     // Camera for specular highlights.
     nc_gl.Uniform3f(renderer3d.loc_camera, camera.position.x, camera.position.y, camera.position.z);
 
-    // Upload all lights once per mode3d block.
+    // Upload the light batch once per mode3d block. More lights than the
+    // batch: cull to the most relevant NC_LIGHT_BATCH. All enabled
+    // directional lights come first (in slot order), then point lights by
+    // contribution score (color energy / distance-to-origin over range),
+    // so the sun is never dropped for a table of candles.
     nc_gl.Uniform4f(renderer3d.loc_ambient,
                     renderer3d.ambient.r / 255.0f, renderer3d.ambient.g / 255.0f,
                     renderer3d.ambient.b / 255.0f, renderer3d.ambient.a / 255.0f);
-    float pos[NC_MAX_LIGHTS][3];
-    float dir[NC_MAX_LIGHTS][3];
-    float color[NC_MAX_LIGHTS][4];
-    float range[NC_MAX_LIGHTS];
-    float type[NC_MAX_LIGHTS];
-    float enabled[NC_MAX_LIGHTS];
-    for (int i = 0; i < NC_MAX_LIGHTS; i++)
+    float pos[NC_LIGHT_BATCH][3];
+    float dir[NC_LIGHT_BATCH][3];
+    float color[NC_LIGHT_BATCH][4];
+    float range[NC_LIGHT_BATCH];
+    float type[NC_LIGHT_BATCH];
+    float enabled[NC_LIGHT_BATCH];
+    int culled[NC_LIGHT_BATCH];
+    int batch_count = nc__light_cull(culled);
+    for (int i = 0; i < NC_LIGHT_BATCH; i++)
     {
-        const NcLight *l = &renderer3d.lights[i];
+        int slot = i < batch_count ? culled[i] : -1;
+        const NcLight *l = slot >= 0 ? &renderer3d.lights[slot] : NULL;
+        if (!l)
+        {
+            memset(pos[i], 0, sizeof pos[i]);
+            memset(dir[i], 0, sizeof dir[i]);
+            memset(color[i], 0, sizeof color[i]);
+            range[i] = type[i] = enabled[i] = 0;
+            continue;
+        }
         NcVec3 nd = nc_vec3_normalize(l->direction);
         pos[i][0] = l->position.x; pos[i][1] = l->position.y; pos[i][2] = l->position.z;
         dir[i][0] = nd.x; dir[i][1] = nd.y; dir[i][2] = nd.z;
@@ -469,12 +522,12 @@ void nc__glop_begin_mode3d(NcCamera3D camera)
         type[i] = (l->type == NC_LIGHT_POINT) ? 1.0f : 0.0f;
         enabled[i] = l->enabled ? 1.0f : 0.0f;
     }
-    nc_gl.Uniform3fv(renderer3d.loc_light_pos, NC_MAX_LIGHTS, &pos[0][0]);
-    nc_gl.Uniform3fv(renderer3d.loc_light_dir, NC_MAX_LIGHTS, &dir[0][0]);
-    nc_gl.Uniform4fv(renderer3d.loc_light_color, NC_MAX_LIGHTS, &color[0][0]);
-    nc_gl.Uniform1fv(renderer3d.loc_light_range, NC_MAX_LIGHTS, range);
-    nc_gl.Uniform1fv(renderer3d.loc_light_type, NC_MAX_LIGHTS, type);
-    nc_gl.Uniform1fv(renderer3d.loc_light_enabled, NC_MAX_LIGHTS, enabled);
+    nc_gl.Uniform3fv(renderer3d.loc_light_pos, NC_LIGHT_BATCH, &pos[0][0]);
+    nc_gl.Uniform3fv(renderer3d.loc_light_dir, NC_LIGHT_BATCH, &dir[0][0]);
+    nc_gl.Uniform4fv(renderer3d.loc_light_color, NC_LIGHT_BATCH, &color[0][0]);
+    nc_gl.Uniform1fv(renderer3d.loc_light_range, NC_LIGHT_BATCH, range);
+    nc_gl.Uniform1fv(renderer3d.loc_light_type, NC_LIGHT_BATCH, type);
+    nc_gl.Uniform1fv(renderer3d.loc_light_enabled, NC_LIGHT_BATCH, enabled);
 
     // PBR material + maps + IBL + shadow cascade uniforms.
     nc_gl.Uniform1f(renderer3d.loc_metallic, renderer3d.material_metallic);
@@ -883,6 +936,18 @@ void nc__glop_set_ibl(NcCubemap environment, float strength)
 // Shadow pass: an orthographic depth-only render from the sun. The map is
 // one cascade (2048x2048 if the context allows, else 1024), stored in the
 // renderer state; nc_end_shadow_pass restores the camera view.
+// Pick the shader light batch (see the upload comment). Returns the
+// number of selected slots; `batch` receives slot indices. The first 8
+// enabled directionals keep their order, so with <=8 lights the response
+// is identical to the pre-culling behavior.
+int nc_light_count(void)
+{
+    int count = 0;
+    for (int i = 0; i < NC_MAX_LIGHTS; i++)
+        count += renderer3d.lights[i].enabled;
+    return count;
+}
+
 bool nc__glop_begin_shadow_pass(NcVec3 light_direction, NcVec3 center, float extents)
 {
     if (!renderer3d.active || extents <= 0.0f || !isfinite(extents) ||
