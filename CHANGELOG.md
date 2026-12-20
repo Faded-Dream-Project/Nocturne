@@ -33,6 +33,26 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Engine (0.3.0 track)
 
+- **Native resource-table initialization (fixes example 21 double-free).**
+  The GL device open called `nc__res_init()` but the native renderer never
+  did, so every stale-handle token minted to 0 — which the unload guards
+  treat as a trusted hand-built handle. Result: on D3D11/Vulkan/Metal a
+  double `nc_unload_model` dereferenced freed memory (glibc double-free
+  abort in example 21); GL was clean only because its table was live.
+  `native_init()` now initializes the resource table.
+- **IQM loader bounds.** A malformed IQM file could declare per-mesh
+  vertex/triangle ranges wider than the file-wide arrays; the loops read
+  past the buffer (ASan heap-buffer-overflow in example 33 under the new
+  lavapipe+ASan sweep). Ranges are clamped to the header totals.
+- **Native stream pool grows on demand.** The per-frame scratch pool for
+  batched vertex uploads was a fixed 2048 buffers; `nc_draw_scene_atlas`
+  legitimately needs thousands per frame (one vertex+index upload per
+  visible entry), which exhausted the pool and spammed "Frame exceeded
+  the GPU stream pool" (example 23). The pool now grows geometrically
+  (hard cap 2^20), matching GL which never had a cap.
+- **All 35 examples verified clean under ASan on lavapipe** (software
+  Vulkan): zero sanitizer reports, zero GPU log errors, zero pool errors.
+
 - **Readable sokol diagnostics + four latent native bugs fixed.** Native
   builds now compile the GPU sources with SOKOL_DEBUG, so the sokol_gfx
   logger passes real message text (the old "GPU N: see sokol_gfx.h"

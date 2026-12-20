@@ -927,10 +927,25 @@ NcModel nc__load_iqm(const char *path)
     {
         NcMeshBuilder b;
         nc__mesh_builder_init(&b);
-        for (unsigned int v = 0; v < meshes[m].num_vertexes; v++)
+        // The per-mesh ranges index into the file-wide arrays; a malformed
+        // file can declare more than it contains and read past the buffer.
+        // Clamp both ranges to what the header actually holds.
+        unsigned int mesh_first_vertex = meshes[m].first_vertex;
+        unsigned int mesh_num_vertexes = meshes[m].num_vertexes;
+        if (mesh_first_vertex > h.num_vertexes)
+            mesh_num_vertexes = 0;
+        else if (mesh_num_vertexes > h.num_vertexes - mesh_first_vertex)
+            mesh_num_vertexes = h.num_vertexes - mesh_first_vertex;
+        unsigned int mesh_first_triangle = meshes[m].first_triangle;
+        unsigned int mesh_num_triangles = meshes[m].num_triangles;
+        if (mesh_first_triangle > h.num_triangles)
+            mesh_num_triangles = 0;
+        else if (mesh_num_triangles > h.num_triangles - mesh_first_triangle)
+            mesh_num_triangles = h.num_triangles - mesh_first_triangle;
+        for (unsigned int v = 0; v < mesh_num_vertexes; v++)
         {
             NcVertex3D vertex = {0};
-            unsigned int index = meshes[m].first_vertex + v;
+            unsigned int index = mesh_first_vertex + v;
             const float *p = positions + (size_t)index * pos_components;
             vertex.x = p[0];
             vertex.y = p[1];
@@ -951,9 +966,9 @@ NcModel nc__load_iqm(const char *path)
             vertex.r = vertex.g = vertex.b = vertex.a = 255;
             nc__mesh_builder_vertex(&b, vertex);
         }
-        for (unsigned int t = 0; t < meshes[m].num_triangles; t++)
+        for (unsigned int t = 0; t < mesh_num_triangles; t++)
         {
-            const unsigned int *tri = triangles + (size_t)(meshes[m].first_triangle + t) * 3;
+            const unsigned int *tri = triangles + (size_t)(mesh_first_triangle + t) * 3;
             if (tri[0] < h.num_vertexes && tri[1] < h.num_vertexes && tri[2] < h.num_vertexes)
             {
                 nc__mesh_builder_index(&b, tri[0] - meshes[m].first_vertex);

@@ -7,11 +7,12 @@
 #include <stdlib.h>
 #include <limits.h>
 #include <string.h>
+#include <stdio.h>
 
 enum
 {
     TEXTURES = 2048,
-    STREAMS = 2048,
+
     PIPELINES = 256,
     BATCH = 6144,
     INSTANCES = 1024
@@ -66,7 +67,9 @@ static struct
     sg_shader draw, skinned, sky;
     Texture textures[TEXTURES];
     unsigned white, window, target, texture, skin, effect;
-    sg_buffer streams[STREAMS], identity;
+    sg_buffer *streams;
+    int stream_capacity;
+    sg_buffer identity;
     int used;
     Pipeline state, keys[PIPELINES];
     sg_pipeline pipelines[PIPELINES];
@@ -545,10 +548,28 @@ static void native_free_buffer(unsigned id)
 // Bind each transient buffer only after its last CPU write in a frame.
 static sg_buffer stream(const void *data, size_t bytes, bool staging)
 {
-    if (gpu.used == STREAMS)
+    // The stream pool is per-frame scratch for batched vertex uploads; a
+    // scene like the atlas path (one vertex+index upload per visible entry)
+    // legitimately needs thousands per frame, so the pool grows on demand
+    // instead of failing at a fixed size (the GL path never had a cap).
+    if (gpu.used == gpu.stream_capacity)
     {
-        nc_log(NC_LOG_ERROR, "Frame exceeded the GPU stream pool");
-        return (sg_buffer){0};
+        int capacity = gpu.stream_capacity ? gpu.stream_capacity * 2 : 1024;
+        if (capacity > 1 << 20)
+        {
+            nc_log(NC_LOG_ERROR, "Frame exceeded the GPU stream pool");
+            return (sg_buffer){0};
+        }
+        sg_buffer *grown = realloc(gpu.streams, (size_t)capacity * sizeof(*grown));
+        if (!grown)
+        {
+            nc_log(NC_LOG_ERROR, "Frame exceeded the GPU stream pool");
+            return (sg_buffer){0};
+        }
+        memset(grown + gpu.stream_capacity, 0,
+               (size_t)(capacity - gpu.stream_capacity) * sizeof(*grown));
+        gpu.streams = grown;
+        gpu.stream_capacity = capacity;
     }
     sg_buffer *b = &gpu.streams[gpu.used++];
     if (b->id && (sg_query_buffer_size(*b) < bytes || sg_query_buffer_usage(*b).staging_buffer != staging))
@@ -1406,6 +1427,10 @@ static void log_message(const char *tag, uint32_t level, uint32_t item, const ch
 }
 static bool native_init(void)
 {
+    // The resource table backs the stale-handle tokens (models, meshes,
+    // render-texture handles); without it every mint returns 0 and the
+    // unload guards silently trust all handles (double-unload = UAF).
+    nc__res_init();
     sg_desc desc = {.buffer_pool_size = 8192,
                     .image_pool_size = 4096,
                     .sampler_pool_size = TEXTURES,
@@ -1500,6 +1525,9 @@ static void native_shutdown(void)
             release_edges(&gpu.edges);
         sg_shutdown();
     }
+    free(gpu.streams);
+    gpu.streams = NULL;
+    gpu.stream_capacity = 0;
     nc_device_close();
     memset(&gpu, 0, sizeof gpu);
     renderer3d = (Primitives){0};
