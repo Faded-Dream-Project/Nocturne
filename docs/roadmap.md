@@ -44,7 +44,7 @@ Nothing else matters if the library can't be legally used or reliably built.
 - [x] Install support: `pkg-config` file, CMake `find_package(Nocturne)` config, `make install` verified.
 - [x] Single-file "amalgamation" build option (`nocturne_all.c`) so a game can compile Nocturne as one translation unit.
 
-**Exit criteria** — A new user can clone, build and run all examples on Linux in under two minutes. The install job builds the examples and runs a separate consumer via pkg-config. A fresh SSH clone, Clang build with CMake and Ninja, and startup of all 35 OpenGL examples took 38 seconds on the Linux machine below. A temporary linker wrapper closed each loop after at most ten frames. All examples exited successfully, although example 29 printed a failed pixel check and audio examples used silent fallback.
+**Exit criteria** — A new user can clone, build and run all examples on Linux in under two minutes. The install job builds the examples and runs a separate consumer via pkg-config. A fresh SSH clone, Clang build with CMake and Ninja, and startup of all 35 OpenGL examples took 38 seconds on the Linux machine below. A temporary linker wrapper closed each loop after at most ten frames. All examples exited successfully. Audio examples used silent fallback. The initial example 29 failure was fixed and retested below.
 
 ---
 
@@ -88,7 +88,7 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 - [x] Desktop window flags, resize and border controls, fullscreen monitor selection at native refresh, DPI queries, icons on X11/Windows, adaptive vsync and letterboxed virtual resolution.
 - [ ] Validate fullscreen switching and high-DPI behavior on multiple physical displays.
 - [x] **Native Vulkan, Metal and D3D11 backends** via `NOCTURNE_BACKEND`. Device creation, presentation, draw submission, shaders and readback live in `platform/gpu/`.
-- [ ] Verify native output, resizing, readback and GPU performance on each target. Add sampleable native depth textures and depth resolve for MSAA.
+- [ ] Verify native output, resizing, readback and GPU performance on each target. Single-sample native depth is available. Add depth resolve for MSAA.
 - [x] Draw call, triangle and state-change counters (`nc_get_render_stats()`).
 
 **Exit criteria:** a shader-based example (water, CRT, outline) and a render-texture example (minimap, mirror) run on every platform.
@@ -105,7 +105,7 @@ raylib runs on desktop, web, mobile and Raspberry Pi. FDGP games need the same r
 - [x] IQM import (format v2 via `nc_load_model`, example 33, base pose only - animated playback is glTF-only). M3D support still open.
 
 - [ ] **PBR materials** (metallic-roughness): [x] albedo, normal, ORM and emissive maps (glTF import + `nc_set_material_maps`, example 27), [x] image-based lighting with environment maps (`nc_set_ibl`, example 26); still open: native-backend sampling of maps/IBL/shadows (sokol shader regeneration).
-- [ ] **Shadows on real GPUs.** OpenGL supports spot and single-face point passes (example 29), direct depth readback with `nc_read_shadow_depth()` (example 30), and one to four directional cascades in an atlas with hard transitions (example 31). Native backends decline spot, point and cascaded passes pending shader support. Resolve the example 29 failure below and confirm each light casts a visible shadow independently.
+- [x] **OpenGL shadows on the GTX 1050 Ti.** OpenGL supports spot and single-face point passes (example 29), direct depth readback with `nc_read_shadow_depth()` (example 30), and one to four directional cascades in an atlas with hard transitions (example 31). Native backends decline spot, point and cascaded passes pending shader support.
 
 - [x] More lights than the fixed slots with light culling: 64 slots, 8 shaded per draw by contribution (GL + native, example 28). SSAO still open.
 - [x] Perspective skybox using a cubemap.
@@ -127,14 +127,15 @@ Tested on X11 with one 1920×1080 display, a GeForce GTX 1050 Ti and NVIDIA driv
 | Build | CTest programs passed | Observations |
 |---|---:|---|
 | Default OpenGL, GL 3.3 core, GLES 3 | 7/7 each | All three configurations passed the full suite. Shadow examples below used default OpenGL. |
-| Vulkan with the NVIDIA ICD | 4/7 | Core (including resize), audio, gamepad and model passed. Failures covered stencil and mirrored wrapping in test_2d (3), skybox, lighting and instancing in test_3d (10), and shaders, render targets and MSAA in test_shader (22). |
+| Vulkan with the NVIDIA ICD | 7/7 | Khronos validation enabled. Passed stencil, texture wrapping, skybox, lighting, instancing, custom shader reload, depth sampling, mid-frame readback and color resolve checks. |
+| Vulkan with Mesa lavapipe | 7/7 | Same tests using the software driver. Both Vulkan runs used Shaderc for the GLSL tests. |
 
-All 35 Vulkan examples completed short startup runs. Example 32 showed the cube grid on both backends. At 800×520 with 5,000 cubes and eight lights, the smoothed frame time after 300 frames was 1.03 ms on OpenGL and 1.00 ms on Vulkan. These are single-run frame times including CPU work. Vulkan readback and rendering validation remain open.
+All 35 Vulkan examples completed short startup runs. Example 32 showed the cube grid on both backends. At 800×520 with 5,000 cubes and eight lights, the smoothed frame time after 300 frames was 1.03 ms on OpenGL and 1.00 ms on Vulkan. These are single-run frame times including CPU work.
 
-OpenGL window captures showed visible scenes in examples 26, 29, 30 and 31. Example 35 restored the 400×300 viewport after each shadow pass and reported no GL errors.
+OpenGL window captures showed visible scenes in examples 26, 29, 30 and 31. Example 35 restored the 400×300 viewport after each shadow pass and reported no GL errors. On Vulkan, the same example read RGBA (60, 60, 70, 255) at the window center in all three frames.
 
 - Examples 26, 30 and 31 passed their contrast checks. Example 30 read all three depth maps and example 31 reported occluders in all four cascades. Contrast alone cannot establish that the shadow caused the difference.
-- Example 29 repeatedly reported **FAIL** with shadow RGB (15, 16, 26) and lit RGB (20, 22, 33). In a temporary probe at frame five, the pixels below the top 90 rows were identical with neither pass, either pass alone, or both enabled. The GL implementation reuses one depth map and selects the last pass's light. Check single-pass shading as well as pass ordering before closing this item.
+- Example 29 now compares the same scene with each shadow map against a frozen, unshadowed reference. The spot pass darkened 5,063 pixels and the point pass darkened 286 on OpenGL. Both checks passed. Vulkan still declines these passes.
 
 ---
 

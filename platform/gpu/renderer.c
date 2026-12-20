@@ -20,6 +20,8 @@ enum
 typedef struct
 {
     sg_image image, depth, msaa;
+    unsigned depth_id;
+    bool owned_depth;
     sg_view view;
     sg_attachments attachments;
     sg_sampler_desc sampling;
@@ -31,6 +33,10 @@ typedef struct
 {
     sg_shader handle;
     lighting_t values;
+#ifdef NC_SHADERC
+    int slots;
+    char names[21][64];
+#endif
     unsigned cube;
     char vertex[1024], fragment[1024];
 } Program;
@@ -128,7 +134,10 @@ static void release_texture(unsigned id)
     sg_destroy_view(t->attachments.resolves[0]);
     sg_destroy_view(t->attachments.depth_stencil);
     sg_destroy_image(t->msaa);
-    sg_destroy_image(t->depth);
+    if (t->depth_id)
+        release_texture(t->depth_id);
+    else
+        sg_destroy_image(t->depth);
     sg_destroy_image(t->image);
     *t = (Texture){0};
 }
@@ -213,7 +222,7 @@ static unsigned native_upload_texture_rgba(const void *pixels, int w, int h, NcT
 static void native_unload_texture(NcTexture tex)
 {
     Texture *t = lookup(tex.id);
-    if (t && !t->samples)
+    if (t && !t->samples && !t->owned_depth)
         release_texture(tex.id);
 }
 static void native_set_texture_filter(NcTexture tex, NcTextureFilter filter)
@@ -238,6 +247,8 @@ static void native_set_texture_wrap(NcTexture tex, NcTextureWrap mode)
 {
     Texture *t = lookup(tex.id);
     if (!t)
+        return;
+    if ((unsigned)mode > NC_WRAP_MIRROR)
         return;
     t->sampling.wrap_u = t->sampling.wrap_v = mode == NC_WRAP_REPEAT   ? SG_WRAP_REPEAT
                                               : mode == NC_WRAP_MIRROR ? SG_WRAP_MIRRORED_REPEAT
@@ -360,7 +371,19 @@ static NcRenderTexture native_load_render_texture_msaa(int w, int h, int samples
         sg_make_view(&(sg_view_desc){.color_attachment.image = samples > 1 ? t->msaa : t->image});
     desc.usage = (sg_image_usage){.depth_stencil_attachment = true};
     desc.pixel_format = SG_PIXELFORMAT_DEPTH_STENCIL;
-    t->depth = sg_make_image(&desc);
+    // A single-sample depth image can have a separate sampled view.
+    // The parent target owns its lifetime. MSAA depth needs a resolve.
+    if (samples == 1)
+    {
+        t->depth_id = create_texture(desc, NC_FILTER_POINT);
+        Texture *depth = lookup(t->depth_id);
+        if (!depth)
+            goto fail;
+        depth->owned_depth = true;
+        t->depth = depth->image;
+    }
+    else
+        t->depth = sg_make_image(&desc);
     if (sg_query_image_state(t->depth) != SG_RESOURCESTATE_VALID)
         goto fail;
     t->attachments.depth_stencil = sg_make_view(&(sg_view_desc){.depth_stencil_attachment.image = t->depth});
@@ -368,7 +391,9 @@ static NcRenderTexture native_load_render_texture_msaa(int w, int h, int samples
         sg_query_view_state(t->attachments.colors[0]) != SG_RESOURCESTATE_VALID)
         goto fail;
     return (NcRenderTexture){
-        .id = id, .width = w, .height = h, .texture = {id, w, h, 1, 0}, .samples = samples};
+        .id = id, .width = w, .height = h, .texture = {id, w, h, 1, 0, 0},
+        .depth = t->depth_id ? (NcTexture){t->depth_id, w, h, 1, 0, 0} : (NcTexture){0},
+        .samples = samples};
 fail:
     release_texture(id);
     return (NcRenderTexture){0};
@@ -678,21 +703,19 @@ static void submit(Pipeline key, sg_bindings bindings, int count, int instances,
         return;
     }
     Texture *t = lookup(tex ? tex : gpu.white);
-    if (!t || t->cube != key.sky || (!key.screen && (gpu.skip || current() == t || !begin_pass(NULL, false))))
+    Texture *target = current();
+    // Attachment images become sampleable after their first pass ends.
+    bool has_shadow = gpu.shadow_target && gpu.shadow_target->initialized;
+    if (!t || t->cube != key.sky)
+        return;
+    if (!key.screen && (!target || gpu.skip || target == t || (tex && target->depth_id == tex) ||
+                        !begin_pass(NULL, false)))
         return;
     key.indexed = bindings.index_buffer.id != 0;
     key.samples = key.screen ? 1 : current()->samples;
     Program *custom = !key.screen && !renderer3d.active && gpu.effect >= 5 ? &gpu.programs[gpu.effect] : NULL;
     if (custom)
-    {
         key.program = custom->handle.id;
-        Texture *cube = lookup(custom->cube);
-        if (!cube || !cube->cube)
-            cube = lookup(gpu.white_cube);
-        if (!cube)
-            return;
-        bindings.views[1] = cube->view;
-    }
     sg_pipeline p = pipeline(key);
     if (!p.id)
         return;
@@ -716,13 +739,13 @@ static void submit(Pipeline key, sg_bindings bindings, int count, int instances,
         if (!key.sky)
         {
             Texture *white = lookup(gpu.white);
-            Texture *ibl = lookup(gpu.ibl.id);
+            Texture *ibl = lookup(custom ? custom->cube : gpu.ibl.id);
             if (!ibl || !ibl->cube)
                 ibl = lookup(gpu.white_cube);
             bindings.views[1] = ibl ? ibl->view : white->view;
             bindings.samplers[1] = ibl ? ibl->sampler : white->sampler;
-            bindings.views[2] = gpu.shadow_target ? gpu.shadow_target->view : white->view;
-            bindings.samplers[2] = gpu.shadow_target ? gpu.shadow_target->sampler : white->sampler;
+            bindings.views[2] = has_shadow ? gpu.shadow_target->view : white->view;
+            bindings.samplers[2] = has_shadow ? gpu.shadow_target->sampler : white->sampler;
             bindings.views[3] = lookup(gpu.maps.normal.id) ? lookup(gpu.maps.normal.id)->view : white->view;
             bindings.samplers[3] = lookup(gpu.maps.normal.id) ? lookup(gpu.maps.normal.id)->sampler : white->sampler;
             bindings.views[4] = lookup(gpu.maps.orm.id) ? lookup(gpu.maps.orm.id)->view : white->view;
@@ -740,14 +763,19 @@ static void submit(Pipeline key, sg_bindings bindings, int count, int instances,
     {
         lighting_t light = gpu.lights;
         light_cull(&light); // fill the 8 slots from the light table
-        light.ambient[3] = unlit ? 0 : 1;
+        if (unlit)
+            light.ambient[3] = 0;
+        else if (light.ambient[3] == 0)
+        {
+            // The shader reserves zero alpha for unlit draws.
+            memset(light.ambient, 0, 3 * sizeof(float));
+            light.ambient[3] = 1;
+        }
         if (!renderer3d.active || key.screen)
             light.limits[0] = light.limits[1] = 0;
         light.effect[0] = 1.f / t->width;
         light.effect[1] = 1.f / t->height;
         light.effect[2] = key.screen || renderer3d.active ? 0 : (float)gpu.effect;
-        if (custom)
-            light = custom->values;
         // PBR material + maps + IBL + shadow response.
         light.material[0] = gpu.material_metallic;
         light.material[1] = gpu.material_roughness;
@@ -760,9 +788,11 @@ static void submit(Pipeline key, sg_bindings bindings, int count, int instances,
         light.ibl[0] = light.ibl[1] = light.ibl[2] = 1.f;
         light.ibl[3] = renderer3d.active && !unlit ? gpu.ibl_strength : 0;
         light.shadow[0] = gpu.shadow_strength;
-        light.shadow[1] = gpu.shadow_target && renderer3d.active && !unlit ? 1 : 0;
+        light.shadow[1] = has_shadow && renderer3d.active && !unlit ? 1 : 0;
         light.shadow[2] = 0.0015f; // depth bias in light units
         memcpy(light.light_view, gpu.light_view.m, sizeof light.light_view);
+        if (custom)
+            light = custom->values;
         sg_apply_uniforms(UB_lighting, &SG_RANGE(light));
         if (key.skin)
             sg_apply_uniforms(UB_bones, &SG_RANGE(gpu.bones));
@@ -773,7 +803,7 @@ static void submit(Pipeline key, sg_bindings bindings, int count, int instances,
         gpu.stats.draw_calls++;
         if (!key.lines)
             gpu.stats.triangles += count / 3 * instances;
-        gpu.stats.vertices += count * instances;
+        gpu.stats.vertices += (key.lines && key.indexed ? count / 2 : count) * instances;
     }
 }
 static void native_flush_batch(void)
@@ -1082,7 +1112,6 @@ static int light_cull(lighting_t *out)
         source[2] = v.z;
         source[3] = point ? fmaxf(l->range, 0) : -1;
         rgba(col, l->color);
-        col[3] = l->enabled;
     }
     return count;
 }
@@ -1216,6 +1245,7 @@ static bool native_begin_shadow_pass(NcVec3 direction, NcVec3 center, float exte
     gpu.in_shadow = true;
     sg_pass pass = {.attachments = gpu.shadow_target->attachments};
     pass.action.depth.load_action = SG_LOADACTION_CLEAR;
+    pass.action.depth.store_action = SG_STOREACTION_STORE;
     pass.action.depth.clear_value = 1;
     pass.action.stencil.load_action = SG_LOADACTION_DONTCARE;
     sg_begin_pass(&pass);
@@ -1250,6 +1280,7 @@ static void native_end_shadow_pass(float strength)
 {
     if (!gpu.in_shadow)
         return;
+    native_flush_batch();
     // Close the depth-only pass and arm the sampling state. The next draws
     // compare their light-space depth against the recorded map.
     sg_end_pass();
@@ -1291,12 +1322,22 @@ static bool native_next_shadow_cascade(void)
 {
     return false;
 }
-// One-pixel readback: the native render texture path can produce the
-// same RGBA read; delegate to the existing screenshot reader for 1x1.
+static void native_read_pixels_rgba(int x, int y, int w, int h, void *out);
 static NcColor native_read_screen_pixel(int x, int y)
 {
-    (void)x; (void)y;
-    return (NcColor){0, 0, 0, 0}; // declined: examples use it as a probe only
+    NcColor pixel = {0};
+    Texture *t = current();
+    if (!nc.ready || !t || x < 0 || y < 0 || x >= t->width || y >= t->height)
+        return pixel;
+#ifdef SOKOL_VULKAN
+    native_read_pixels_rgba(x, y, 1, 1, &pixel);
+#else
+    NcImage shot = nc_load_image_from_screen();
+    if (shot.pixels && x < shot.width && y < shot.height)
+        pixel = shot.pixels[y * shot.width + x];
+    nc_unload_image(shot);
+#endif
+    return pixel;
 }
 // GL state snapshot: meaningless on the sokol backend.
 static bool native_debug_gl_state(NcGLState *out)
@@ -1401,6 +1442,7 @@ static void native_draw_grid(int slices, float spacing)
 }
 static NcRenderStats native_get_render_stats(void)
 {
+    native_flush_batch();
     return gpu.stats;
 }
 static void native_window_hints(void)
@@ -1413,6 +1455,7 @@ static void log_message(const char *tag, uint32_t level, uint32_t item, const ch
                         const char *file, void *user)
 {
     (void)tag;
+    (void)line;
     (void)file;
     (void)user;
     // Sokol's own noise: harmless on every D3D11 machine we have seen - a
@@ -1497,6 +1540,12 @@ static void native_draw2d_begin_frame(void)
 void nc__gpu_present(void)
 {
     finish_pass();
+    Texture *window = lookup(gpu.window);
+    if (window && !window->initialized)
+    {
+        native_clear(NC_BLACK);
+        finish_pass();
+    }
     sg_pass pass = {.swapchain = {.width = nc.fb_width,
                                   .height = nc.fb_height,
                                   .color_format = SG_PIXELFORMAT_BGRA8,
@@ -1542,9 +1591,20 @@ static void native_read_pixels_rgba(int x, int y, int w, int h, void *out)
     if (!out || w < 1 || h < 1)
         return;
     finish_pass();
+#ifdef SOKOL_VULKAN
+    // The staging copy uses its own submission. Make earlier draws and
+    // MSAA resolves visible to it even during an offscreen pass.
+    sg_commit();
+    gpu.used = 0;
+#endif
     Texture *t = current();
-    if (!t || x || y || w != t->width || h != t->height || !t->initialized ||
-        !nc_device_read(t->image, w, h, out))
+    bool ok = t && t->initialized && x >= 0 && y >= 0 && x <= t->width - w && y <= t->height - h;
+#ifdef SOKOL_VULKAN
+    ok = ok && nc_device_read_region(t->image, x, y, w, h, out);
+#else
+    ok = ok && !x && !y && w == t->width && h == t->height && nc_device_read(t->image, w, h, out);
+#endif
+    if (!ok)
     {
         memset(out, 0, (size_t)w * h * 4);
         nc_log(NC_LOG_ERROR, "GPU readback failed");
@@ -1624,18 +1684,30 @@ static char *read_stage(const char *file, size_t *size)
     *size = n;
     return text;
 }
-static sg_shader compile_files(const char *vp, const char *fp)
+#ifdef NC_SHADERC
+#include "glsl.h"
+#endif
+static sg_shader compile_files(const char *vp, const char *fp, Program *layout)
 {
     size_t vn = 0, fn = 0;
     char *vs = read_stage(vp, &vn), *fs = read_stage(fp, &fn);
     sg_shader result = {0};
     if ((!vp || vs) && (!fp || fs))
-        result = compile_native(vs, vn, fs, fn);
+    {
+#ifdef NC_SHADERC
+        if ((!vs || !memchr(vs, 0, vn)) && (!fs || !memchr(fs, 0, fn)))
+            result = compile_glsl(vs, fs, layout);
+        else
+#else
+        (void)layout;
+#endif
+            result = compile_native(vs, vn, fs, fn);
+    }
     free(vs);
     free(fs);
     return result;
 }
-static NcShader register_shader(sg_shader handle, const char *vp, const char *fp)
+static NcShader register_shader(sg_shader handle, const char *vp, const char *fp, const Program *layout)
 {
     if (!handle.id)
         return (NcShader){0};
@@ -1644,6 +1716,8 @@ static NcShader register_shader(sg_shader handle, const char *vp, const char *fp
         Program *p = &gpu.programs[i];
         if (p->handle.id)
             continue;
+        if (layout)
+            *p = *layout;
         p->handle = handle;
         if (vp)
             strcpy(p->vertex, vp);
@@ -1658,11 +1732,13 @@ static NcShader native_load_shader(const char *vp, const char *fp)
 {
     if (!nc.ready || (!vp && !fp) || (vp && strlen(vp) >= 1024) || (fp && strlen(fp) >= 1024))
         return (NcShader){0};
-    return register_shader(compile_files(vp, fp), vp, fp);
+    Program layout = {0};
+    sg_shader handle = compile_files(vp, fp, &layout);
+    return register_shader(handle, vp, fp, &layout);
 }
 NcShader nc__gpu_shader(const char *vs, size_t vn, const char *fs, size_t fn)
 {
-    return register_shader(compile_native(vs, vn, fs, fn), NULL, NULL);
+    return register_shader(compile_native(vs, vn, fs, fn), NULL, NULL, NULL);
 }
 static NcShader native_load_shader_from_string(const char *vs, const char *fs)
 {
@@ -1670,8 +1746,14 @@ static NcShader native_load_shader_from_string(const char *vs, const char *fs)
         return (NcShader){0};
     if (sg_query_backend() == SG_BACKEND_VULKAN)
     {
-        nc_log(NC_LOG_WARNING, "Use nc_load_shader with compiled SPIR-V on Vulkan");
+#ifdef NC_SHADERC
+        Program layout = {0};
+        sg_shader handle = compile_glsl(vs, fs, &layout);
+        return register_shader(handle, NULL, NULL, &layout);
+#else
+        nc_log(NC_LOG_WARNING, "Vulkan GLSL needs shaderc, or load compiled SPIR-V files");
         return (NcShader){0};
+#endif
     }
     return nc__gpu_shader(vs, vs ? strlen(vs) : 0, fs, fs ? strlen(fs) : 0);
 }
@@ -1701,11 +1783,16 @@ static bool native_reload_shader(NcShader s)
     Program *p = program(s);
     if (!p || (!p->vertex[0] && !p->fragment[0]))
         return false;
-    sg_shader next = compile_files(p->vertex[0] ? p->vertex : NULL, p->fragment[0] ? p->fragment : NULL);
+    Program layout = {0};
+    sg_shader next = compile_files(p->vertex[0] ? p->vertex : NULL, p->fragment[0] ? p->fragment : NULL, &layout);
     if (!next.id)
         return false;
     drop_program(p);
     p->handle = next;
+#ifdef NC_SHADERC
+    p->slots = layout.slots;
+    memcpy(p->names, layout.names, sizeof p->names);
+#endif
     return true;
 }
 static void native_unload_shader(NcShader s)
@@ -1726,6 +1813,12 @@ static int native_get_shader_location(NcShader s, const char *name)
 {
     if (!program(s) || !name)
         return -1;
+#ifdef NC_SHADERC
+    Program *p = program(s);
+    for (int i = 0; i < p->slots; i++)
+        if (p->names[i][0] && !strcmp(name, p->names[i]))
+            return i;
+#endif
     if (!strcmp(name, "uCube"))
         return 21;
     if (!strcmp(name, "uTexelSize"))
@@ -1783,7 +1876,9 @@ static void native_end_shader_mode(void)
 }
 static bool native_draw_fullscreen_pass(NcTexture tex, NcShader s)
 {
-    if (!nc.ready || renderer3d.active || gpu.effect || !lookup(tex.id) || tex.id == gpu.target)
+    Texture *target = current();
+    if (!nc.ready || renderer3d.active || gpu.effect || !lookup(tex.id) || !target ||
+        tex.id == gpu.target || tex.id == target->depth_id)
         return false;
     native_begin_shader_mode(s);
     if (!gpu.effect)
@@ -1799,7 +1894,7 @@ static bool native_draw_fullscreen_pass(NcTexture tex, NcShader s)
         h = nc.window_height;
     }
     float step[2] = {1.f / tex.width, 1.f / tex.height};
-    native_set_shader_value(s, 20, step, 2);
+    native_set_shader_value(s, native_get_shader_location(s, "uTexelSize"), step, 2);
     nc_draw_texture_pro(tex, (NcRect){0, 0, tex.width, tex.height}, (NcRect){0, 0, w, h}, nc_vec2(0, 0), 0,
                         NC_WHITE);
     native_end_shader_mode();

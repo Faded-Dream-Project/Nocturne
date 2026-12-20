@@ -3,6 +3,11 @@ if(NOCTURNE_BACKEND STREQUAL "vulkan" AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "
     find_package(Vulkan REQUIRED)
     set(NC_DEVICE platform/gpu/vulkan.c)
     set(NC_DEVICE_LIBS Vulkan::Vulkan)
+    find_library(NC_SHADERC NAMES shaderc_shared shaderc libshaderc.so.1 HINTS "$ENV{VULKAN_SDK}/lib")
+    if(NC_SHADERC)
+        list(APPEND NC_DEVICE_LIBS "${NC_SHADERC}")
+        set_source_files_properties(platform/gpu/renderer.c PROPERTIES COMPILE_DEFINITIONS NC_SHADERC)
+    endif()
 elseif(NOCTURNE_BACKEND STREQUAL "d3d11" AND WIN32)
     set(NC_DEVICE platform/gpu/d3d11.c)
     set(NC_DEVICE_LIBS d3d11 dxgi dxguid d3dcompiler)
@@ -21,6 +26,9 @@ if(NOT APPLE)
 endif()
 set(NOCTURNE_RENDERER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/platform/gpu/renderer.c")
 function(nc_enable_device)
+    if(NC_DEVICE_NAME STREQUAL "VULKAN" AND NC_SHADERC)
+        target_include_directories(nocturne PRIVATE third_party)
+    endif()
     # SOKOL_DEBUG keeps sokol's log-message table compiled in so the logger
     # callback receives real text in release builds too (assert() inside sokol
     # is still disabled by NDEBUG), and the device layer uses the same define to

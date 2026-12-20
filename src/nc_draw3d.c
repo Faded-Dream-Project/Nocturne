@@ -1340,22 +1340,18 @@ static bool begin_perspective_shadow(NcVec3 position, NcVec3 direction, float fo
         !isfinite(position.x) || !isfinite(position.y) || !isfinite(position.z) ||
         !isfinite(range) || range <= 0 || !isfinite(fov_y) || fov_y <= 0.02f || fov_y >= 3.142f)
         return false;
-    // The cascade creation path (2048 depth texture + fbo) is shared.
-    if (!renderer3d.shadow_fbo)
-        nc__glop_begin_shadow_pass(direction, position, 1.0f); // creates resources
-    if (!renderer3d.shadow_fbo)
+    if (!ensure_shadow_resources(1))
         return false;
-    if (renderer3d.in_shadow_pass) // the creation call opened a pass; close it
-        nc__glop_end_shadow_pass(0.0f);
 
     NcVec3 dir = nc_vec3_normalize(direction);
     NcVec3 target = nc_vec3_add(position, nc_vec3_scale(dir, range * 0.5f));
-    NcMat4 view = nc_mat4_look_at(position, target, nc_vec3(0, 1, 0));
+    NcVec3 up = fabsf(dir.y) > 0.99f ? nc_vec3(0, 0, 1) : nc_vec3(0, 1, 0);
+    NcMat4 view = nc_mat4_look_at(position, target, up);
     // A near plane of range/20 (not a fixed 0.05) keeps the depth range
     // spread over the light's reach: with 0.05 every occluder crushed
     // into the top ~1% of the depth range, which the tester saw as
     // near-identical ~0.999 coverage counts for every projection.
-    NcMat4 proj = nc_mat4_perspective(fov_y, 1.0f, range * 0.05f, range);
+    NcMat4 proj = nc_mat4_perspective(fov_y * (180.0f / 3.14159265f), 1.0f, range * 0.05f, range);
     NcMat4 viewproj = nc_mat4_multiply(proj, view);
     renderer3d.shadow_viewproj = viewproj;
     // Same xyz 0..1 remap as bias_light_matrix (see its comment).
@@ -1363,6 +1359,7 @@ static bool begin_perspective_shadow(NcVec3 position, NcVec3 direction, float fo
     bias.m[0] = 0.5f; bias.m[5] = 0.5f; bias.m[10] = 0.5f;
     bias.m[12] = 0.5f; bias.m[13] = 0.5f; bias.m[14] = 0.5f;
     renderer3d.shadow_mvp = nc_mat4_multiply(bias, viewproj);
+    renderer3d.shadow_mvps[0] = renderer3d.shadow_mvp;
 
     nc__flush_mesh_batch();
     nc_gl.ActiveTexture(GL_TEXTURE2);

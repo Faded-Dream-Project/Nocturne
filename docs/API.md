@@ -579,11 +579,13 @@ Diagnostics: `nc_debug_gl_state(&state)` snapshots the GL state the
 shadow path touches (framebuffer binding, draw buffer, viewport, depth
 mask, glGetError) and `nc_read_screen_pixel(x, y)` reads one pixel of
 the current frame; example 35 prints the state after every shadow-pass
-stage plus the center pixel, for real-GPU verification runs.
+stage plus the center pixel. Vulkan copies one pixel from the active
+target or the last presented frame. GL state queries are unavailable
+on native backends.
 
 `nc_read_shadow_depth(out, count)` reads the last shadow pass's depth map
 directly from its texture — the nearest recorded occluder per texel as
-0 (far plane) to 1 (near plane); `nc_shadow_map_size()` gives the square
+0 (near plane) to 1 (far plane); `nc_shadow_map_size()` gives the square
 map's side. This is the reliable way to verify a shadow pass (framebuffer
 readback after mid-frame FBO rebinds is unreliable on llvmpipe); example
 30 prints occluder coverage per pass type. It cannot verify the lit
@@ -604,7 +606,7 @@ variants record a perspective depth map: `nc_begin_spot_shadow_pass(
 position, direction, angle, range)` for the cone and
 `nc_begin_point_shadow_pass(position, face, range)` for one face of a
 point light's surroundings; the recorded map applies to the enabled light
-that matches the pass origin. Example 26 shows directional shadows with
+that matches the pass origin. The next shadow pass replaces the previous map. The spot half-angle is in radians. Example 26 shows directional shadows with
 PBR and IBL; example 29 shows spot and point shadows. Spot lights
 (`nc_make_spot_light`) shade with a smooth cone; spot/point shadow passes
 are GL-only for now (native backends decline with one warning until the
@@ -770,11 +772,11 @@ since sampling the current output is rejected. Release the effect with
 
 For antialiasing use `nc_load_render_texture_msaa(w, h, 4)` as in
 example 16. A positive sample count is required. Check `rt.samples`
-for the selected count (1 on fallback). Color and depth resolve into
+for the selected count (1 on fallback). On GL, color and depth resolve into
 the sampleable textures at the end of texture mode and before readback.
 Reading back mid-frame allows further drawing to the same target.
 
-Targets have a color texture and a sampleable depth texture. Everything
+Single-sample targets have a color texture and a sampleable depth texture. Everything
 scissor/camera related works in target coordinates, and
 `nc_load_image_from_screen()` inside texture mode reads the target.
 
@@ -795,7 +797,7 @@ vertex shader, pass `NULL, 0` for the first range as in
 
 | Driver | Input | Entry |
 |---|---|---|
-| Vulkan | SPIR-V binary | `main` |
+| Vulkan | SPIR-V binary or 2D GLSL source with Shaderc | `main` |
 | Metal | Metal shading language source | `main0` |
 | D3D11 | HLSL shader model 5 source | `main` |
 
@@ -807,10 +809,19 @@ slots named `u0` through `u20` in Nocturne. A matrix occupies four slots.
 `uTexelSize` aliases `u20` for fullscreen passes. Call `nc_reload_shader`
 explicitly for native file shaders. A failed reload keeps the old shader.
 
+When CMake finds the Shaderc shared library, Vulkan also accepts the 2D
+GLSL interface via `nc_load_shader_from_string` and text files via
+`nc_load_shader`. Put declarations before functions, one variable per
+declaration. Use the standard vertex inputs and `uMvp`, with varyings
+`vUV` and `vColor`. Fragment uniforms may use the primary `sampler2D`,
+float and signed integer scalars and vectors, and `mat4`. The limit is
+21 slots including four per matrix. For other interfaces, supply SPIR-V
+using the native layout above. File reload is explicit on Vulkan.
+
 Native targets expose resolved color, with four samples for MSAA requests
-of at least four on supported devices. Sampleable depth and automatic
-file hot reload currently require the GL family. Rendering and performance
-on physical native GPUs still need verification.
+of at least four on supported devices. Single-sample targets also expose
+`rt.depth`, owned by the render target. Native multisample depth resolve
+remains unavailable.
 
 ## Renderer integration
 

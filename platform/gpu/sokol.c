@@ -11,7 +11,7 @@
 #ifdef SOKOL_VULKAN
 // The pinned Vulkan backend has no public image handle query. Keep this
 // bridge local to its implementation so both barriers update its tracker.
-bool nc_device_read(sg_image image, int w, int h, void *out)
+bool nc_device_read_region(sg_image image, int x, int y, int w, int h, void *out)
 {
     _sg_image_t *src = _sg_lookup_image(image.id);
     if (!src)
@@ -41,6 +41,7 @@ bool nc_device_read(sg_image image, int w, int h, void *out)
         vkBindBufferMemory(device, buffer, memory, 0) == VK_SUCCESS)
     {
         VkBufferImageCopy copy = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                                  .imageOffset = {x, y, 0},
                                   .imageExtent = {(uint32_t)w, (uint32_t)h, 1}};
         // A private command buffer, not the frame's: reads run after
         // sg_commit() (post-swap screenshots), where the frame's buffer is

@@ -279,6 +279,8 @@ int main(void)
             NcImage t = snap();
             check(t.width == 64 && t.height == 64, "readback inside texture mode has target size");
             check(pixel_is(t, 32, 32, NC_GREEN, 4), "target pixel is green");
+            NcColor probe = nc_read_screen_pixel(32, 32);
+            check(probe.g == 255 && probe.r == 0 && probe.b == 0, "single-pixel target readback");
             nc_unload_image(t);
         }
         // Scissor clips in target coordinates: the full red rect drawn
@@ -308,6 +310,23 @@ int main(void)
             check(pixel_is(s, 16, 80, NC_BLACK, 8), "clear color survives");
             nc_unload_image(s);
         }
+
+        // Read the cleared depth attachment through a custom sampler.
+        // The color attachment has green here, so aliasing color fails.
+        NcShader depth = nc_load_shader_from_string(PASS_THROUGH_VS,
+            "varying vec2 vUV; uniform sampler2D uTexture;\n"
+            "void main() { float z = texture2D(uTexture, vUV).r; gl_FragColor = vec4(z,z,z,1.0); }");
+        check(depth.id != 0, "depth sampler compiles");
+        nc_begin_drawing();
+        nc_clear(NC_BLACK);
+        nc_begin_shader_mode(depth);
+        nc_draw_texture(rt.depth, 0, 0, NC_WHITE);
+        nc_end_shader_mode();
+        nc_end_drawing();
+        NcImage depth_image = snap();
+        check(pixel_is(depth_image, 32, 40, NC_WHITE, 4), "depth texture samples cleared depth");
+        nc_unload_image(depth_image);
+        nc_unload_shader(depth);
 
         // Nested texture mode is refused; the outer target stays active.
         NcRenderTexture rt2 = nc_load_render_texture(32, 32);
@@ -339,7 +358,10 @@ int main(void)
         nc_clear(NC_BLACK);
         nc_draw_triangle((NcVec2){0, 0}, (NcVec2){32, 0}, (NcVec2){0, 32}, NC_WHITE);
         NcImage first = snap();
-        check(pixel_is(first, 4, 27, NC_WHITE, 4), "readback resolves active target");
+        // (4,27) lies exactly on x+y=32 at pixel centers. Vulkan resolves
+        // it to half intensity at 4x MSAA. Check full coverage inside.
+        check(pixel_is(first, 4, 16, NC_WHITE, 4) && pixel_is(first, 28, 16, NC_BLACK, 4),
+              "readback resolves active target");
         if (ms.samples > 1)
         {
             bool partial = false;

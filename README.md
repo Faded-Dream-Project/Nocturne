@@ -110,11 +110,12 @@ uses one driver and the same public drawing API.
 | `d3d11` | Windows | Windows SDK or MinGW-w64, Direct3D feature level 11.0 |
 | `metal` | macOS and iOS | Apple SDK with Metal and QuartzCore |
 
-For example, on Debian install `libvulkan-dev` alongside the desktop dependencies and run
+For example, on Debian install `libvulkan-dev` and `libshaderc-dev` alongside the desktop dependencies. Shaderc enables GLSL source loading and the shader tests. Precompiled SPIR-V works without it.
 
 ```sh
-cmake -S . -B build/vulkan -DNOCTURNE_BACKEND=vulkan -DNOCTURNE_BUILD_TESTS=OFF
+cmake -S . -B build/vulkan -DNOCTURNE_BACKEND=vulkan
 cmake --build build/vulkan --parallel
+ctest --test-dir build/vulkan --output-on-failure
 ```
 
 On macOS or Windows, substitute `metal` or `d3d11` in both the directory
