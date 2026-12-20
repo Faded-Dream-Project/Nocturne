@@ -220,18 +220,18 @@ jobs:
 
       # Mesa llvmpipe for Windows: the opengl32.dll next to the binaries
       # becomes the GL driver (DLL search order: application dir first).
+      # The releases API lists assets directly - no HTML scraping.
       - name: Fetch Mesa llvmpipe GL driver
         shell: pwsh
         run: |
-          $release = "https://github.com/pal1000/mesa-dist-win/releases"
-          $asset = Invoke-WebRequest -UseBasicParsing "$release/latest" -MaximumRedirection 5 |
-            Select-Object -ExpandProperty Content
-          # Latest release page; parse the first mesa-w64 asset link.
-          $match = [regex]::Match($asset, 'href="(.*mesa-w64[^"]*\.7z)"')
-          if (-not $match.Success) { throw "no mesa-w64 asset found on $release/latest" }
-          $url = "https://github.com" + $match.Groups[1].Value
-          Invoke-WebRequest -UseBasicParsing $url -OutFile mesa.7z
-          7z e mesa.7z -omesa -y "x64\opengl32.dll" > $null
+          $assets = Invoke-RestMethod "https://api.github.com/repos/pal1000/mesa-dist-win/releases/latest" |
+            Select-Object -ExpandProperty assets
+          $asset = $assets | Where-Object { $_.name -match "^mesa-w64.*\.7z$" } |
+            Select-Object -First 1
+          if (-not $asset) { throw "no mesa-w64 .7z asset in the latest mesa-dist-win release" }
+          Invoke-WebRequest -UseBasicParsing $asset.browser_download_url -OutFile mesa.7z
+          7z e mesa.7z -omesa -y "x64/opengl32.dll" > $null
+          if (-not (Test-Path mesa/opengl32.dll)) { throw "opengl32.dll missing after extraction" }
           Get-ChildItem mesa
 
       - name: Run the test suite under llvmpipe
