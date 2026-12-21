@@ -75,6 +75,9 @@ it builds Linux and prints the package name you need for Windows.
 | `make web` | `build/web/index.html` and the browser examples |
 | `make clean` | Removes the generated `build/` directory |
 
+Make and CMake copy `examples/assets/` next to the desktop executables.
+Keep that `assets/` directory with the examples when moving a build.
+
 The same C files in `examples/` build for each platform. Run `make help`
 for more targets or use `make V=1` to see compiler commands. `./build.sh`
 runs Make in parallel.
@@ -343,6 +346,12 @@ containers and old hardware (see `docs/API.md`).
 | `examples/18_split_screen.c` | split-screen cameras, sprite animation, timers and tween sequences |
 | `examples/19_touch.c` | mobile multitouch, lifecycle callbacks and desktop mouse fallback |
 | `examples/20_model_states.c` | embedded glTF crystal with looping hover, jump input and an automatic return transition |
+| [26 PBR shadow](examples/26_pbr_shadow.c) | animated glTF, IBL and a shadow toggle (Space) |
+| [29 Spot shadow](examples/29_spot_shadow.c) | spot cone (S) and point face (P) shadows |
+| [30 Shadow verification](examples/30_shadow_verify.c) | three depth-map checks; R repeats them |
+| [31 Cascaded shadows](examples/31_csm.c) | four pillars, adjustable cascade count (+/-), atlas diagnostics (R) |
+| [33 IQM](examples/33_iqm.c) | two meshes imported from one IQM v2 file |
+| [34 Mesh LOD](examples/34_mesh_lod.c) | three levels of detail; move the camera with Left/Right |
 | [36 Orbit](examples/36_orbit.c) | animated glTF robot, M3D fins, PBR lighting, shadows and SSAO |
 | [37 Island](examples/37_island.c) | animated Tiled layers, collisions, normal-mapped sprite and multilingual text |
 | [38 Mixer](examples/38_mixer.c) | [Audio](docs/API.md#audio) buses, 3D voice, filters, pitch shift, delay, reverb, custom loops and peak meters |

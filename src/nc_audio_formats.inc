@@ -20,11 +20,13 @@ static NcFileAudio nc__audio_format(const char *path)
 #ifndef __EMSCRIPTEN__
 #ifdef _WIN32
 typedef HMODULE NcCodecLib;
+typedef FARPROC NcCodecSymbol;
 #define NC_CODEC_SYMBOL GetProcAddress
 #define NC_CODEC_CLOSE FreeLibrary
 #else
 #include <dlfcn.h>
 typedef void *NcCodecLib;
+typedef void *NcCodecSymbol;
 #define NC_CODEC_SYMBOL dlsym
 #define NC_CODEC_CLOSE dlclose
 #endif
@@ -62,7 +64,7 @@ static bool nc__decode_optional(const char *path, NcFileAudio format, int16_t **
     size_t used = 0, capacity = 0;
     bool ok = false;
 #define NC_BIND(fn, name) do { \
-    void (*symbol)(void) = (void (*)(void))NC_CODEC_SYMBOL(lib, name); \
+    NcCodecSymbol symbol = NC_CODEC_SYMBOL(lib, name); \
     if (!symbol) goto done; \
     memcpy(&fn, &symbol, sizeof fn); \
 } while (0)

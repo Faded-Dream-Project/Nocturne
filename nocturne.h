@@ -1574,13 +1574,10 @@ void nc_end_shadow_pass(float strength);
 
 // Cascaded shadow maps for a directional light: `splits` (1..4) cascades
 // recorded side by side in one depth atlas, each split fitted around a
-// slice of the camera's view depth around `center` (split i covers
-// distance * (i/splits)^1.5 .. distance * ((i+1)/splits)^1.5 of the
-// camera-to-center distance). Fragment view depth picks the tightest
-// cascade at shade time; the transition between cascades is hard (no
-// blend), which reads as a subtle seam on very large occluders. Each
-// cascade records at half the extents of the one before it, so near
-// geometry gets most of the atlas resolution. The scene draws once per
+// slice of view depth. Split boundaries are at (i/splits)^1.5 times
+// (camera-to-center distance + extents). Near tiles follow
+// the view, and the final tile covers the entire box around center. Fragment
+// view depth selects the tile without blending. The scene draws once per
 // cascade between this begin and the usual nc_end_shadow_pass(strength);
 // with splits = 1 this is exactly nc_begin_shadow_pass.
 bool nc_begin_cascaded_shadow_pass(NcVec3 light_direction, NcVec3 center,

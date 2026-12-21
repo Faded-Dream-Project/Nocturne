@@ -219,7 +219,10 @@ web:
 # Link one example as a browser page: library + ASYNCIFY/WebGL2 flags
 # (the LDFLAGS in the web branch above) + the Nocturne canvas shell.
 ifeq ($(PLATFORM),web)
-$(WEB_DIR)/36_orbit.html $(WEB_DIR)/37_island.html: LDFLAGS += --embed-file examples/assets
+WEB_ASSET_PAGES := $(addprefix $(WEB_DIR)/,21_handles.html 33_iqm.html 36_orbit.html 37_island.html)
+$(WEB_ASSET_PAGES): LDFLAGS += --embed-file examples/assets
+$(WEB_ASSET_PAGES): examples/example_assets.h $(wildcard examples/assets/*)
+$(addprefix $(WEB_DIR)/,26_pbr_shadow.html 29_spot_shadow.html 30_shadow_verify.html 31_csm.html): examples/shadow_check.h
 $(WEB_DIR)/%.html: examples/%.c $(BUILD)/libnocturne.a web/shell.html src/nc_webg.js
 	@mkdir -p $(WEB_DIR)
 	$(Q)$(CC) $(NC_FLAGS) $< $(BUILD)/libnocturne.a $(LDFLAGS) $(LIBS) \
@@ -275,6 +278,15 @@ $(OBJ)/miniaudio/miniaudio.o: third_party/miniaudio/miniaudio.c
 	@mkdir -p $(OBJ)/miniaudio
 	$(Q)$(CC) $(MA_FLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
+# Keep asset-backed examples runnable from outside the repository root.
+ASSET_EXAMPLES := $(addprefix $(BUILD)/examples/,$(addsuffix $(EXE),21_handles 33_iqm 36_orbit 37_island))
+$(ASSET_EXAMPLES): examples/example_assets.h | $(BUILD)/examples/assets/.stamp
+$(BUILD)/examples/assets/.stamp: $(wildcard examples/assets/*)
+	@mkdir -p $(@D)
+	$(Q)cp -R examples/assets/. $(@D)/
+	@touch $@
+
+$(addprefix $(BUILD)/examples/,$(addsuffix $(EXE),26_pbr_shadow 29_spot_shadow 30_shadow_verify 31_csm)): examples/shadow_check.h
 $(BUILD)/examples/%$(EXE): examples/%.c $(BUILD)/libnocturne.a
 	@mkdir -p $(BUILD)/examples
 	@echo "  LD  $@"

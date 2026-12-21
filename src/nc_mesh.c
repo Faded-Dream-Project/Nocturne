@@ -10,6 +10,7 @@
 
 #include "nc_internal.h"
 
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -690,7 +691,7 @@ static NcModel nc__parse_obj(const char *path, bool materials)
 // Mesh level-of-detail: grid clustering decimation.
 // ---------------------------------------------------------------------------
 
-// Hash entry for the vertex welding pass: cell coordinates.
+// Grid cell coordinates for the vertex welding pass.
 typedef struct NcLodCell {
     int x, y, z;
 } NcLodCell;
@@ -725,8 +726,11 @@ NcMesh nc_mesh_decimate(const NcVertex3D *vertices, int vertex_count,
 {
     if (!nc.ready || !vertices || vertex_count <= 0 || !indices || index_count <= 0)
         return (NcMesh){0};
-    if (!isfinite(factor))
+    if (!isfinite(factor) || index_count % 3 != 0)
         return (NcMesh){0};
+    for (int i = 0; i < index_count; ++i)
+        if (indices[i] >= (unsigned int)vertex_count)
+            return (NcMesh){0};
     if (factor < 0.05f)
         factor = 0.05f;
     if (factor > 0.9f)
@@ -739,23 +743,22 @@ NcMesh nc_mesh_decimate(const NcVertex3D *vertices, int vertex_count,
     // Map each source vertex to a weld cell, snap to the cell center, and
     // give it an output index on first sight.
     int *remap = malloc(sizeof(int) * (size_t)vertex_count);
-    NcVertex3D *snapped = malloc(sizeof(NcVertex3D) * (size_t)vertex_count);
     NcLodCell *cells = malloc(sizeof(NcLodCell) * (size_t)vertex_count);
-    if (!remap || !snapped || !cells)
+    if (!remap || !cells)
     {
         free(remap);
-        free(snapped);
         free(cells);
         return (NcMesh){0};
     }
     NcMeshBuilder b;
     nc__mesh_builder_init(&b);
-    int output_count = 0;
     for (int i = 0; i < vertex_count; i++)
     {
-        NcLodCell c = {(int)floorf(vertices[i].x / cell),
-                       (int)floorf(vertices[i].y / cell),
-                       (int)floorf(vertices[i].z / cell)};
+        // Center the grid on the origin. Otherwise a flat coordinate at
+        // zero shifts half a cell and opposite poles snap asymmetrically.
+        NcLodCell c = {(int)roundf(vertices[i].x / cell),
+                       (int)roundf(vertices[i].y / cell),
+                       (int)roundf(vertices[i].z / cell)};
         cells[i] = c;
         int found = -1;
         for (int j = i - 1; j >= 0; j--) // linear weld scan; meshes here are small
@@ -770,13 +773,13 @@ NcMesh nc_mesh_decimate(const NcVertex3D *vertices, int vertex_count,
         {
             // Snap to the cell center: representative position.
             NcVertex3D v = vertices[i];
-            v.x = (c.x + 0.5f) * cell;
-            v.y = (c.y + 0.5f) * cell;
-            v.z = (c.z + 0.5f) * cell;
+            v.x = c.x * cell;
+            v.y = c.y * cell;
+            v.z = c.z * cell;
             if (v.r == 0 && v.g == 0 && v.b == 0 && v.a == 0)
-                v.r = v.g = v.b = v.a = 255;
+                v.r = v.g = v.b = v.a = 1.0f;
             nc__mesh_builder_vertex(&b, v);
-            found = output_count++;
+            found = b.vertex_count - 1;
         }
         remap[i] = found;
     }
@@ -795,10 +798,8 @@ NcMesh nc_mesh_decimate(const NcVertex3D *vertices, int vertex_count,
         }
     }
     NcMesh mesh = nc__mesh_upload(&b);
-    mesh.token = nc__mesh_mint_token(mesh);
     nc__mesh_builder_free(&b);
     free(remap);
-    free(snapped);
     free(cells);
     return mesh;
 }
@@ -829,18 +830,15 @@ NcMesh nc_lod_pick(NcMesh high, NcMesh low, NcCamera3D camera, NcVec3 center,
 // the base pose.
 // ---------------------------------------------------------------------------
 typedef struct NcIqmHeader {
-    unsigned int magic;      // "IQM\0"
+    char magic[16];          // "INTERQUAKEMODEL\0"
     unsigned int version;    // 2
     unsigned int filesize;
     unsigned int flags;
     unsigned int num_text, ofs_text;
     unsigned int num_meshes, ofs_meshes;
-    unsigned int num_vertexarrays, ofs_vertexarrays;
-    unsigned int num_vertexes;
+    unsigned int num_vertexarrays, num_vertexes, ofs_vertexarrays;
     unsigned int num_triangles, ofs_triangles;
-    unsigned int num_adjacency, ofs_adjacency; // unused here
-    unsigned int num_joints, ofs_joints;
-    unsigned int num_poses, ofs_poses;         // animation, not read
+    // Remaining v2 header fields aren't needed for static geometry.
 } NcIqmHeader;
 
 typedef struct NcIqmVertexArray {
@@ -862,6 +860,11 @@ typedef struct NcIqmMesh {
 #define NC_IQM_TEXCOORD 1
 #define NC_IQM_NORMAL 2
 
+static bool nc__iqm_range(unsigned int bytes, unsigned int offset, unsigned int count, size_t stride)
+{
+    return stride && offset <= bytes && count <= (bytes - offset) / stride;
+}
+
 NcModel nc__load_iqm(const char *path)
 {
     NcModel model = {0};
@@ -870,15 +873,29 @@ NcModel nc__load_iqm(const char *path)
     FILE *file = fopen(path, "rb");
     if (!file)
         return model;
-    NcIqmHeader h;
-    if (fread(&h, sizeof h, 1, file) != 1 ||
-        memcmp(&h.magic, "IQM", 3) != 0 || h.version != 2)
+    NcIqmHeader h = {0};
+    if (fread(&h, sizeof h, 1, file) != 1)
     {
         fclose(file);
-        return model; // not IQM v2; the caller falls back to OBJ
+        return model;
     }
-    if (h.num_meshes == 0 || h.num_triangles == 0 || h.num_vertexes == 0 ||
-        h.num_vertexarrays == 0 || h.filesize == 0)
+    // Older Nocturne files used a four-byte tag and reversed these two
+    // fields. Real IQM v2 starts with the full 16-byte magic string.
+    bool legacy = memcmp(h.magic, "IQM", 4) == 0;
+    if (legacy)
+    {
+        unsigned char *bytes = (unsigned char *)&h;
+        memmove(bytes + sizeof h.magic, bytes + 4, sizeof h - sizeof h.magic);
+        unsigned int offset = h.num_vertexes;
+        h.num_vertexes = h.ofs_vertexarrays;
+        h.ofs_vertexarrays = offset;
+    }
+    if ((!legacy && memcmp(h.magic, "INTERQUAKEMODEL", 16) != 0) || h.version != 2 ||
+        !h.num_meshes || !h.num_triangles || !h.num_vertexes || !h.num_vertexarrays ||
+        h.num_meshes > INT_MAX || h.num_vertexes > INT_MAX || h.num_triangles > INT_MAX / 3 ||
+        !nc__iqm_range(h.filesize, h.ofs_meshes, h.num_meshes, sizeof(NcIqmMesh)) ||
+        !nc__iqm_range(h.filesize, h.ofs_vertexarrays, h.num_vertexarrays, sizeof(NcIqmVertexArray)) ||
+        !nc__iqm_range(h.filesize, h.ofs_triangles, h.num_triangles, 3 * sizeof(unsigned int)))
     {
         fclose(file);
         return model;
@@ -894,27 +911,23 @@ NcModel nc__load_iqm(const char *path)
     fclose(file);
 
     // Collect the vertex arrays we consume: positions, UVs, normals.
-    const float *positions = NULL, *texcoords = NULL, *normals = NULL;
-    int pos_components = 0, tex_components = 0, norm_components = 0;
-    const NcIqmVertexArray *arrays = (const NcIqmVertexArray *)(data + h.ofs_vertexarrays);
+    NcIqmVertexArray attrs[3] = {0};
     for (unsigned int i = 0; i < h.num_vertexarrays; i++)
     {
-        if (arrays[i].format != 7) // IQM_FLOAT
+        NcIqmVertexArray a;
+        memcpy(&a, data + h.ofs_vertexarrays + i * sizeof a, sizeof a);
+        if (a.format != 7 || a.type > NC_IQM_NORMAL) // IQM_FLOAT
             continue;
-        if (arrays[i].type == NC_IQM_POSITION && arrays[i].size >= 3)
-            positions = (const float *)(data + arrays[i].offset), pos_components = arrays[i].size;
-        else if (arrays[i].type == NC_IQM_TEXCOORD && arrays[i].size >= 2)
-            texcoords = (const float *)(data + arrays[i].offset), tex_components = arrays[i].size;
-        else if (arrays[i].type == NC_IQM_NORMAL && arrays[i].size >= 3)
-            normals = (const float *)(data + arrays[i].offset), norm_components = arrays[i].size;
+        unsigned int components = a.type == NC_IQM_TEXCOORD ? 2 : 3;
+        if (a.size >= components && a.size <= 4 &&
+            nc__iqm_range(h.filesize, a.offset, h.num_vertexes, a.size * sizeof(float)))
+            attrs[a.type] = a;
     }
-    if (!positions)
+    if (!attrs[NC_IQM_POSITION].size)
     {
         free(data);
         return model; // no position array: unusable
     }
-    const unsigned int *triangles = (const unsigned int *)(data + h.ofs_triangles);
-    const NcIqmMesh *meshes = (const NcIqmMesh *)(data + h.ofs_meshes);
 
     model.meshes = calloc(h.num_meshes, sizeof(NcMesh));
     if (!model.meshes)
@@ -930,14 +943,16 @@ NcModel nc__load_iqm(const char *path)
         // The per-mesh ranges index into the file-wide arrays; a malformed
         // file can declare more than it contains and read past the buffer.
         // Clamp both ranges to what the header actually holds.
-        unsigned int mesh_first_vertex = meshes[m].first_vertex;
-        unsigned int mesh_num_vertexes = meshes[m].num_vertexes;
+        NcIqmMesh part;
+        memcpy(&part, data + h.ofs_meshes + m * sizeof part, sizeof part);
+        unsigned int mesh_first_vertex = part.first_vertex;
+        unsigned int mesh_num_vertexes = part.num_vertexes;
         if (mesh_first_vertex > h.num_vertexes)
             mesh_num_vertexes = 0;
         else if (mesh_num_vertexes > h.num_vertexes - mesh_first_vertex)
             mesh_num_vertexes = h.num_vertexes - mesh_first_vertex;
-        unsigned int mesh_first_triangle = meshes[m].first_triangle;
-        unsigned int mesh_num_triangles = meshes[m].num_triangles;
+        unsigned int mesh_first_triangle = part.first_triangle;
+        unsigned int mesh_num_triangles = part.num_triangles;
         if (mesh_first_triangle > h.num_triangles)
             mesh_num_triangles = 0;
         else if (mesh_num_triangles > h.num_triangles - mesh_first_triangle)
@@ -946,45 +961,39 @@ NcModel nc__load_iqm(const char *path)
         {
             NcVertex3D vertex = {0};
             unsigned int index = mesh_first_vertex + v;
-            const float *p = positions + (size_t)index * pos_components;
-            vertex.x = p[0];
-            vertex.y = p[1];
-            vertex.z = p[2];
-            if (normals)
+            // Legacy files can place the floats at unaligned byte offsets.
+            float *dest[] = {&vertex.x, &vertex.u, &vertex.nx};
+            for (int k = 0; k < 3; ++k)
             {
-                const float *n = normals + (size_t)index * norm_components;
-                vertex.nx = n[0];
-                vertex.ny = n[1];
-                vertex.nz = n[2];
+                NcIqmVertexArray a = attrs[k];
+                if (a.size)
+                    memcpy(dest[k], data + a.offset + (size_t)index * a.size * sizeof(float),
+                           (k == NC_IQM_TEXCOORD ? 2 : 3) * sizeof(float));
             }
-            if (texcoords)
-            {
-                const float *t = texcoords + (size_t)index * tex_components;
-                vertex.u = t[0];
-                vertex.v = t[1];
-            }
-            vertex.r = vertex.g = vertex.b = vertex.a = 255;
+            vertex.r = vertex.g = vertex.b = vertex.a = 1.0f;
             nc__mesh_builder_vertex(&b, vertex);
         }
         for (unsigned int t = 0; t < mesh_num_triangles; t++)
         {
-            const unsigned int *tri = triangles + (size_t)(mesh_first_triangle + t) * 3;
-            if (tri[0] < h.num_vertexes && tri[1] < h.num_vertexes && tri[2] < h.num_vertexes)
-            {
-                nc__mesh_builder_index(&b, tri[0] - meshes[m].first_vertex);
-                nc__mesh_builder_index(&b, tri[1] - meshes[m].first_vertex);
-                nc__mesh_builder_index(&b, tri[2] - meshes[m].first_vertex);
-            }
+            unsigned int tri[3];
+            memcpy(tri, data + h.ofs_triangles + (mesh_first_triangle + t) * sizeof tri, sizeof tri);
+            for (int i = 0; i < 3; ++i)
+                tri[i] -= mesh_first_vertex;
+            if (tri[0] < mesh_num_vertexes && tri[1] < mesh_num_vertexes && tri[2] < mesh_num_vertexes)
+                for (int i = 0; i < 3; ++i)
+                    nc__mesh_builder_index(&b, tri[i]);
         }
         model.meshes[m] = nc__mesh_upload(&b);
-        model.meshes[m].token = nc__mesh_mint_token(model.meshes[m]);
         nc__mesh_builder_free(&b);
+        if (!model.meshes[m].vbo)
+        {
+            nc_unload_model(model);
+            free(data);
+            return (NcModel){0};
+        }
     }
-    // IQM materials are text names without paths; keep the model material
-    // empty so draws use the white fallback, and remember the first mesh
-    // name for diagnostics via the (unused here) text block.
     free(data);
-    return model;
+    return nc__model_mint_token(model);
 }
 
 NcModel nc__load_obj_model(const char *path)

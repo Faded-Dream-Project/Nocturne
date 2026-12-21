@@ -1,21 +1,22 @@
 // Tiled maps, animated tiles, normal-mapped sprites and text layout.
 #include "nocturne.h"
+#include "example_assets.h"
 #include <math.h>
 
-int main(void)
+int main(EXAMPLE_ARGS)
 {
     if (!nc_open_window(800,480,"Nocturne / Island"))
         return 1;
-    NcTileMap *map = nc_load_tilemap("examples/assets/island.tmx");
+    NcTileMap *map = nc_load_tilemap(EXAMPLE_ASSET("island.tmx"));
     NcFont fonts[3];
     int cps[] = {65,0x1f31f};
-    fonts[0] = nc_load_msdf_font("examples/assets/diamond.json","examples/assets/diamond.png");
-    fonts[1] = nc_load_sdf_font("examples/assets/peaks.ttf",48,cps,2);
+    fonts[0] = nc_load_msdf_font(EXAMPLE_ASSET("diamond.json"), EXAMPLE_ASSET("diamond.png"));
+    fonts[1] = nc_load_sdf_font(EXAMPLE_ASSET("peaks.ttf"),48,cps,2);
     fonts[2] = nc_load_font_default();
     NcTextSpan caption[] = {{"◆ ",46,NC_SKYBLUE},{"A 🌟 ",40,NC_ORANGE},{"Tiled island",26,NC_WHITE}};
     NcTextSpan greeting = {"مرحبا    नमस्ते    Hello 🌍",26,NC_WHITE};
     NcTexture title = nc_shape_text(&greeting,1,"Sans",760,NC_TEXT_CENTER);
-    NcTexture base = nc_load_texture("examples/assets/shell.png");
+    NcTexture base = nc_load_texture(EXAMPLE_ASSET("shell.png"));
     NcImage normals = nc_gen_image_color(64,64,NC_BLACK);
     if (!map || !normals.pixels || !base.id || !fonts[0].texture.id || !fonts[1].texture.id)
         return 1;

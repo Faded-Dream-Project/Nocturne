@@ -6,6 +6,7 @@
 */
 
 #include "nocturne.h"
+#include "shadow_check.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -91,28 +92,11 @@ int main(void)
             reference = nc_load_image_from_screen();
         if (frame == 4 || frame == 5)
         {
-            const char *name = frame == 4 ? "spot" : "point";
+            const char *name = frame == 4 ? "EX29 spot" : "EX29 point";
             if (spot_pass || point_pass)
-            {
-                NcImage shot = nc_load_image_from_screen();
-                int darker = 0;
-                if (reference.pixels && shot.pixels && reference.width == shot.width &&
-                    reference.height == shot.height)
-                {
-                    for (int i = shot.width * (shot.height / 5); i < shot.width * shot.height; i++)
-                    {
-                        NcColor a = reference.pixels[i], b = shot.pixels[i];
-                        if (a.r + a.g + a.b > b.r + b.g + b.b + 18)
-                            darker++;
-                    }
-                }
-                bool pass = darker > 50 && darker < shot.width * shot.height / 4;
-                printf("EX29 %s: %d darker pixels %s\n", name, darker, pass ? "PASS" : "FAIL");
-                failed |= !pass;
-                nc_unload_image(shot);
-            }
+                failed |= !check_shadow(name, reference);
             else
-                printf("EX29 %s pass unavailable\n", name);
+                printf("%s pass unavailable\n", name);
         }
         if (frame == 5)
         {

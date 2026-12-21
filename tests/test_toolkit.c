@@ -200,6 +200,42 @@ static void scene_checks(void)
     nc_draw_model(bot,nc_vec3(0,-1,0),1,NC_WHITE);
     nc_end_mode3d();
     nc_end_drawing();
+
+    // Reuse the atlas after a transparent 2D draw. If the shadow pass
+    // leaves unit 2 active, the caster samples this stale alpha and vanishes.
+    NcTexture clear = solid_texture(NC_COLOR(255,255,255,0));
+    NcCamera3D top = {{0,6,0},{0,0,0},{0,0,-1},45,NC_CAMERA_PERSPECTIVE};
+    dir = nc_vec3(0,-1,0);
+    nc_begin_drawing();
+    nc_clear(NC_BLACK);
+    nc_draw_texture(clear,0,0,NC_WHITE);
+    nc_begin_mode3d(top);
+    nc_set_light(0,nc_make_directional_light(dir,NC_WHITE));
+    nc_set_ambient_light(NC_COLOR(32,32,32,255));
+    if (nc_begin_cascaded_shadow_pass(dir,top.target,6,&top,3))
+    {
+        do {
+            nc_draw_mesh(cube,nc_mat4_translate(0,1,0),(NcTexture){0},NC_WHITE);
+        } while (nc_next_shadow_cascade());
+        nc_end_shadow_pass(.9f);
+    }
+    // Draw only the receiver, so a dark center cannot be the cube itself.
+    nc_draw_plane(top.target,(NcVec2){10,10},NC_WHITE);
+    nc_end_mode3d();
+    NcImage shadow = nc_load_image_from_screen();
+    bool solid = shadow.pixels && shadow.width >= 32 && shadow.height >= 32;
+    if (solid)
+    {
+        int center = (shadow.height/2)*shadow.width + shadow.width/2;
+        int lit_red = shadow.pixels[center + shadow.width/3].r;
+        for (int y = -5; y <= 5; ++y)
+            for (int x = -5; x <= 5; ++x)
+                solid &= shadow.pixels[center + y*shadow.width + x].r + 80 < lit_red;
+    }
+    check(solid,"opaque caster produces a solid shadow after transparent HUD");
+    nc_unload_image(shadow);
+    nc_end_drawing();
+    nc_unload_texture(clear);
     nc_unload_texture(normals);
     nc_unload_texture(white);
     nc_unload_render_texture(rt);

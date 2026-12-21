@@ -58,6 +58,15 @@ explicitly so FDGP games can migrate in small steps.
   unloaded or never loaded instead of dereferencing freed memory. PCM loads
   also reject absurd channel counts and allocation-size overflow, and the
   sound decoder rejects a zero-channel or overflowing length.
+- **Example rendering and startup.** OpenGL shadow casters now sample
+  their own material instead of stale HUD alpha. OpenGL and native renderers
+  share camera-relative cascade fitting. Examples 30 and 31 present the HUD
+  and scene together and no longer read depth maps every frame. Example 26
+  uses the same animated pose for the shadow and visible geometry.
+- **IQM and mesh LOD.** Example 33 loads both parts of a standard IQM v2
+  model. Example 34 selects all three detail levels. Both paths release
+  their mesh ownership records. Desktop builds package example assets so
+  examples 21, 33, 36 and 37 also work outside the project root.
 - **Blank frame after any shadow pass on real GPUs.** The depth-only
   shadow framebuffer never switched the color draw buffer away from
   GL_BACK (an incomplete FBO on real drivers without a color

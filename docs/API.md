@@ -743,7 +743,9 @@ depth atlas, each fitted to a slice of the camera's view depth; the scene
 records once per cascade between the begin and `nc_end_shadow_pass`,
 advancing tiles with `nc_next_shadow_cascade()`. Cascade transitions are
 hard (no blend), and splits = 1 is exactly the single-cascade pass.
-Example 31 demonstrates the shared GL and native cascade interface. Spot and point
+Example 31 demonstrates the shared GL and native cascade interface. Use
+`+`/`-` to change the split count and `R` to print per-tile coverage without
+forcing a GPU readback every frame. Spot and point
 variants record a perspective depth map: `nc_begin_spot_shadow_pass(
 position, direction, angle, range)` for the cone and
 `nc_begin_point_shadow_pass(position, face, range)` for one face of a
@@ -778,12 +780,13 @@ source arrays by grid clustering (cell size = the bounds' largest extent
 times factor, vertices snapped to cell centers, duplicates welded,
 degenerate triangles dropped). `nc_lod_pick(high, low, camera, center,
 near, far)` selects between two levels by camera distance. Example 34
-decimates a 48-segment sphere to three levels (2401 / 200 / 11 verts).
+chains two picks to switch a 48-segment sphere between high, medium and
+low detail at distances of 8 and 18 world units.
 
 IQM (Inter-Quake Model) v2 files load through `nc_load_model` (`.iqm`):
 one engine mesh per IQM mesh, position/UV/normal arrays onto the vertex
-layout, base pose (skin data is read but animated playback is
-glTF-only). Example 33 loads a two-mesh file. Example 36 imports static Model 3D geometry alongside animated glTF.
+layout, base pose only (animated playback is glTF-only). Example 33 loads
+a tetrahedron and a plate from one file. Example 36 imports static Model 3D geometry alongside animated glTF.
 
 ## Images
 

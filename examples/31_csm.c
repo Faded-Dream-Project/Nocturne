@@ -1,55 +1,36 @@
-/*
-    31_csm.c - cascaded shadow maps for the directional sun.
-
-    Four pillars at increasing distance from the camera; the shadow map
-    is one atlas of four cascades, each fitted to a slice of the view
-    depth (nearest cascade covers ~1/8 of the camera distance, the last
-    covers everything). Every cascade records once per frame between
-    nc_begin_cascaded_shadow_pass and nc_end_shadow_pass, advancing with
-    nc_next_shadow_cascade. +/- change the split count (1..4; 1 is the
-    classic single cascade). The readout prints the split extents and
-    the atlas readback (via nc_read_shadow_depth) - per-tile occluder
-    coverage shows each cascade recording its own slice. Hard (unblended)
-    cascade transitions: visible as subtle seams on large occluders.
-    ESC quits.
-*/
-
+// Cascaded sun shadows. +/- changes the split count, R repeats the atlas
+// readback. Record one set of casters per tile, then draw the lit scene.
 #include "nocturne.h"
+#include "shadow_check.h"
 
-#include <math.h>
-#include <stdio.h>
 #include <stdlib.h>
 
 static void report_atlas(int splits)
 {
-    // The atlas is (size * splits) wide and size tall; tiles are column
-    // slices. Sample each tile on a grid to keep the read small.
     int size = nc_shadow_map_size();
-    int wide = size * splits;
     if (size <= 0)
         return;
-    float *depth = malloc(sizeof(float) * wide * size);
-    if (depth == NULL)
-        return;
-    int got = nc_read_shadow_depth(depth, wide * size);
-    if (got < wide * size)
+    int width = size * splits;
+    float *depth = malloc(sizeof(float) * width * size);
+    if (!depth || nc_read_shadow_depth(depth, width * size) != width * size)
     {
+        printf("EX31: atlas readback unavailable\n");
         free(depth);
         return;
     }
-    int step = size > 256 ? size / 256 : 1; // sample stride within a tile
-    for (int s = 0; s < splits; s++)
+    int step = size > 256 ? size / 256 : 1;
+    for (int s = 0; s < splits; ++s)
     {
         int occluded = 0, samples = 0;
         float lo = 1;
         for (int y = 0; y < size; y += step)
             for (int x = 0; x < size; x += step)
             {
-                float d = depth[y * wide + s * size + x];
+                float d = depth[y * width + s * size + x];
                 occluded += d < 0.999f;
                 if (d < lo)
                     lo = d;
-                samples++;
+                ++samples;
             }
         printf("cascade %d: %6d / %6d sampled texels occluded, min depth %.3f\n",
                s, occluded, samples, lo);
@@ -57,107 +38,82 @@ static void report_atlas(int splits)
     free(depth);
 }
 
+static void draw_pillars(NcMesh pillar)
+{
+    // Stagger the bases in view depth; keep the near pillar short enough
+    // to see its top and its entire shadow without hiding the far pillars.
+    static const NcVec3 bases[] = {{-6, 0, -8}, {-1.6f, 0, -1}, {1, 0, 5}, {1.6f, 0, 10.5f}};
+    static const float heights[] = {4, 3.6f, 2.8f, 1.8f};
+    for (int i = 0; i < 4; ++i)
+    {
+        float h = heights[i];
+        NcMat4 position = nc_mat4_translate(bases[i].x, h * 0.5f, bases[i].z);
+        NcMat4 scale = nc_mat4_scale(h * 0.16f, h, h * 0.16f);
+        nc_draw_mesh(pillar, nc_mat4_multiply(position, scale), (NcTexture){0}, NC_WHITE);
+    }
+}
+
 int main(void)
 {
     if (!nc_open_window(800, 520, "Nocturne: cascaded shadows"))
         return 1;
     nc_set_target_fps(60);
+    NcMesh pillar = nc_gen_mesh_cylinder(24);
+    NcCamera3D camera = {{0, 3.2f, 14}, {0, -1, 0}, {0, 1, 0}, 58, NC_CAMERA_PERSPECTIVE};
+    NcVec3 sun = {-0.75f, -1, -0.3f};
+    nc_set_light(0, nc_make_directional_light(sun, NC_COLOR(255, 255, 250, 255)));
+    nc_set_ambient_light(NC_COLOR(55, 55, 65, 255));
 
-    NcMesh pillar = nc_gen_mesh_cylinder(12);
-    NcCamera3D camera;
-    camera.position = nc_vec3(0, 3, 14);
-    camera.target = nc_vec3(0, 0, 0);
-    camera.up = nc_vec3(0, 1, 0);
-    camera.fov_y = 45;
-    camera.projection = NC_CAMERA_PERSPECTIVE;
-    NcLight sun = nc_make_directional_light(nc_vec3(-0.5f, -1, -0.3f),
-                                            NC_COLOR(255, 255, 250, 255));
-    nc_set_light(0, sun);
-
-    NcMat4 pillars[4];
-    for (int i = 0; i < 4; i++)
-    {
-        // Keep the closest pillar within the camera's first depth split.
-        NcMat4 position = i == 3 ? nc_mat4_translate(1.2f, 2, 11) :
-                                  nc_mat4_translate(-6 + i * 4, 2, -6 + i * 5);
-        pillars[i] = nc_mat4_multiply(position, nc_mat4_scale(.6f, 4, .6f));
-    }
-    int splits = 4;
+    int splits = 4, frame = 0;
+    bool report = true, failed = false;
+    NcImage reference = {0};
     while (!nc_window_should_close())
     {
         nc_begin_drawing();
+        if (frame < 5)
+            ++frame;
+        int previous = splits;
+        if (splits < 4 && (nc_key_pressed(NC_KEY_KP_ADD) || nc_key_pressed(NC_KEY_EQUAL)))
+            ++splits;
+        if (splits > 1 && (nc_key_pressed(NC_KEY_KP_SUBTRACT) || nc_key_pressed(NC_KEY_MINUS)))
+            --splits;
+        report |= previous != splits || nc_key_pressed(NC_KEY_R);
         nc_clear(NC_NOCTURNE);
-        if (nc_key_pressed(NC_KEY_KP_ADD) || nc_key_pressed(NC_KEY_EQUAL))
-            splits = splits < 4 ? splits + 1 : 4;
-        if (nc_key_pressed(NC_KEY_KP_SUBTRACT) || nc_key_pressed(NC_KEY_MINUS))
-            splits = splits > 1 ? splits - 1 : 1;
-
         nc_begin_mode3d(camera);
-        nc_set_ambient_light(NC_COLOR(55, 55, 65, 255));
-
-        // Record the cascades: each records all pillars.
-        bool open = nc_begin_cascaded_shadow_pass(nc_vec3(-0.5f, -1, -0.3f),
-                                                  nc_vec3(0, 0, 0), 16.0f, &camera, splits);
+        bool open = frame > 3 && nc_begin_cascaded_shadow_pass(sun, nc_vec3(0, 0, 0), 16, &camera, splits);
         if (open)
         {
             do
             {
-                for (int i = 0; i < 4; i++)
-                    nc_draw_mesh(pillar, pillars[i], (NcTexture){0}, NC_WHITE);
+                draw_pillars(pillar);
             } while (nc_next_shadow_cascade());
             nc_end_shadow_pass(0.9f);
-            report_atlas(splits);
+            // Reading a four-tile atlas transfers up to 64 MiB from the GPU.
+            if (report)
+                report_atlas(splits);
+            report = false;
         }
-
-        nc_draw_plane((NcVec3){ 0, 0, 0 }, (NcVec2){ 48, 48 }, NC_COLOR(120, 120, 126, 255));
-        nc_draw_grid(16, 2.0f);
-        for (int i = 0; i < 4; i++)
-            nc_draw_mesh(pillar, pillars[i], (NcTexture){0}, NC_WHITE);
+        nc_draw_plane((NcVec3){0}, (NcVec2){30, 30}, NC_COLOR(150, 150, 158, 255));
+        draw_pillars(pillar);
         nc_end_mode3d();
-
-        {            // Skip the first frame: the post-swap readback of frame one
-            // can still return cleared buffers on some drivers (the
-            // first-frame readback quirk example 35 documents).
-            static int frame = 0;
-            if (++frame > 2)
-            {
-            nc_end_drawing();
-            NcImage s = nc_load_image_from_screen();
-            NcColor *px = (NcColor *)s.pixels;
-            // Darkest ground pixel in a band around the pillar bases =
-            // a cast shadow; the bottom-right floor near the camera is lit.
-            int best = -1, bx = 0, by = 0;
-            for (int y = (int)(s.height * 0.45f); y < (int)(s.height * 0.75f); y += 2)
-                for (int x = (int)(s.width * 0.2f); x < (int)(s.width * 0.8f); x += 2)
-                {
-                    NcColor p = px[y * s.width + x];
-                    if (p.a < 200 || p.r > 160)
-                        continue; // skip pillars/HUD: gray floor only
-                    int sum = p.r + p.g + p.b;
-                    if (best < 0 || sum < best)
-                        best = sum, bx = x, by = y;
-                }
-            NcColor dark = px[by * s.width + bx];
-            NcColor lite = px[(s.height - 4) * s.width + s.width - (int)(s.width * 0.10f)];
-            bool pass = (dark.r + dark.g + dark.b) < (lite.r + lite.g + lite.b) - 18;
-            printf("EX31 shadow=(%d,%d,%d)@(%d,%d) lit=(%d,%d,%d) %s\n",
-                   dark.r, dark.g, dark.b, bx, by, lite.r, lite.g, lite.b,
-                   pass ? "PASS" : "FAIL");
-            nc_unload_image(s);
-            nc_begin_drawing();
-            nc_draw_text(20, 68, NC_ORANGE, "see console: CSM shadow check per frame");
-            }
-        }
-
-        nc_draw_text(20, 20, NC_WHITE, "cascades: %d  (+/- changes, 1 = single cascade)", splits);
-        nc_draw_text(20, 44, NC_LIME, "four pillars, near to far; ESC quits");
+        nc_draw_text(20, 20, NC_WHITE, "cascades: %d   +/- change splits   R report atlas   ESC quit", splits);
+        if (frame > 3 && !open)
+            nc_draw_text(20, 44, NC_ORANGE, "Shadow pass unavailable");
         nc_end_drawing();
 
+        if (frame == 3)
+            reference = nc_load_image_from_screen();
+        if (frame == 4)
+        {
+            failed = open && !check_shadow("EX31 cascades", reference);
+            nc_unload_image(reference);
+            reference = (NcImage){0};
+        }
         if (nc_key_pressed(NC_KEY_ESCAPE))
             break;
     }
-
+    nc_unload_image(reference);
     nc_unload_mesh(pillar);
     nc_close_window();
-    return 0;
+    return failed ? 1 : 0;
 }

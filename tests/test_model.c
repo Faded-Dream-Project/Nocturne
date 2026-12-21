@@ -257,6 +257,11 @@ int main(void)
         check(!nc_upload_mesh(quad_verts, 4, quad_indices, 4).vbo, "non-multiple-of-3 indices");
         unsigned int bad[6] = { 0, 1, 2, 0, 2, 99 };
         check(!nc_upload_mesh(quad_verts, 4, bad, 6).vbo, "out-of-range index rejected");
+        check(!nc_mesh_decimate(quad_verts, 4, bad, 6, 0.25f).vbo, "invalid LOD index rejected");
+        NcMesh lod = nc_mesh_decimate(quad_verts, 4, quad_indices, 6, 0.25f);
+        check(lod.vbo && lod.index_count == 6 && lod.bounds.min.y == 0 && lod.bounds.max.y == 0 &&
+              lod.bounds.min.x == -1 && lod.bounds.max.x == 1, "LOD grid preserves centered plane");
+        nc_unload_mesh(lod);
 
         NcMesh mesh = nc_upload_mesh(quad_verts, 4, quad_indices, 6);
         check(mesh.vbo != 0 && mesh.ibo != 0, "mesh uploads");
@@ -504,6 +509,11 @@ int main(void)
 
     // --- shipped example assets stay loadable ---
     {
+        NcModel iqm = nc_load_model("examples/assets/test.iqm");
+        check(iqm.mesh_count == 2 && iqm.meshes[0].vertex_count == 4 &&
+              iqm.meshes[0].index_count == 12 && iqm.meshes[1].vertex_count == 4 &&
+              iqm.meshes[1].index_count == 6, "IQM loads both tetrahedron and plate");
+        nc_unload_model(iqm);
         NcModel quad = nc_load_model("examples/assets/quad_strip.gltf");
         check(quad.mesh_count == 1 && nc_get_model_animation_count(quad) == 1,
               "examples/assets/quad_strip.gltf loads");

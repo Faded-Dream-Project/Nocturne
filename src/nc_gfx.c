@@ -481,6 +481,32 @@ NcVec2 nc_screen_to_world2d(NcCamera2D camera, NcVec2 screen)
     return world;
 }
 
+// Use the same camera-depth intervals for atlas recording and sampling on
+// every backend. Near tiles follow the view; the last covers the full scene.
+void nc__shadow_cascades(NcVec3 direction, NcVec3 center, float extent, const NcCamera3D *camera,
+                         int splits, NcMat4 views[4], float ends[4])
+{
+    NcVec3 dir = nc_vec3_normalize(direction);
+    NcVec3 up = fabsf(dir.y) > 0.99f ? nc_vec3(0, 0, 1) : nc_vec3(0, 1, 0);
+    NcVec3 forward = nc_vec3_normalize(nc_vec3_sub(camera->target, camera->position));
+    float distance = nc_vec3_length(nc_vec3_sub(camera->position, center));
+    float far_z = fmaxf(distance + extent, 1);
+    float near_z = 0;
+    for (int i = 0; i < splits; ++i)
+    {
+        float end = far_z * powf((float)(i + 1) / splits, 1.5f);
+        float radius = fminf(extent, fmaxf(0.25f, end));
+        NcVec3 focus = i == splits - 1 ? center :
+            nc_vec3_add(camera->position, nc_vec3_scale(forward, (near_z + end) * 0.5f));
+        NcVec3 eye = nc_vec3_sub(focus, nc_vec3_scale(dir, radius * 2));
+        NcMat4 view = nc_mat4_look_at(eye, focus, up);
+        NcMat4 proj = nc_mat4_ortho(-radius, radius, -radius, radius, 0.1f, radius * 4);
+        views[i] = nc_mat4_multiply(proj, view);
+        ends[i] = end;
+        near_z = end;
+    }
+}
+
 NcMat4 nc__projection3d(NcCamera3D camera, float aspect)
 {
     NcMat4 proj;

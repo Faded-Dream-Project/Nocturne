@@ -1,12 +1,13 @@
 // A textured animated glTF robot, a pair of Model 3D fins and a shadow receiver.
 #include "nocturne.h"
+#include "example_assets.h"
 
-int main(void)
+int main(EXAMPLE_ARGS)
 {
     if (!nc_open_window(900, 600, "Nocturne / Orbit"))
         return 1;
-    NcModel bot = nc_load_model("examples/assets/orbit.gltf");
-    NcModel fin = nc_load_model("examples/assets/fin.a3d");
+    NcModel bot = nc_load_model(EXAMPLE_ASSET("orbit.gltf"));
+    NcModel fin = nc_load_model(EXAMPLE_ASSET("fin.a3d"));
     NcMesh floor_mesh = nc_gen_mesh_plane(1);
     NcRenderTexture scene = nc_load_render_texture(900,600);
     NcModelPlayer player = {0};

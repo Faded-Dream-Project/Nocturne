@@ -8,6 +8,7 @@
 */
 
 #include "nocturne.h"
+#include "example_assets.h"
 
 #include <stdio.h>
 
@@ -18,7 +19,7 @@ static void step(const char *what)
     printf("  %s\n", what);
 }
 
-int main(void)
+int main(EXAMPLE_ARGS)
 {
     if (!nc_open_window(400, 300, "Nocturne: handles"))
         return 1;
@@ -28,7 +29,7 @@ int main(void)
     printf("== generation-counter handles ==\n");
 
     // Model: load -> unload -> stale unload + stale draw.
-    NcModel model = nc_load_model("examples/assets/pyramid.obj");
+    NcModel model = nc_load_model(EXAMPLE_ASSET("pyramid.obj"));
     step(model.mesh_count == 2 ? "model loaded (2 material groups)" : "model FAILED to load");
     nc_unload_model(model);
     step("model unloaded");
@@ -50,7 +51,6 @@ int main(void)
     nc_unload_mesh(mesh);
     stale_events++;
     step("stale mesh unload logged a warning");
-    mesh.vbo = mesh.vbo; // keep the dead id visible for the draw attempt
     nc_draw_mesh(mesh, nc_mat4_identity(), (NcTexture){0}, NC_WHITE);
     stale_events++;
     step("stale mesh draw logged a warning");

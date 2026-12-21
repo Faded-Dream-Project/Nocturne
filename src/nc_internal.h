@@ -131,6 +131,8 @@ void nc__glfw_joystick_callback(int jid, int event);
 
 // Select a context before creating the window, then initialize the renderer.
 NcMat4 nc__projection3d(NcCamera3D camera, float aspect);
+void nc__shadow_cascades(NcVec3 direction, NcVec3 center, float extent, const NcCamera3D *camera,
+                         int splits, NcMat4 views[4], float ends[4]);
 #ifdef NC_GPU
 void nc__gpu_present(void);
 NcShader nc__gpu_shader(const char *vs, size_t vn, const char *fs, size_t fn);

@@ -158,9 +158,20 @@ endif()
 # --- Examples ---
 if(NOCTURNE_BUILD_EXAMPLES)
     file(GLOB NC_EXAMPLES ${CMAKE_SOURCE_DIR}/examples/*.c)
+    set(NC_EXAMPLE_DIR "${CMAKE_BINARY_DIR}/examples")
+    if(CMAKE_CONFIGURATION_TYPES)
+        string(APPEND NC_EXAMPLE_DIR "/$<CONFIG>")
+    endif()
+    add_custom_target(nc_example_assets
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_SOURCE_DIR}/examples/assets" "${NC_EXAMPLE_DIR}/assets"
+        VERBATIM)
     foreach(example ${NC_EXAMPLES})
         get_filename_component(name ${example} NAME_WE)
         add_executable(${name} ${example})
+        if(name MATCHES "^(21|33|36|37)_")
+            add_dependencies(${name} nc_example_assets)
+        endif()
         target_link_libraries(${name} PRIVATE nocturne)
         set_target_properties(${name} PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/examples)

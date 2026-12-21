@@ -1171,14 +1171,6 @@ static void native_set_ibl(NcCubemap environment, float strength)
 // Light-space orthographic view-projection for the shadow pass (same
 // framing as the GL path: eye two extents behind the center, 0.1..4*e
 // depth range). The shader normalizes clip to 0..1 itself, so no bias.
-static NcMat4 shadow_viewproj(NcVec3 direction, NcVec3 center, float extents)
-{
-    NcVec3 dir = nc_vec3_normalize(direction);
-    NcVec3 eye = nc_vec3_sub(center, nc_vec3_scale(dir, extents * 2.0f));
-    NcMat4 view = nc_mat4_look_at(eye, center, fabsf(dir.y) > .99f ? nc_vec3(0,0,1) : nc_vec3(0,1,0));
-    NcMat4 proj = nc_mat4_ortho(-extents, extents, -extents, extents, 0.1f, extents * 4.0f);
-    return nc_mat4_multiply(proj, view);
-}
 static bool create_shadow_pass(bool skin)
 {
     gpu.shadow_shader[skin] = sg_make_shader(skin ? shadow_skinned_shader_desc(sg_query_backend()) :
@@ -1294,20 +1286,7 @@ static bool native_begin_cascaded_shadow_pass(NcVec3 dir, NcVec3 center, float e
     if (!camera || !valid_shadow_vectors(center,dir) || !isfinite(extent) || extent <= 0 ||
         !start_shadow(splits,NC_LIGHT_DIRECTIONAL,center,nc_vec3_normalize(dir)))
         return false;
-    NcVec3 f = nc_vec3_normalize(nc_vec3_sub(camera->target,camera->position));
-    float distance = nc_vec3_length(nc_vec3_sub(camera->position,center));
-    float far_z = fmaxf(distance + extent, 1);
-    float near_z = 0;
-    for (int i = 0; i < splits; i++)
-    {
-        float end = far_z * powf((float)(i+1)/splits,1.5f);
-        float radius = splits == 1 ? extent : fminf(extent, fmaxf(.25f,end));
-        NcVec3 focus = splits == 1 || i == splits-1 ? center :
-            nc_vec3_add(camera->position,nc_vec3_scale(f,(near_z+end)*.5f));
-        gpu.light_view[i] = shadow_viewproj(dir,focus,radius);
-        gpu.cascade_ends[i] = end;
-        near_z = end;
-    }
+    nc__shadow_cascades(dir, center, extent, camera, splits, gpu.light_view, gpu.cascade_ends);
     return true;
 }
 
