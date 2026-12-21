@@ -1,239 +1,319 @@
-/*
-    nc_gamepad.c - gamepad input
-
-    GLFW maps controllers to a standard gamepad layout using its built-in
-    database, so the same NcGamepadButton/NcGamepadAxis values work across
-    pads. State is polled once per frame next to keyboard/mouse; connect and
-    disconnect events arrive through a user callback.
-*/
-
+// Mapped gamepads. Poll live and replay samples through the same edge and
+// player-slot bookkeeping. Backend handles never enter recordings.
 #include "nc_internal.h"
-
+#include <math.h>
 #include <stdio.h>
-#include <string.h>
-
-#define NC_MAX_GAMEPADS 16
-
-typedef struct NcGamepadState {
-    bool connected;
-    char name[128];
-    bool buttons_current[NC_PAD_BUTTON_COUNT];
-    bool buttons_previous[NC_PAD_BUTTON_COUNT];
-    float axes[NC_PAD_AXIS_COUNT];
-} NcGamepadState;
-
-static NcGamepadState nc__pads[NC_MAX_GAMEPADS];
-static NcGamepadCallback nc__pad_callback = NULL;
-static float nc__pad_deadzone = 0.15f;
-
-#ifndef NC_NATIVE
-// NcGamepadButton -> GLFW button id (same order by design; kept explicit
-// so a reorder on either side is caught here).
-static const int nc__pad_button_glfw[NC_PAD_BUTTON_COUNT] = {
-    [NC_PAD_BUTTON_A] = GLFW_GAMEPAD_BUTTON_A,
-    [NC_PAD_BUTTON_B] = GLFW_GAMEPAD_BUTTON_B,
-    [NC_PAD_BUTTON_X] = GLFW_GAMEPAD_BUTTON_X,
-    [NC_PAD_BUTTON_Y] = GLFW_GAMEPAD_BUTTON_Y,
-    [NC_PAD_BUTTON_LEFT_SHOULDER] = GLFW_GAMEPAD_BUTTON_LEFT_BUMPER,
-    [NC_PAD_BUTTON_RIGHT_SHOULDER] = GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER,
-    [NC_PAD_BUTTON_BACK] = GLFW_GAMEPAD_BUTTON_BACK,
-    [NC_PAD_BUTTON_START] = GLFW_GAMEPAD_BUTTON_START,
-    [NC_PAD_BUTTON_GUIDE] = GLFW_GAMEPAD_BUTTON_GUIDE,
-    [NC_PAD_BUTTON_LEFT_THUMB] = GLFW_GAMEPAD_BUTTON_LEFT_THUMB,
-    [NC_PAD_BUTTON_RIGHT_THUMB] = GLFW_GAMEPAD_BUTTON_RIGHT_THUMB,
-    [NC_PAD_BUTTON_UP] = GLFW_GAMEPAD_BUTTON_DPAD_UP,
-    [NC_PAD_BUTTON_RIGHT] = GLFW_GAMEPAD_BUTTON_DPAD_RIGHT,
-    [NC_PAD_BUTTON_DOWN] = GLFW_GAMEPAD_BUTTON_DPAD_DOWN,
-    [NC_PAD_BUTTON_LEFT] = GLFW_GAMEPAD_BUTTON_DPAD_LEFT,
-};
-
-// NcGamepadAxis -> GLFW axis id.
-static const int nc__pad_axis_glfw[NC_PAD_AXIS_COUNT] = {
-    [NC_PAD_AXIS_LEFT_X] = GLFW_GAMEPAD_AXIS_LEFT_X,
-    [NC_PAD_AXIS_LEFT_Y] = GLFW_GAMEPAD_AXIS_LEFT_Y,
-    [NC_PAD_AXIS_RIGHT_X] = GLFW_GAMEPAD_AXIS_RIGHT_X,
-    [NC_PAD_AXIS_RIGHT_Y] = GLFW_GAMEPAD_AXIS_RIGHT_Y,
-    [NC_PAD_AXIS_TRIGGER_LEFT] = GLFW_GAMEPAD_AXIS_LEFT_TRIGGER,
-    [NC_PAD_AXIS_TRIGGER_RIGHT] = GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER,
-};
-
-// GLFW joystick callback: arrival and removal, delivered inside
-// nc_begin_drawing()'s event poll.
-void nc__glfw_joystick_callback(int jid, int event)
-{
-    if (jid < 0 || jid >= NC_MAX_GAMEPADS)
-        return;
-
-    if (event == GLFW_CONNECTED)
-    {
-        // The pad becomes usable during the next poll_input.
-        nc__pads[jid].connected = true;
-        if (nc__pad_callback)
-            nc__pad_callback(jid, true);
-    }
-    else
-    {
-        bool was = nc__pads[jid].connected;
-        memset(&nc__pads[jid], 0, sizeof(NcGamepadState));
-        if (nc__pad_callback && was)
-            nc__pad_callback(jid, false);
-    }
-}
-
-// Poll every pad; called from nc__poll_input.
-void nc__poll_gamepads(void)
-{
-    // Same edge rule as keyboard/mouse in nc__poll_input(): commit the
-    // previous state at the start of the frame so button edges remain
-    // readable for the whole frame, after nc_end_drawing included.
-    for (int i = 0; i < NC_MAX_GAMEPADS; i++)
-        for (int b = 0; b < NC_PAD_BUTTON_COUNT; b++)
-            nc__pads[i].buttons_previous[b] = nc__pads[i].buttons_current[b];
-
-    for (int i = 0; i < NC_MAX_GAMEPADS; i++)
-    {
-        NcGamepadState *pad = &nc__pads[i];
-
-        if (!glfwJoystickPresent(i))
-        {
-            if (pad->connected)
-            {
-                memset(pad, 0, sizeof(NcGamepadState));
-                if (nc__pad_callback)
-                    nc__pad_callback(i, false);
-            }
-            continue;
-        }
-
-        GLFWgamepadstate gs;
-        if (!glfwGetGamepadState(i, &gs))
-        {
-            // Connected joystick without a known gamepad mapping: keep the
-            // connection visible (name works), inputs idle.
-            if (!pad->connected)
-            {
-                pad->connected = true;
-                const char *name = glfwGetJoystickName(i);
-                snprintf(pad->name, sizeof(pad->name), "%s",
-                         name ? name : "gamepad");
-                if (nc__pad_callback)
-                    nc__pad_callback(i, true);
-            }
-            memset(pad->axes, 0, sizeof(pad->axes));
-            for (int b = 0; b < NC_PAD_BUTTON_COUNT; b++)
-                pad->buttons_current[b] = false;
-            continue;
-        }
-
-        if (!pad->connected)
-        {
-            pad->connected = true;
-            const char *name = glfwGetGamepadName(i);
-            snprintf(pad->name, sizeof(pad->name), "%s",
-                     name ? name : "gamepad");
-            if (nc__pad_callback)
-                nc__pad_callback(i, true);
-        }
-
-        for (int b = 0; b < NC_PAD_BUTTON_COUNT; b++)
-            pad->buttons_current[b] = gs.buttons[nc__pad_button_glfw[b]] == GLFW_PRESS;
-
-        for (int a = 0; a < NC_PAD_AXIS_COUNT; a++)
-        {
-            float value = gs.axes[nc__pad_axis_glfw[a]];
-
-            if (a == NC_PAD_AXIS_TRIGGER_LEFT || a == NC_PAD_AXIS_TRIGGER_RIGHT)
-            {
-                // GLFW reports triggers in -1..1 (rest = -1); expose 0..1.
-                value = (value + 1.0f) * 0.5f;
-                if (value < 0.0f)
-                    value = 0.0f;
-            }
-            else
-            {
-                // Deadzone on sticks: values inside the circle read as 0.
-                float mag = value < 0.0f ? -value : value;
-                if (mag < nc__pad_deadzone)
-                    value = 0.0f;
-            }
-            pad->axes[a] = value;
-        }
-    }
-}
-
+#ifdef NC_SDL3
+#include <SDL3/SDL.h>
 #endif
 
-//----------------------------------------------------------------------------------
-// Public API
-//----------------------------------------------------------------------------------
+typedef struct NcPad {
+    NcPadSample now, previous;
+    char name[128];
+#ifdef NC_SDL3
+    SDL_Gamepad *device;
+    SDL_JoystickID id;
+#endif
+} NcPad;
 
-void nc_set_gamepad_connect_callback(NcGamepadCallback callback)
+static NcPad nc__pads[NC_MAX_GAMEPADS];
+static int nc__players[NC_MAX_GAMEPADS]; // stored index + 1, zero means free
+static NcGamepadCallback nc__pad_callback;
+static float nc__pad_deadzone = 0.15f;
+static bool nc__pad_replay;
+#ifdef NC_SDL3
+static bool nc__sdl_pads;
+#endif
+
+static bool nc__valid_pad(int i) { return (unsigned)i < NC_MAX_GAMEPADS; }
+
+void nc__gamepads_init(void)
 {
-    nc__pad_callback = callback;
+#ifdef NC_SDL3
+    nc__sdl_pads = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+#endif
 }
 
-bool nc_gamepad_connected(int gamepad)
+void nc__gamepads_shutdown(void)
 {
-    if (gamepad < 0 || gamepad >= NC_MAX_GAMEPADS)
-        return false;
-    return nc__pads[gamepad].connected;
+#ifdef NC_SDL3
+    if (nc__sdl_pads)
+    {
+        for (int i = 0; i < NC_MAX_GAMEPADS; ++i)
+            if (nc__pads[i].device)
+                SDL_CloseGamepad(nc__pads[i].device);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+        nc__sdl_pads = false;
+    }
+#endif
+    memset(nc__pads, 0, sizeof nc__pads);
+    memset(nc__players, 0, sizeof nc__players);
+    nc__pad_replay = false;
+    nc__pad_callback = NULL;
+    nc__pad_deadzone = 0.15f;
 }
 
-const char *nc_gamepad_name(int gamepad)
+#ifdef NC_SDL3
+static void nc__discover_pads(void)
 {
-    if (gamepad < 0 || gamepad >= NC_MAX_GAMEPADS || !nc__pads[gamepad].connected)
+    // SDL instance IDs are not contiguous. Retain the same slot for each
+    // device until removal, even when an earlier controller disconnects.
+    SDL_PumpEvents();
+    SDL_UpdateGamepads();
+    int count = 0;
+    SDL_JoystickID *ids = SDL_GetGamepads(&count);
+    for (int j = 0; j < count; ++j)
+    {
+        int free_slot = -1;
+        bool known = false;
+        for (int i = 0; i < NC_MAX_GAMEPADS; ++i)
+        {
+            if (nc__pads[i].id == ids[j])
+                known = true;
+            if (!nc__pads[i].device && free_slot < 0)
+                free_slot = i;
+        }
+        if (known || free_slot < 0)
+            continue;
+        NcPad *pad = &nc__pads[free_slot];
+        pad->device = SDL_OpenGamepad(ids[j]);
+        if (pad->device)
+        {
+            pad->id = ids[j];
+            if (SDL_GamepadHasSensor(pad->device, SDL_SENSOR_GYRO))
+                SDL_SetGamepadSensorEnabled(pad->device, SDL_SENSOR_GYRO, true);
+        }
+    }
+    SDL_free(ids);
+    SDL_FlushEvents(SDL_EVENT_GAMEPAD_AXIS_MOTION, SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED);
+    SDL_FlushEvents(SDL_EVENT_JOYSTICK_AXIS_MOTION, SDL_EVENT_JOYSTICK_UPDATE_COMPLETE);
+}
+
+static const char *nc__sample_sdl_pad(NcPad *pad)
+{
+    static const SDL_GamepadButton buttons[] = {
+        SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST,
+        SDL_GAMEPAD_BUTTON_NORTH, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,
+        SDL_GAMEPAD_BUTTON_BACK, SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_GUIDE,
+        SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK, SDL_GAMEPAD_BUTTON_DPAD_UP,
+        SDL_GAMEPAD_BUTTON_DPAD_RIGHT, SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT
+    };
+    if (!pad->device)
         return NULL;
-    return nc__pads[gamepad].name;
+    if (!SDL_GamepadConnected(pad->device))
+    {
+        SDL_CloseGamepad(pad->device);
+        pad->device = NULL;
+        pad->id = 0;
+        return NULL;
+    }
+    pad->now.connected = true;
+    for (int i = 0; i < NC_PAD_BUTTON_COUNT; ++i)
+        pad->now.buttons[i] = SDL_GetGamepadButton(pad->device, buttons[i]);
+    for (int i = 0; i < NC_PAD_AXIS_COUNT; ++i)
+    {
+        int value = SDL_GetGamepadAxis(pad->device, (SDL_GamepadAxis)i);
+        pad->now.axes[i] = value / (value < 0 ? 32768.0f : 32767.0f);
+    }
+    return SDL_GetGamepadName(pad->device);
+}
+#endif
+
+#ifndef NC_NATIVE
+static const char *nc__sample_glfw_pad(int index, NcPadSample *sample)
+{
+    if (!glfwJoystickPresent(index))
+        return NULL;
+    sample->connected = true;
+    GLFWgamepadstate state;
+    if (!glfwGetGamepadState(index, &state))
+        return glfwGetJoystickName(index);
+    // NcGamepadButton and NcGamepadAxis follow GLFW's standard ordering.
+    for (int i = 0; i < NC_PAD_BUTTON_COUNT; ++i)
+        sample->buttons[i] = state.buttons[i] == GLFW_PRESS;
+    for (int i = 0; i < NC_PAD_AXIS_COUNT; ++i)
+        sample->axes[i] = i >= NC_PAD_AXIS_TRIGGER_LEFT ? (state.axes[i] + 1) * 0.5f : state.axes[i];
+    return glfwGetGamepadName(index);
+}
+#endif
+
+void nc__poll_gamepads(const NcPadSample *play, NcPadSample *record, bool reset)
+{
+    nc__pad_replay = play != NULL;
+#ifdef NC_SDL3
+    if (!play && nc__sdl_pads)
+        nc__discover_pads();
+#endif
+    if (reset)
+        memset(nc__players, 0, sizeof nc__players);
+    for (int i = 0; i < NC_MAX_GAMEPADS; ++i)
+    {
+        NcPad *pad = &nc__pads[i];
+        pad->previous = reset ? (NcPadSample){0} : pad->now;
+        pad->now = (NcPadSample){0};
+        const char *name = NULL;
+        if (play)
+        {
+            if (play[i].connected)
+                pad->now = play[i];
+            name = "Replay";
+        }
+#ifdef NC_SDL3
+        else if (nc__sdl_pads)
+            name = nc__sample_sdl_pad(pad);
+#endif
+#ifndef NC_NATIVE
+        else
+            name = nc__sample_glfw_pad(i, &pad->now);
+#endif
+        if (!play)
+            for (int a = 0; a < NC_PAD_AXIS_COUNT; ++a)
+            {
+                float v = pad->now.axes[a];
+                bool stick = a < NC_PAD_AXIS_TRIGGER_LEFT;
+                pad->now.axes[a] = !isfinite(v) || (stick && fabsf(v) < nc__pad_deadzone) ? 0 :
+                                   nc_clamp(v, stick ? -1 : 0, 1);
+            }
+        if (record)
+            record[i] = pad->now;
+        if (pad->now.connected)
+            snprintf(pad->name, sizeof pad->name, "%s", name ? name : "gamepad");
+    }
+    // Free disconnected players before assigning any newcomers.
+    for (int i = 0; i < NC_MAX_GAMEPADS; ++i)
+        if (nc__players[i] && !nc_gamepad_connected(nc__players[i] - 1))
+            nc__players[i] = 0;
+    for (int i = 0; i < NC_MAX_GAMEPADS; ++i)
+    {
+        NcPad *pad = &nc__pads[i];
+        if (pad->now.connected == pad->previous.connected)
+            continue;
+        if (pad->now.connected)
+            for (int p = 0; p < NC_MAX_GAMEPADS; ++p)
+                if (!nc__players[p])
+                {
+                    nc__players[p] = i + 1;
+                    break;
+                }
+        if (nc__pad_callback)
+            nc__pad_callback(i, pad->now.connected);
+    }
 }
 
-bool nc_gamepad_button_down(int gamepad, NcGamepadButton button)
+bool nc_update_gamepad_mappings(const char *text)
 {
-    if (gamepad < 0 || gamepad >= NC_MAX_GAMEPADS)
+    if (!nc.ready || !text || !*text)
         return false;
-    if (button < 0 || button >= NC_PAD_BUTTON_COUNT)
-        return false;
-    return nc__pads[gamepad].buttons_current[button];
+#ifdef NC_SDL3
+    if (nc__sdl_pads)
+    {
+        SDL_IOStream *io = SDL_IOFromConstMem(text, strlen(text));
+        return io && SDL_AddGamepadMappingsFromIO(io, true) >= 0;
+    }
+#endif
+#if !defined(NC_NATIVE) && !defined(__EMSCRIPTEN__)
+    return glfwUpdateGamepadMappings(text) == GLFW_TRUE;
+#else
+    return false;
+#endif
 }
 
-bool nc_gamepad_button_up(int gamepad, NcGamepadButton button)
+void nc_set_gamepad_connect_callback(NcGamepadCallback callback) { nc__pad_callback = callback; }
+bool nc_gamepad_connected(int i) { return nc__valid_pad(i) && nc__pads[i].now.connected; }
+const char *nc_gamepad_name(int i) { return nc_gamepad_connected(i) ? nc__pads[i].name : NULL; }
+
+bool nc_gamepad_button_down(int i, NcGamepadButton b)
 {
-    return !nc_gamepad_button_down(gamepad, button);
+    return nc_gamepad_connected(i) && (unsigned)b < NC_PAD_BUTTON_COUNT && nc__pads[i].now.buttons[b];
 }
 
-bool nc_gamepad_button_pressed(int gamepad, NcGamepadButton button)
+bool nc_gamepad_button_up(int i, NcGamepadButton b) { return !nc_gamepad_button_down(i,b); }
+
+bool nc_gamepad_button_pressed(int i, NcGamepadButton b)
 {
-    if (gamepad < 0 || gamepad >= NC_MAX_GAMEPADS)
-        return false;
-    if (button < 0 || button >= NC_PAD_BUTTON_COUNT)
-        return false;
-    return nc__pads[gamepad].buttons_current[button] &&
-           !nc__pads[gamepad].buttons_previous[button];
+    return nc_gamepad_button_down(i,b) && !nc__pads[i].previous.buttons[b];
 }
 
-bool nc_gamepad_button_released(int gamepad, NcGamepadButton button)
+bool nc_gamepad_button_released(int i, NcGamepadButton b)
 {
-    if (gamepad < 0 || gamepad >= NC_MAX_GAMEPADS)
-        return false;
-    if (button < 0 || button >= NC_PAD_BUTTON_COUNT)
-        return false;
-    return !nc__pads[gamepad].buttons_current[button] &&
-           nc__pads[gamepad].buttons_previous[button];
+    return nc__valid_pad(i) && (unsigned)b < NC_PAD_BUTTON_COUNT &&
+           nc__pads[i].previous.buttons[b] && !nc_gamepad_button_down(i,b);
 }
 
-float nc_gamepad_axis(int gamepad, NcGamepadAxis axis)
+float nc_gamepad_axis(int i, NcGamepadAxis axis)
 {
-    if (gamepad < 0 || gamepad >= NC_MAX_GAMEPADS)
-        return 0.0f;
-    if (axis < 0 || axis >= NC_PAD_AXIS_COUNT)
-        return 0.0f;
-    return nc__pads[gamepad].axes[axis];
+    return nc_gamepad_connected(i) && (unsigned)axis < NC_PAD_AXIS_COUNT ? nc__pads[i].now.axes[axis] : 0;
 }
 
-void nc_set_gamepad_deadzone(float deadzone)
+void nc_set_gamepad_deadzone(float value)
 {
-    if (deadzone < 0.0f)
-        deadzone = 0.0f;
-    if (deadzone > 0.5f)
-        deadzone = 0.5f;
-    nc__pad_deadzone = deadzone;
+    if (isfinite(value))
+        nc__pad_deadzone = nc_clamp(value, 0, 0.5f);
+}
+
+int nc_gamepad_count(void)
+{
+    int count = 0;
+    for (int i = 0; i < NC_MAX_GAMEPADS; ++i)
+        count += nc_gamepad_connected(i);
+    return count;
+}
+
+int nc_player_gamepad(int player)
+{
+    return nc__valid_pad(player) ? nc__players[player] - 1 : -1;
+}
+
+bool nc_assign_gamepad(int player, int gamepad)
+{
+    if (!nc__valid_pad(player) || (gamepad != -1 && !nc_gamepad_connected(gamepad)))
+        return false;
+    for (int i = 0; i < NC_MAX_GAMEPADS; ++i)
+        if (nc__players[i] == gamepad + 1)
+            nc__players[i] = 0;
+    nc__players[player] = gamepad + 1;
+    return true;
+}
+
+bool nc_gamepad_rumble(int i, float low, float high, unsigned ms)
+{
+#ifdef NC_SDL3
+    if (!nc__pad_replay && nc_gamepad_connected(i) && nc__pads[i].device &&
+        low >= 0 && low <= 1 && high >= 0 && high <= 1)
+        return SDL_RumbleGamepad(nc__pads[i].device, (Uint16)(low*65535), (Uint16)(high*65535), ms);
+#else
+    (void)i; (void)low; (void)high; (void)ms;
+#endif
+    return false;
+}
+
+bool nc_gamepad_gyro(int i, NcVec3 *out)
+{
+    if (!out)
+        return false;
+    *out = (NcVec3){0};
+#ifdef NC_SDL3
+    float v[3];
+    if (!nc__pad_replay && nc_gamepad_connected(i) && nc__pads[i].device &&
+        SDL_GetGamepadSensorData(nc__pads[i].device, SDL_SENSOR_GYRO, v, 3))
+    {
+        *out = nc_vec3(v[0],v[1],v[2]);
+        return true;
+    }
+#else
+    (void)i;
+#endif
+    return false;
+}
+
+int nc_gamepad_battery(int i)
+{
+    int percent = -1;
+#ifdef NC_SDL3
+    if (!nc__pad_replay && nc_gamepad_connected(i) && nc__pads[i].device)
+        SDL_GetGamepadPowerInfo(nc__pads[i].device, &percent);
+#else
+    (void)i;
+#endif
+    return percent;
 }

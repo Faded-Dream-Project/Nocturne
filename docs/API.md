@@ -155,6 +155,103 @@ if (nc_key_pressed(NC_KEY_SPACE)) fire();
 float move = nc_gamepad_axis(0, NC_PAD_AXIS_LEFT_X);
 ```
 
+### Actions and gestures
+
+Bind once after opening the window. Read the result after `nc_begin_drawing()`
+on each frame. [Example 39](../examples/39_input.c) combines keyboard,
+controller and touch, then replays the same inputs.
+
+```c
+nc_bind_action("jump", (NcBinding){NC_BIND_KEY, NC_KEY_SPACE, 0});
+nc_bind_action("jump", (NcBinding){NC_BIND_BUTTON, NC_PAD_BUTTON_A, -1});
+nc_bind_action("jump", (NcBinding){NC_BIND_GESTURE, NC_GESTURE_TAP, 0});
+nc_bind_action("move", (NcBinding){NC_BIND_AXIS, NC_PAD_AXIS_LEFT_X, 0});
+
+// Inside the frame
+if (nc_action_pressed("jump")) jump();
+float velocity = 200.0f * nc_action_value("move");
+```
+
+The strongest magnitude wins. Switching between held bindings keeps the
+action down without another press. The threshold is 0.5. Use
+`NC_BIND_AXIS_POSITIVE` or `NC_BIND_AXIS_NEGATIVE` for one direction,
+`NC_BIND_MOUSE` for a mouse button and gamepad index -1 for any pad.
+There are 64 actions with up to eight bindings each. Names accept up to
+63 UTF-8 bytes without whitespace. Inspect bindings with
+`nc_action_binding(name, index, &binding)`. To rebind, call
+`nc_unbind_action(name)` and add the replacement bindings.
+`nc_save_actions(path)` writes a versioned text file. A failed
+`nc_load_actions(path)` leaves the active map intact.
+
+Use `nc_get_touch_count()` and `nc_get_touch(i, &touch)` on mobile,
+Windows and X11 with XInput 2.2. Follow `touch.id` across frames.
+The first contact drives the left mouse button. The left mouse button
+also works for one-finger gestures without a touchscreen.
+
+`nc_gesture(kind)` reports taps and swipes on release. A tap lasts at
+most 300 ms with less than 8 pixels of travel. Drag begins at 8 pixels.
+A swipe covers at least 40 pixels within 500 ms. For two contacts,
+`nc_get_gestures()` reports their midpoint, change in separation in
+logical pixels and clockwise rotation in radians since the last frame.
+
+### Desktop text, files and cursor
+
+`nc_text_input()` returns up to 511 bytes of committed UTF-8 for this
+frame, including IME commits delivered by the window backend. Use key
+queries for editing commands. `nc_ime_preedit()` exposes ongoing Win32
+composition and returns an empty string on other main-window backends.
+Read or write UTF-8 with `nc_get_clipboard_text()` and
+`nc_set_clipboard_text(text)`. Copy clipboard data before changing it.
+Read up to 16 dropped paths with `nc_dropped_file_count()` and
+`nc_dropped_file(i)`. Copy paths and text before the next frame.
+
+Use `nc_capture_mouse(true, nc_raw_mouse_supported())` for camera control,
+read `nc_get_mouse_delta()` each frame and release with
+`nc_capture_mouse(false, false)`. Capture restores the chosen visibility
+on release. `nc_set_custom_cursor(image, hot_x, hot_y)` copies RGBA pixels.
+Pass `(NcImage){0}, 0, 0` to restore the default cursor.
+
+### Recording and replay
+
+Allocate an array such as `static NcInputFrame tape[300]`. Start with
+`nc_record_input(tape, 300)`. Call `nc_stop_input()` to finish early or
+let the buffer fill. Save `nc_input_frame_count()` before starting
+`nc_replay_input(tape, count)`. Keep the array alive until the operation
+ends. Each call to `nc_begin_drawing()` consumes one frame. Check
+`nc_input_replaying()` **before** that call to identify the final playback
+frame. Its snapshot remains readable after automatic stop.
+
+Playback starts with released buttons and applies the current action map.
+It restores keys, pointer, wheel, touches, committed text, controller
+buttons and axes, and gesture timing. Window events and tools stay live.
+File drops, clipboard contents, device feedback and game time are outside
+the recording. Use a fixed simulation step for repeatable gameplay.
+
+### Controllers and optional tool windows
+
+The default desktop build uses GLFW's bundled controller mappings.
+Pass SDL-style database text to `nc_update_gamepad_mappings(text)`.
+`nc_gamepad_count()` counts connected pads. Their indices can have gaps.
+Use `nc_player_gamepad(player)` for a stable assignment until disconnect,
+or `nc_assign_gamepad(player, index)` to move a pad. Use -1 to clear a slot.
+
+With SDL 3.2 or newer installed, build with `make SDL3=1 linux` or
+`cmake -S . -B build/sdl3 -DNOCTURNE_SDL3=ON` followed by
+`cmake --build build/sdl3`. This enables the SDL controller driver and
+secondary windows. `nc_gamepad_rumble(i, low, high, ms)` accepts strengths
+from 0 to 1. `nc_gamepad_gyro(i, &rate)` reports radians per second.
+Unsupported operations return false and unknown battery levels return
+-1 from `nc_gamepad_battery(i)`.
+
+Open a tool with `nc_open_tool_window(320, 200, "Inspector")` after opening
+the main window. An ID of zero indicates failure or missing SDL support.
+On the main thread, read `nc_tool_input(tool, &state)` after the main
+input poll for size, focus, pointer, text and IME composition. Present
+an RGBA image with `nc_present_tool_window(tool, image)`. The image scales
+to the tool surface and remains yours to unload. When
+`state.close_requested` is set, call `nc_close_tool_window(tool)`.
+Closing the main window releases all remaining tools.
+
 ## 2D drawing
 
 For a stencil mask, call `nc_clear_stencil()` on the window and check

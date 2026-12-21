@@ -39,6 +39,12 @@
 #include "src/nc_image.c"
 #include "src/nc_input.c"
 #include "src/nc_math.c"
+// Win32 headers in preceding modules define legacy memory-model macros
+// that collide with the LOD distance parameters in nc_mesh.c.
+#ifdef _WIN32
+#undef near
+#undef far
+#endif
 #include "src/nc_mesh.c"
 #include "src/nc_m3d.c"
 #include "src/nc_effects.c"
@@ -52,6 +58,7 @@
 #include "src/nc_scene.c"
 #include "src/nc_shader.c"
 #include "src/nc_texture.c"
+#include "src/nc_tools.c"
 #include "src/nc_tween.c"
 #include "src/nc_webg.c" // web only: no-op on desktop platforms
 #include "src/nc_voxel.c"

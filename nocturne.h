@@ -1201,9 +1201,106 @@ bool nc_gamepad_button_released(int gamepad, NcGamepadButton button);
 // triggers 0..1.
 float nc_gamepad_axis(int gamepad, NcGamepadAxis axis);
 
+// Add SDL-style mappings (one per line). Player slots are assigned in
+// connection order, can be reassigned, and are freed on disconnect.
+#define NC_MAX_GAMEPADS 16
+bool nc_update_gamepad_mappings(const char *mappings);
+int nc_gamepad_count(void);
+int nc_player_gamepad(int player); // -1 when unassigned
+bool nc_assign_gamepad(int player, int gamepad); // -1 clears a player
+// Optional SDL3 driver: unsupported devices return false or -1.
+bool nc_gamepad_rumble(int gamepad, float low, float high, unsigned milliseconds);
+bool nc_gamepad_gyro(int gamepad, NcVec3 *radians_per_second);
+int nc_gamepad_battery(int gamepad); // percentage, -1 if unknown
+
 // Deadzone applied to stick axes; 0.15 by default. Values inside the
 // deadzone report as 0.
 void nc_set_gamepad_deadzone(float deadzone);
+
+// Desktop input. Committed UTF-8 (including IME commits) and copied drop
+// paths are valid through the current frame. The clipboard is platform-owned.
+const char *nc_text_input(void);
+const char *nc_ime_preedit(void); // empty when managed entirely by the OS
+const char *nc_get_clipboard_text(void);
+bool nc_set_clipboard_text(const char *utf8);
+int nc_dropped_file_count(void);
+const char *nc_dropped_file(int index);
+NcVec2 nc_get_mouse_delta(void);
+bool nc_capture_mouse(bool captured, bool raw); // raw requires capture
+bool nc_raw_mouse_supported(void);
+bool nc_set_custom_cursor(NcImage image, int hot_x, int hot_y); // empty image resets
+
+typedef enum NcGesture {
+    NC_GESTURE_TAP, NC_GESTURE_DRAG, NC_GESTURE_SWIPE,
+    NC_GESTURE_PINCH, NC_GESTURE_ROTATE, NC_GESTURE_COUNT
+} NcGesture;
+
+typedef struct NcGestures {
+    bool active[NC_GESTURE_COUNT];
+    NcVec2 position, delta, travel; // logical pixels
+    float pinch, rotation; // change in span (pixels) and clockwise radians
+} NcGestures;
+NcGestures nc_get_gestures(void);
+bool nc_gesture(NcGesture gesture);
+
+// Named actions combine up to eight bindings. Axis directions select one
+// half of a stick. A gamepad index of -1 accepts any connected controller.
+typedef enum NcBindingType {
+    NC_BIND_KEY, NC_BIND_MOUSE, NC_BIND_BUTTON, NC_BIND_AXIS,
+    NC_BIND_AXIS_POSITIVE, NC_BIND_AXIS_NEGATIVE, NC_BIND_GESTURE
+} NcBindingType;
+typedef struct NcBinding {
+    NcBindingType type;
+    int code; // NcKey, NcMouseButton, NcGamepadButton, NcGamepadAxis or NcGesture
+    int gamepad;
+} NcBinding;
+bool nc_bind_action(const char *name, NcBinding binding);
+bool nc_unbind_action(const char *name); // remove all bindings for name
+bool nc_action_binding(const char *name, int index, NcBinding *out);
+float nc_action_value(const char *name); // strongest input, signed for NC_BIND_AXIS
+bool nc_action_down(const char *name); // magnitude >= 0.5
+bool nc_action_pressed(const char *name);
+bool nc_action_released(const char *name);
+bool nc_save_actions(const char *path);
+bool nc_load_actions(const char *path); // replace only after validating the whole file
+
+// In-memory recording. The caller owns the array until stopped or finished.
+// One snapshot per nc_begin_drawing; zero-initialized frames can also be
+// supplied by tests. No clipboard, file paths or system/window commands.
+typedef struct NcPadSample {
+    bool connected, buttons[NC_PAD_BUTTON_COUNT];
+    float axes[NC_PAD_AXIS_COUNT];
+} NcPadSample;
+typedef struct NcInputFrame {
+    bool keys[NC_KEY_COUNT], buttons[NC_MOUSE_BUTTON_COUNT];
+    NcVec2 mouse, delta, wheel;
+    int touch_count;
+    NcTouch touches[NC_MAX_TOUCHES];
+    NcPadSample pads[NC_MAX_GAMEPADS];
+    char text[512];
+    float seconds; // gesture clock, not the game's frame timer
+} NcInputFrame;
+bool nc_record_input(NcInputFrame *frames, int capacity);
+bool nc_replay_input(const NcInputFrame *frames, int count);
+int nc_input_frame_count(void); // recorded or played since start, retained at stop
+bool nc_input_recording(void);
+bool nc_input_replaying(void);
+void nc_stop_input(void);
+
+// Optional SDL3 tool windows. A tool presents a caller-owned RGBA image;
+// it does not switch the main renderer or redirect the main input queries.
+typedef struct NcToolWindow { unsigned id; } NcToolWindow;
+typedef struct NcToolInput {
+    int width, height;
+    bool close_requested, focused;
+    NcVec2 mouse, wheel;
+    bool buttons[NC_MOUSE_BUTTON_COUNT];
+    char text[512], preedit[512];
+} NcToolInput;
+NcToolWindow nc_open_tool_window(int width, int height, const char *title);
+bool nc_tool_input(NcToolWindow window, NcToolInput *out);
+bool nc_present_tool_window(NcToolWindow window, NcImage image);
+void nc_close_tool_window(NcToolWindow window);
 
 //----------------------------------------------------------------------------------
 // 3D: camera

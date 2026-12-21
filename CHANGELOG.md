@@ -12,6 +12,13 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Added
 
+- **[Input and windowing](docs/API.md#input).** Named actions with saved
+  bindings, gestures, Windows and X11 touch, UTF-8 text, IME commits,
+  clipboard, file drops, cursor capture, raw motion and custom cursors.
+  Example 39 records and replays input. Gamepads support mapping updates
+  and player assignments. Optional SDL3 adds rumble, gyro, battery status
+  and independent tool windows.
+
 - **Playback and capture.** Optional native XM/MOD and Opus decoders,
   procedural stereo streams, mono microphone callbacks, device selection,
   hotplug polling and configurable sample rate and period size.

@@ -104,6 +104,10 @@ void nc__log_raw(NcLogLevel level, const char *fmt, va_list args);
 // Poll all input devices and refresh frame edge states. Called by
 // nc_begin_drawing().
 void nc__poll_input(void);
+void nc__input_init(void);
+void nc__input_shutdown(void);
+void nc__poll_tools(void);
+void nc__tools_shutdown(void);
 
 // GLFW->NcKey translation table.
 int nc__key_from_glfw(int glfw_key);
@@ -116,14 +120,9 @@ void nc__glfw_error_callback(int code, const char *description);
 // nc_gamepad.c
 //----------------------------------------------------------------------------------
 
-// Poll all gamepads; called from nc__poll_input.
-void nc__poll_gamepads(void);
-
-// End-of-frame edge bookkeeping (like keyboard/mouse); called from
-// nc_end_drawing.
-
-// GLFW joystick connect/disconnect callback.
-void nc__glfw_joystick_callback(int jid, int event);
+void nc__gamepads_init(void);
+void nc__gamepads_shutdown(void);
+void nc__poll_gamepads(const NcPadSample *play, NcPadSample *record, bool reset);
 
 //----------------------------------------------------------------------------------
 // nc_gl.c

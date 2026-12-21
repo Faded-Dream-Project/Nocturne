@@ -10,7 +10,7 @@ CUSTOM_BUILD := $(strip $(PLATFORM) $(BUILD) $(AMALG))
 PLATFORM ?= $(HOST)
 GRAPHICS ?= default
 PROFILE := $(if $(filter-out default,$(GRAPHICS)),/$(GRAPHICS))
-BUILD ?= build/$(PLATFORM)$(PROFILE)$(if $(filter 1,$(PANGO)),/pango)$(if $(filter 1,$(AMALG)),/amalg)
+BUILD ?= build/$(PLATFORM)$(PROFILE)$(if $(filter 1,$(PANGO)),/pango)$(if $(filter 1,$(SDL3)),/sdl3)$(if $(filter 1,$(AMALG)),/amalg)
 OBJ := $(BUILD)/objects
 Q := $(if $(filter 1,$(V)),,@)
 
@@ -83,6 +83,11 @@ endif
 
 # Nocturne's own code: strict C99, all warnings.
 NC_FLAGS   = -std=c99 -Wall -Wextra -Wshadow -O2 -I. -Ithird_party/glfw/include -Ithird_party/stb -Ithird_party/miniaudio
+
+ifeq ($(SDL3),1)
+NC_FLAGS += -DNC_SDL3 $(shell pkg-config --cflags sdl3)
+LIBS += $(shell pkg-config --libs sdl3)
+endif
 
 ifeq ($(PANGO),1)
 NC_FLAGS += -DNC_PANGO $(shell pkg-config --cflags pangocairo)
@@ -164,7 +169,7 @@ TEST_BIN := $(TEST_SRC:tests/%.c=$(BUILD)/tests/%$(EXE))
 
 all: lib examples
 ifeq ($(PLATFORM),linux)
-ifeq ($(CUSTOM_BUILD)$(filter 1,$(PANGO))$(GRAPHICS),default)
+ifeq ($(CUSTOM_BUILD)$(filter 1,$(PANGO) $(SDL3))$(GRAPHICS),default)
 ifneq ($(shell command -v $(CROSS)-gcc 2>/dev/null),)
 all: windows
 else

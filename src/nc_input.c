@@ -6,6 +6,13 @@
 */
 
 #include "nc_internal.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "nc_desktop.inc"
+#include "nc_controls.inc"
+#include "nc_replay.inc"
 
 // NcKey -> GLFW keycode. NC_KEY_NONE maps to -1 (unknown).
 static const int nc__glfw_key_for[NC_KEY_COUNT] = {
@@ -127,14 +134,36 @@ int nc__key_from_glfw(int glfw_key)
     return NC_KEY_NONE;
 }
 
+void nc__input_init(void)
+{
+    nc__desktop_init();
+    nc__gamepads_init();
+}
+
+void nc__input_shutdown(void)
+{
+    nc__tools_shutdown();
+    nc__gamepads_shutdown();
+    nc__desktop_shutdown();
+    memset(&nc__tape, 0, sizeof nc__tape);
+    memset(nc__actions, 0, sizeof nc__actions);
+    nc__gestures = (NcGestures){0};
+    nc__track = (NcContactTracker){0};
+}
+
 void nc__poll_input(void)
 {
     if (!nc.ready)
         return;
 
+    NcVec2 previous = nc_get_mouse_position();
 #ifndef NC_NATIVE
     glfwPollEvents();
 #endif
+#if defined(NC_DESKTOP_INPUT) && defined(__linux__)
+    nc__x11_touch_poll();
+#endif
+    nc__poll_tools();
 
     // "Previous" is the state the game last saw - the previous frame's
     // poll - and it is committed HERE, at the start of the frame. This
@@ -147,10 +176,9 @@ void nc__poll_input(void)
         nc.mouse_previous[i] = nc.mouse_current[i];
 
 #ifdef NC_NATIVE
+    memset(nc.mouse_current, 0, sizeof nc.mouse_current);
     nc__native_input();
 #else
-    nc__poll_gamepads();
-
     // Keyboard: ask the platform for the logical state of every key.
     for (int i = 0; i < NC_KEY_COUNT; i++)
     {
@@ -183,6 +211,7 @@ void nc__poll_input(void)
     nc.wheel_frame_x = nc.wheel_accum_x;
     nc.wheel_accum_y = 0.0f;
     nc.wheel_accum_x = 0.0f;
+    nc__finish_input(previous);
 }
 
 void nc__glfw_scroll_callback(GLFWwindow *window, double xoffset, double yoffset)
@@ -240,6 +269,7 @@ NcVec2 nc_get_mouse_position(void)
 
 void nc_set_mouse_position(float x, float y)
 {
+    nc__reset_delta = true;
 #ifdef NC_NATIVE
     if (nc.ready)
         nc__native_pointer(x, y, nc.mouse_current[NC_MOUSE_BUTTON_LEFT]);
@@ -254,7 +284,8 @@ void nc_show_cursor(bool visible)
 #ifdef NC_NATIVE
     (void)visible;
 #else
-    if (nc.ready)
+    nc__hidden = !visible;
+    if (nc.ready && !nc__captured)
         glfwSetInputMode(nc.window, GLFW_CURSOR, visible ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_HIDDEN);
 #endif
 }
@@ -297,14 +328,14 @@ bool nc_mouse_button_released(NcMouseButton button)
 
 int nc_get_touch_count(void)
 {
-    return nc.ready ? nc.touch_count : 0;
+    return nc.ready ? nc__tape.touch_count : 0;
 }
 
 bool nc_get_touch(int index, NcTouch *out)
 {
     if (!out || index < 0 || index >= nc_get_touch_count())
         return false;
-    *out = nc.touches[index];
+    *out = nc__tape.touches[index];
     return true;
 }
 

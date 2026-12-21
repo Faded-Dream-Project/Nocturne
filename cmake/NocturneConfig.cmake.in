@@ -12,6 +12,9 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
+if(@NOCTURNE_SDL3@)
+    find_dependency(SDL3 3.2 CONFIG)
+endif()
 if(@NOCTURNE_PANGO@)
     find_dependency(PkgConfig)
     pkg_check_modules(PANGO REQUIRED IMPORTED_TARGET pangocairo>=1.38)

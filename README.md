@@ -1,7 +1,7 @@
 # Nocturne
 Nocturne is a simple, easy-to-use C library for making 2D and 3D games, part of the Faded Dream Project.
 
-It wants to feel like a small toolbox, not a framework: one window, one main
+It wants to feel like a small toolbox, not a framework: one main window, one main
 loop, plain C99, and a naming scheme you can guess without looking it up.
 
 [![CI](https://github.com/Faded-Dream-Project/Nocturne/actions/workflows/ci.yml/badge.svg)](https://github.com/Faded-Dream-Project/Nocturne/actions/workflows/ci.yml)
@@ -19,6 +19,8 @@ Nocturne is under active development in phases (the full plan is the
 | 4 | GL/GLES/WebGL2, Vulkan, Metal, D3D11, shaders, render targets, instancing and render stats | **validation pending** |
 | 5 | Animated glTF, OBJ, IQM, M3D, PBR, shadows, SSAO, scene graphs and sprite lighting | **implemented** |
 | 6 | Tiled maps, particles, Unicode, SDF/MSDF fonts, rich text and optional shaping | **implemented** |
+| 7 | Audio playback, capture, spatial sound and mixer effects | **implemented** |
+| 8 | [Input](docs/API.md#input), gestures, actions, replay and optional SDL3 tool windows | **implemented** |
 
 Display and touchscreen input work on a physical Android device with the
 debug APK. The [roadmap](docs/roadmap.md) tracks remaining checks for
@@ -355,6 +357,7 @@ containers and old hardware (see `docs/API.md`).
 | [36 Orbit](examples/36_orbit.c) | animated glTF robot, M3D fins, PBR lighting, shadows and SSAO |
 | [37 Island](examples/37_island.c) | animated Tiled layers, collisions, normal-mapped sprite and multilingual text |
 | [38 Mixer](examples/38_mixer.c) | [Audio](docs/API.md#audio) buses, 3D voice, filters, pitch shift, delay, reverb, custom loops and peak meters |
+| [39 Input](examples/39_input.c) | record and replay mouse, touch, keyboard and gamepad actions |
 
 Enable optional system font shaping and emoji with `make PANGO=1 linux` or
 `cmake -S . -B build/shaped -DNOCTURNE_PANGO=ON`. This requires pkg-config,
@@ -371,7 +374,8 @@ nocturne.h          single public header (the whole API)
 src/                library implementation, one module per file
   nc_core.c         lifecycle, main loop, timing, logging
   nc_window.c       window properties
-  nc_input.c        keyboard/mouse state
+  nc_input.c        input snapshots, actions, gestures and replay
+  nc_tools.c        optional SDL3 tool windows
   nc_gamepad.c      gamepad state
   nc_post.c         fullscreen post-processing shaders
   nc_gfx.c          renderer dispatch and shared drawing helpers

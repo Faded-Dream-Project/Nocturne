@@ -154,7 +154,6 @@ bool nc_open_window_ex(int width, int height, const char *title, unsigned int fl
 
     glfwSetFramebufferSizeCallback(window, nc__framebuffer_size_callback);
     glfwSetWindowSizeCallback(window, nc__window_size_callback);
-    glfwSetJoystickCallback(nc__glfw_joystick_callback);
     glfwSetScrollCallback(window, nc__glfw_scroll_callback); // wheel deltas
 
 #ifndef NC_GPU
@@ -205,6 +204,7 @@ bool nc_open_window_ex(int width, int height, const char *title, unsigned int fl
     nc.mouse_y = 0.0f;
 
     nc.ready = true;
+    nc__input_init();
     if (flags & NC_FLAG_FULLSCREEN)
         nc_set_window_fullscreen(true, 0);
     nc_log(NC_LOG_INFO, "window %dx%d ready (Nocturne v%s)", nc.window_width, nc.window_height, NC_VERSION_STRING);
@@ -217,6 +217,7 @@ void nc_close_window(void)
         return;
 
     nc__jobs_shutdown(); // join workers before anything they might touch
+    nc__input_shutdown();
     nc__effects_shutdown();
     nc__gfx_shutdown();
 

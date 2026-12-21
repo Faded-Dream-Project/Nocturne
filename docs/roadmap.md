@@ -166,17 +166,19 @@ See the [audio guide](API.md#audio) and [example 38](../examples/38_mixer.c). Li
 
 ---
 
-## Phase 8 — Input and windowing
+## Phase 8 — Input and windowing (done)
 
 - [x] Mobile multitouch with stable contact IDs and primary touch mapped to the left mouse button.
-- [ ] Gesture recognition (tap, drag, pinch, swipe, rotate) and desktop touchscreen input.
-- [ ] Text input with UTF-8, IME support, clipboard, drag-and-drop files.
-- [ ] **Action mapping layer:** bind named actions to keys, buttons, axes and gestures, with runtime rebinding and save/load (`nc_action_pressed("jump")`).
-- [ ] **Gamepad mapping database** (SDL-style), rumble/haptics, gyro, battery, multi-controller local multiplayer helpers.
+- [x] Gesture recognition (tap, drag, pinch, swipe, rotate) and desktop touchscreen input.
+- [x] Text input with UTF-8, IME support, clipboard, drag-and-drop files.
+- [x] **Action mapping layer:** bind named actions to keys, buttons, axes and gestures, with runtime rebinding and save/load (`nc_action_pressed("jump")`).
+- [x] **Gamepad mapping database** (SDL-style), rumble/haptics, gyro, battery, multi-controller local multiplayer helpers.
 - [x] Cursor visibility and positioning through `nc_show_cursor` and `nc_set_mouse_position`.
-- [ ] Captured or relative cursor mode, custom cursors and raw mouse motion.
-- [ ] Input recording/replay (also used for automated tests).
-- [ ] Multiple windows (tools/editors) as an optional feature.
+- [x] Captured or relative cursor mode, custom cursors and raw mouse motion.
+- [x] Input recording/replay (also used for automated tests).
+- [x] Multiple windows (tools/editors) as an optional feature.
+
+See the [input guide](API.md#input) and [example 39](../examples/39_input.c). Desktop touch uses Win32 or XInput 2.2 on X11. Advanced controller features and secondary windows require SDL 3.2 or newer.
 
 ---
 
