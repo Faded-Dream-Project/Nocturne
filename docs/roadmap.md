@@ -10,7 +10,7 @@ The repository contains 40 examples, ten core test programs and an optional phys
 
 These decide which features get built and how.
 
-1. **Plain C99, one public header (`nocturne.h`), naming `nc_` / `Nc` / `NC_`.** Never break this. It is the main thing Nocturne has that raylib doesn't: a guessable API with no footguns.
+1. **Plain C99, one public header (`nocturne.h`), naming `nc_` / `Nc` / `NC_`.** Keep the core build independent of C++. Use other languages only for required platform integration or unavoidable tooling, as described in the [language policy](../CONTRIBUTING.md#language-policy).
 2. **Safe by default.** Every function tolerates invalid handles and calls before init (already true). New features keep that rule.
 3. **Every feature ships with an example, a doc entry and tests.** Rendering is verified by pixel readback and audio by state machines (already in place). The test suite is the lead over raylib, so it keeps growing.
 4. **Minimal dependencies, all vendored.** Adding a dependency needs a written reason in `third_party/README.md`.

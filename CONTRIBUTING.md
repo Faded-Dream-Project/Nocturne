@@ -6,6 +6,15 @@ roadmap — plain C99, one public header, safe by default, every feature
 ships with an example, a doc entry and tests. If a change breaks one of
 those, it will not be merged no matter how good it looks.
 
+## Language policy
+
+Write the core library, public API, examples and tests in plain C99.
+Use another language only when a platform or tool requires it. Keep each
+exception isolated and explain why it is needed in the pull request.
+For example, the Apple hosts use Objective-C to call native APIs, and
+the optional iOS ANGLE build uses the C++ linker for ANGLE. The core
+must build without a C++ compiler.
+
 ## Getting started
 
 ```sh

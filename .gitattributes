@@ -1,0 +1,10 @@
+# Nocturne's headers and implementation fragments are C99.
+nocturne.h linguist-language=C
+src/*.h linguist-language=C
+src/*.inc linguist-language=C
+examples/*.h linguist-language=C
+tests/*.h linguist-language=C
+platform/**/*.h linguist-language=C
+
+# Keep upstream code separate from Nocturne's language statistics.
+third_party/** linguist-vendored
