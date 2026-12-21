@@ -2,7 +2,7 @@
 
 **Mission:** Nocturne becomes the engine behind every Faded Dream Games Project (FDGP) game, and the best small C game library available: smaller, faster, safer, better tested and better documented than raylib, on every platform FDGP ships to.
 
-The repository contains 38 examples and eight test programs. Checked items describe code or tooling present in the repository. Hardware validation, CI results and release milestones are tracked separately. The counts under Phase 1 describe the original foundation milestone.
+The repository contains 40 examples, ten core test programs and an optional physics test. Checked items describe code or tooling present in the repository. Hardware validation, CI results and release milestones are tracked separately. The counts under Phase 1 describe the original foundation milestone.
 
 ---
 
@@ -182,12 +182,14 @@ See the [input guide](API.md#input) and [example 39](../examples/39_input.c). De
 
 ---
 
-## Phase 9 — Collision and physics
+## Phase 9 — Collision and physics (done)
 
-- [ ] 2D and 3D collision tests: point/rect/circle/box/sphere/capsule/triangle, ray and sweep queries.
-- [ ] Spatial structures: uniform grid, quadtree, BVH, with query APIs.
-- [ ] Mesh raycasts, picking, navigation helpers (A*, grid pathfinding, optional navmesh).
-- [ ] **Optional physics module** (separate target, not forced on users): 2D rigid bodies first, 3D later.
+- [x] 2D and 3D collision tests: point/rect/circle/box/sphere/capsule/triangle, ray and sweep queries.
+- [x] Spatial structures: uniform grid, quadtree, BVH, with query APIs.
+- [x] Mesh raycasts, picking, navigation helpers (A*, grid pathfinding, optional navmesh).
+- [x] **Optional physics module** (separate target, not forced on users): 2D rigid bodies first, 3D later.
+
+See the [collision guide](API.md#collision-and-navigation) and [example 40](../examples/40_navigation.c). Physics currently covers rotating disks and static rectangles. 3D rigid bodies remain future work.
 
 ---
 
@@ -195,7 +197,7 @@ See the [input guide](API.md#input) and [example 39](../examples/39_input.c). De
 
 This is where Nocturne goes past a graphics/input/audio library and gives FDGP games what raylib users have to build or hunt for themselves.
 
-- [ ] **UI integration with FDK.** Nocturne already shares a family with the FDK C GUI toolkit, so provide an official bridge: draw FDK widgets inside a Nocturne frame with Nocturne input. Gives games menus, settings screens and in-game tools out of the box.
+- [ ] **UI integration with FDK.** Roadblock — FDK is not finished yet. Once the toolkit is ready, provide an official bridge to draw FDK widgets inside a Nocturne frame and route Nocturne input to menus, settings screens and in-game tools.
 - [ ] **Debug overlay:** FPS/frametime graph, memory, draw calls, log console, cvar/command console, toggled with one key.
 - [ ] **Built-in profiler** (CPU scopes + GPU timers) with a trace export (Chrome tracing format).
 - [ ] **Asset system:** async/threaded loading, asset handles with reference counting, hot reload (textures, shaders, models, sounds), packed asset archives (`.ndp`) with compression and optional encryption, a command-line packer tool.

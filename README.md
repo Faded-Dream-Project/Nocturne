@@ -21,6 +21,7 @@ Nocturne is under active development in phases (the full plan is the
 | 6 | Tiled maps, particles, Unicode, SDF/MSDF fonts, rich text and optional shaping | **implemented** |
 | 7 | Audio playback, capture, spatial sound and mixer effects | **implemented** |
 | 8 | [Input](docs/API.md#input), gestures, actions, replay and optional SDL3 tool windows | **implemented** |
+| 9 | [Collision, picking, spatial indexes, navigation and optional 2D physics](docs/API.md#collision-and-navigation) | **implemented** |
 
 Display and touchscreen input work on a physical Android device with the
 debug APK. The [roadmap](docs/roadmap.md) tracks remaining checks for
@@ -358,6 +359,7 @@ containers and old hardware (see `docs/API.md`).
 | [37 Island](examples/37_island.c) | animated Tiled layers, collisions, normal-mapped sprite and multilingual text |
 | [38 Mixer](examples/38_mixer.c) | [Audio](docs/API.md#audio) buses, 3D voice, filters, pitch shift, delay, reverb, custom loops and peak meters |
 | [39 Input](examples/39_input.c) | record and replay mouse, touch, keyboard and gamepad actions |
+| [40 Navigation](examples/40_navigation.c) | editable A* routes, BVH queries and swept rectangle collision |
 
 Enable optional system font shaping and emoji with `make PANGO=1 linux` or
 `cmake -S . -B build/shaped -DNOCTURNE_PANGO=ON`. This requires pkg-config,
@@ -376,6 +378,9 @@ src/                library implementation, one module per file
   nc_window.c       window properties
   nc_input.c        input snapshots, actions, gestures and replay
   nc_tools.c        optional SDL3 tool windows
+  nc_collision.c    shape, ray, sweep and picking queries
+  nc_spatial.c      grid, quadtree and BVH indexes
+  nc_navigation.c   A*, grid and navmesh paths
   nc_gamepad.c      gamepad state
   nc_post.c         fullscreen post-processing shaders
   nc_gfx.c          renderer dispatch and shared drawing helpers

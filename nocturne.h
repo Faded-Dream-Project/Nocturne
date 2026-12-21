@@ -1415,7 +1415,7 @@ NcBounds3 nc_transform_bounds(NcBounds3 bounds, NcMat4 transform);
 bool nc_bounds_in_frustum(NcBounds3 bounds, NcMat4 view_projection);
 
 //----------------------------------------------------------------------------------
-// Voxel helpers (pure math, no engine state)
+// Ray and voxel helpers (pure math, no engine state)
 //----------------------------------------------------------------------------------
 
 // Integer voxel coordinate.
@@ -1425,7 +1425,7 @@ typedef struct NcIVec3 {
 
 // Result of a ray cast. hit is false when nothing was hit; distance is
 // from the ray origin along the direction (always >= 0); cell is the
-// integer voxel that was hit (or contains the hit point); normal is the
+// integer voxel for voxel and AABB queries (otherwise unused); normal is the
 // face normal of the hit (pointing back toward the ray origin).
 typedef struct NcRayHit {
     bool hit;
@@ -1439,6 +1439,92 @@ typedef struct NcRayHit {
 // outside a window; returns hit=false for degenerate rays.
 NcRayHit nc_ray_vs_aabb(NcVec3 origin, NcVec3 direction, NcBounds3 bounds,
                          float max_distance);
+
+//----------------------------------------------------------------------------------
+// Collision and navigation. CPU only. Touching counts as overlap.
+//----------------------------------------------------------------------------------
+
+bool nc_point_in_rect(NcVec2 p, NcRect r);
+bool nc_rects_overlap(NcRect a, NcRect b);
+bool nc_point_in_circle(NcVec2 p, NcVec2 center, float radius);
+bool nc_circles_overlap(NcVec2 a, float ra, NcVec2 b, float rb);
+bool nc_circle_vs_rect(NcVec2 center, float radius, NcRect r);
+bool nc_point_in_triangle(NcVec2 p, NcVec2 a, NcVec2 b, NcVec2 c);
+bool nc_circle_vs_triangle(NcVec2 p, float radius, NcVec2 a, NcVec2 b, NcVec2 c);
+bool nc_point_in_capsule2d(NcVec2 p, NcVec2 a, NcVec2 b, float radius);
+bool nc_point_in_box(NcVec3 p, NcBounds3 box);
+bool nc_boxes_overlap(NcBounds3 a, NcBounds3 b);
+bool nc_point_in_sphere(NcVec3 p, NcVec3 center, float radius);
+bool nc_spheres_overlap(NcVec3 a, float ra, NcVec3 b, float rb);
+bool nc_sphere_vs_box(NcVec3 center, float radius, NcBounds3 box);
+bool nc_sphere_vs_capsule(NcVec3 center, float radius, NcVec3 a, NcVec3 b, float cap_radius);
+bool nc_capsules_overlap(NcVec3 a, NcVec3 b, float radius, NcVec3 c, NcVec3 d, float other_radius);
+bool nc_sphere_vs_triangle(NcVec3 center, float radius, NcVec3 a, NcVec3 b, NcVec3 c);
+
+// Directions are normalized internally. 2D results have z = 0.
+// Sweeps report the moving center at first contact and distance traveled.
+NcRayHit nc_ray_vs_rect(NcVec2 origin, NcVec2 direction, NcRect rect, float limit);
+NcRayHit nc_ray_vs_circle(NcVec2 origin, NcVec2 direction, NcVec2 center, float radius, float limit);
+NcRayHit nc_ray_vs_sphere(NcVec3 origin, NcVec3 direction, NcVec3 center, float radius, float limit);
+NcRayHit nc_ray_vs_triangle(NcVec3 origin, NcVec3 direction, NcVec3 a, NcVec3 b, NcVec3 c, float limit);
+NcRayHit nc_sweep_rect(NcRect moving, NcVec2 delta, NcRect target);
+NcRayHit nc_sweep_box(NcBounds3 moving, NcVec3 delta, NcBounds3 target);
+NcRayHit nc_sweep_circle(NcVec2 center, float radius, NcVec2 delta, NcVec2 target, float target_radius);
+NcRayHit nc_sweep_sphere(NcVec3 center, float radius, NcVec3 delta, NcVec3 target, float target_radius);
+
+// Screen coordinates relative to the viewport's top left. CPU mesh data uses
+// the same indexed triangles as nc_upload_mesh. Optional triangle is zero-based.
+bool nc_pick_ray(NcCamera3D camera, NcVec2 screen, int width, int height,
+                 NcVec3 *origin, NcVec3 *direction);
+NcRayHit nc_ray_vs_mesh(NcVec3 origin, NcVec3 direction, float limit,
+                        const NcVertex3D *vertices, int count, const unsigned *indices,
+                        int index_count, NcMat4 transform, int *triangle);
+
+// Immutable index owns a copy of the boxes. Grid and quadtree partition XY,
+// all three filter XYZ. Use z = 0 for 2D. Only the grid requires a cell size.
+typedef enum NcSpatialKind { NC_SPATIAL_GRID, NC_SPATIAL_QUADTREE, NC_SPATIAL_BVH } NcSpatialKind;
+typedef struct NcSpatialIndex NcSpatialIndex;
+NcSpatialIndex *nc_build_spatial_index(NcSpatialKind kind, const NcBounds3 *boxes,
+                                       int count, float cell_size);
+void nc_free_spatial_index(NcSpatialIndex *index);
+// Return total hits, writing at most capacity original indices. NULL/0 counts.
+int nc_query_spatial(const NcSpatialIndex *index, NcBounds3 region, int *out, int capacity);
+int nc_query_spatial_ray(const NcSpatialIndex *index, NcVec3 origin, NcVec3 direction,
+                         float limit, int *out, int capacity);
+
+// Graph nodes are 0..count-1. Enumerate neighbors by ordinal from 0, return
+// -1 to end. At most count edges per node. Costs are nonnegative. NULL heuristic selects Dijkstra.
+// Return path length including endpoints, zero on failure. Short buffers
+// are left untouched. Grid uses row-major indices, nonzero cells are blocked.
+typedef int (*NcNeighbor)(int node, int ordinal, float *cost, void *user);
+typedef float (*NcHeuristic)(int node, int goal, void *user);
+int nc_astar(int count, int start, int goal, NcNeighbor neighbor, NcHeuristic heuristic,
+             void *user, int *path, int capacity);
+int nc_grid_path(const unsigned char *blocked, int width, int height, int start, int goal,
+                 bool diagonal, int *path, int capacity);
+
+// Walkable triangles in world space. Neighbor across each edge or -1 at
+// a boundary. Returns a corridor of triangle indices, using centroid costs.
+typedef struct NcNavTriangle {
+    NcVec3 vertices[3];
+    int neighbors[3];
+} NcNavTriangle;
+int nc_navmesh_path(const NcNavTriangle *mesh, int count, int start, int goal,
+                    int *path, int capacity);
+
+// Optional nocturne_physics library. Disks have uniform density. Zero inverse
+// mass fixes a disk in place. Walls are static axis-aligned rectangles.
+typedef struct NcBody2D {
+    NcVec2 position, velocity;
+    float radius, inverse_mass, angle, angular_velocity; // radians, radians/sec
+} NcBody2D;
+typedef struct NcPhysics2D {
+    NcVec2 gravity;
+    float restitution, friction; // bounce 0..1, nonnegative Coulomb coefficient
+    int substeps; // 1..128
+} NcPhysics2D;
+bool nc_step_physics2d(NcPhysics2D settings, NcBody2D *bodies, int count,
+                       const NcRect *walls, int wall_count, float seconds);
 
 // Ray vs a voxel grid using DDA (Amanatides & Woo): steps cell by cell, so
 // the cost is proportional to cells crossed, not grid size. `solid` is

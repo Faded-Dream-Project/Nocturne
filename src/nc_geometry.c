@@ -329,3 +329,30 @@ NcMesh nc_gen_mesh_heightmap(NcImage image, NcVec3 size)
     free(v);
     return mesh;
 }
+
+// Test both windings in world space so nonuniform scales preserve hit distances.
+NcRayHit nc_ray_vs_mesh(NcVec3 origin, NcVec3 direction, float limit,
+                        const NcVertex3D *vertices, int count, const unsigned *indices,
+                        int index_count, NcMat4 transform, int *triangle)
+{
+    NcRayHit best = {0};
+    if (triangle)
+        *triangle = -1;
+    if (!nc__valid_triangles(vertices,count,indices,index_count))
+        return best;
+    for (int i = 0; i < index_count; i += 3)
+    {
+        NcVec3 p[3];
+        for (int j = 0; j < 3; ++j)
+            p[j] = nc_vec3_transform(transform,nc__position(vertices + indices[i+j]));
+        NcRayHit hit = nc_ray_vs_triangle(origin,direction,p[0],p[1],p[2],limit);
+        if (hit.hit && (!best.hit || hit.distance < best.distance))
+        {
+            best = hit;
+            limit = hit.distance;
+            if (triangle)
+                *triangle = i/3;
+        }
+    }
+    return best;
+}

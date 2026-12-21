@@ -6,7 +6,7 @@ setters `nc_set_xxx`), constants/enums `NC_XXX`. All functions are safe to
 call before a window exists or with invalid handles: they log and become
 no-ops instead of crashing.
 
-**Contents:** [Core](#core) · [Native hosts](#native-hosts) · [Input](#input) · [2D drawing](#2d-drawing) ·
+**Contents:** [Core](#core) · [Native hosts](#native-hosts) · [Input](#input) · [Collision and navigation](#collision-and-navigation) · [2D drawing](#2d-drawing) ·
 [Fonts & text](#fonts--text) · [Camera2D](#camera2d) · [Audio](#audio) ·
 [Timing](#timing) · [Particles](#particles) · [3D](#3d) · [Images](#images) · [Math](#math)
 
@@ -251,6 +251,127 @@ an RGBA image with `nc_present_tool_window(tool, image)`. The image scales
 to the tool surface and remains yours to unload. When
 `state.close_requested` is set, call `nc_close_tool_window(tool)`.
 Closing the main window releases all remaining tools.
+
+## Collision and navigation
+
+These queries run without a window. [Example 40](../examples/40_navigation.c)
+compares a straight swept move with an A* route. Left-click to edit walls,
+right-click to set the destination and press Space to toggle diagonals.
+
+### Overlap, rays and sweeps
+
+Touching counts as overlap. Use nonnegative radii and rectangle sizes and
+ordered box bounds. `nc_point_in_rect`, `nc_point_in_circle`,
+`nc_point_in_triangle` and `nc_point_in_capsule2d` test a 2D point.
+Use `nc_rects_overlap`, `nc_circles_overlap`, `nc_circle_vs_rect` and
+`nc_circle_vs_triangle` for larger shapes. In 3D use `nc_point_in_box`,
+`nc_point_in_sphere`, `nc_boxes_overlap`, `nc_spheres_overlap`,
+`nc_sphere_vs_box`, `nc_sphere_vs_capsule`, `nc_capsules_overlap` and
+`nc_sphere_vs_triangle`. A capsule is a segment plus a radius. A zero
+length segment gives a sphere.
+
+Ray queries take an origin, direction, shape and maximum distance.
+Use a unit direction for `nc_ray_vs_aabb`. The rectangle, circle, sphere,
+triangle and mesh routines normalize directions internally. Read
+`NcRayHit.hit` before using the distance, point or normal.
+
+```c
+NcRect player = {0, 0, 16, 16}, wall = {80, 0, 4, 64};
+NcVec2 delta = {100, 0};
+NcRayHit hit = nc_sweep_rect(player, delta, wall);
+player.x += hit.hit ? hit.distance : delta.x;  // stops at x = 64
+```
+
+`nc_sweep_rect`, `nc_sweep_box`, `nc_sweep_circle` and `nc_sweep_sphere`
+move one shape against a stationary shape of the same kind. The delta
+sets direction and maximum travel. The hit point is the moving center,
+with z zero in 2D. Starting in contact returns distance zero and a zero
+normal. Handle separation before applying sliding or bounce.
+
+### Picking and spatial indexes
+
+Use the same viewport dimensions and camera as the draw call. Keep CPU
+vertices and indices for picking. Meshes uploaded to the GPU alone do
+not retain those arrays.
+
+```c
+NcVec3 origin, direction;
+if (nc_pick_ray(camera, nc_get_mouse_position(), nc_get_window_width(),
+                nc_get_window_height(), &origin, &direction))
+{
+    int triangle;
+    NcRayHit hit = nc_ray_vs_mesh(origin, direction, 1000, vertices, vertex_count,
+                                  indices, index_count, transform, &triangle);
+    if (hit.hit)
+        nc_draw_text(12, 12, NC_WHITE, "Triangle %d", triangle);
+}
+```
+
+The mesh query tests both windings and returns the nearest world-space
+hit. For many objects, first query an index of world-space boxes built
+with `nc_transform_bounds`.
+
+```c
+NcSpatialIndex *index = nc_build_spatial_index(NC_SPATIAL_BVH, boxes, count, 0);
+int ids[32];
+int hits = nc_query_spatial_ray(index, origin, direction, 1000, ids, 32);
+for (int i = 0; i < hits && i < 32; ++i)
+    inspect_object(ids[i]);
+nc_free_spatial_index(index);
+```
+
+The index copies boxes and returns original array indices in traversal
+order. Rebuild after moving objects. Pass a positive cell size for
+`NC_SPATIAL_GRID`. Both the grid and `NC_SPATIAL_QUADTREE` partition XY
+and check Z on each box. `NC_SPATIAL_BVH` splits along the longest 3D
+axis. Use `nc_query_spatial(index, region, ids, capacity)` for region
+overlap. Both queries return the total number of matches even when the
+output is short. Use NULL and capacity zero to count.
+
+### Paths
+
+```c
+unsigned char blocked[9] = {0,1,0, 0,1,0, 0,0,0};
+int route[9];
+int length = nc_grid_path(blocked, 3, 3, 0, 2, true, route, 9);
+```
+
+Cell IDs are `y * width + x`. Nonzero cells block travel. Diagonals cost
+the square root of two and require both adjacent orthogonal cells to be
+free. The route includes start and goal. Zero means no path or invalid
+input. A short buffer is unchanged and the return value gives the required
+number of entries.
+
+For custom graphs, `nc_astar` asks the neighbor callback for successive
+edges from each node. Set the nonnegative edge cost and return the next
+node ID, or -1 to end enumeration. Use a fixed nonnegative heuristic that
+never overestimates remaining cost, or NULL for Dijkstra's algorithm.
+`nc_navmesh_path` accepts prebuilt walkable triangles and their neighbor
+indices. Use -1 on boundaries. It returns a corridor of triangle IDs
+based on centroid distances. Mesh generation and waypoint smoothing are
+left to the game.
+
+### Optional 2D physics
+
+Run `make physics` and link `-lnocturne_physics -lnocturne` in that order,
+or configure CMake with `-DNOCTURNE_PHYSICS=ON` and link
+`Nocturne::nocturne_physics`. The default library excludes the solver.
+Run `make check-physics` for its headless tests.
+
+```c
+NcPhysics2D settings = {{0, 980}, 0.6f, 0.3f, 4};
+NcBody2D ball = {.position = {120, 40}, .radius = 12, .inverse_mass = 1};
+NcRect floor_rect = {0, 400, 800, 20};
+// Call once per fixed simulation tick, retaining ball between ticks.
+nc_step_physics2d(settings, &ball, 1, &floor_rect, 1, 1.0f / 60);
+```
+
+The solver integrates solid disks, resolves disk pairs and stationary
+rectangles, and applies bounce and friction including angular velocity.
+Set inverse mass to zero to fix a disk. Angles use radians. The caller
+owns the arrays. Pair checks are quadratic and contacts are discrete.
+Choose 1–128 substeps so the fastest disk travels less than its radius
+per substep, or use explicit sweeps for fast projectiles.
 
 ## 2D drawing
 

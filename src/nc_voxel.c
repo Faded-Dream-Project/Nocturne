@@ -23,6 +23,7 @@
 #include "nc_internal.h"
 
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 
 static bool nc__ray_valid(NcVec3 origin, NcVec3 direction)
@@ -30,6 +31,14 @@ static bool nc__ray_valid(NcVec3 origin, NcVec3 direction)
     return isfinite(origin.x) && isfinite(origin.y) && isfinite(origin.z) &&
            isfinite(direction.x) && isfinite(direction.y) && isfinite(direction.z) &&
            (direction.x != 0.0f || direction.y != 0.0f || direction.z != 0.0f);
+}
+
+// A world-space box can lie outside the integer voxel address range.
+static int nc__voxel_coord(float coordinate)
+{
+    if (coordinate >= (double)INT_MAX) return INT_MAX;
+    if (coordinate <= (double)INT_MIN) return INT_MIN;
+    return (int)floorf(coordinate);
 }
 
 NcRayHit nc_ray_vs_aabb(NcVec3 origin, NcVec3 direction, NcBounds3 bounds,
@@ -42,16 +51,17 @@ NcRayHit nc_ray_vs_aabb(NcVec3 origin, NcVec3 direction, NcBounds3 bounds,
     out.cell = (NcIVec3){0, 0, 0};
     out.normal = (NcVec3){0, 0, 0};
     if (!nc__ray_valid(origin, direction) || max_distance < 0.0f ||
-        !isfinite(max_distance))
+        !isfinite(max_distance) || !nc_boxes_overlap(bounds,bounds))
         return out;
 
     // Slab test: track the entering t (tmin) and the exit (tmax).
     float tmin = 0.0f, tmax = max_distance;
     NcVec3 normal = {0, 0, 0};
-    const float *o = &origin.x;
-    const float *d = &direction.x;
-    const float *lo = &bounds.min.x;
-    const float *hi = &bounds.max.x;
+    const float o[] = {origin.x,origin.y,origin.z};
+    const float d[] = {direction.x,direction.y,direction.z};
+    const float lo[] = {bounds.min.x,bounds.min.y,bounds.min.z};
+    const float hi[] = {bounds.max.x,bounds.max.y,bounds.max.z};
+    const NcVec3 axes[] = {{1,0,0},{0,1,0},{0,0,1}};
     for (int axis = 0; axis < 3; axis++)
     {
         if (d[axis] == 0.0f)
@@ -73,8 +83,7 @@ NcRayHit nc_ray_vs_aabb(NcVec3 origin, NcVec3 direction, NcBounds3 bounds,
         if (t1 > tmin)
         {
             tmin = t1;
-            normal = (NcVec3){0, 0, 0};
-            (&normal.x)[axis] = sign;
+            normal = nc_vec3_scale(axes[axis],sign);
         }
         if (t2 < tmax)
             tmax = t2;
@@ -82,35 +91,30 @@ NcRayHit nc_ray_vs_aabb(NcVec3 origin, NcVec3 direction, NcBounds3 bounds,
             return out;
     }
 
-    // Inside the box: tmin stays 0 with no face normal; report the entry face
-    // of the nearest slab instead so the normal is meaningful.
-    if (tmin <= 0.0f)
+    // At or inside the boundary use the closest entering plane behind
+    // the origin. A parallel axis has no entry plane.
+    if (tmin == 0)
     {
-        // already inside: find the nearest exit face for the normal
-        float best = FLT_MAX;
-        normal = (NcVec3){0, 0, 0};
-        for (int axis = 0; axis < 3; axis++)
+        float best = -FLT_MAX;
+        for (int axis = 0; axis < 3; ++axis)
         {
-            if (d[axis] == 0.0f)
+            if (d[axis] == 0)
                 continue;
-            float to_lo = (lo[axis] - o[axis]) / d[axis];
-            float to_hi = (hi[axis] - o[axis]) / d[axis];
-            float t = to_lo < to_hi ? to_lo : to_hi;
-            if (t >= 0.0f && t < best)
+            float face = d[axis] > 0 ? lo[axis] : hi[axis];
+            float t = (face-o[axis])/d[axis];
+            if (t > best)
             {
                 best = t;
-                normal = (NcVec3){0, 0, 0};
-                (&normal.x)[axis] = (d[axis] > 0.0f ? -1.0f : 1.0f);
+                normal = nc_vec3_scale(axes[axis],d[axis] > 0 ? -1 : 1);
             }
         }
-        tmin = 0.0f;
     }
 
     out.hit = true;
     out.distance = tmin;
     out.point = nc_vec3_add(origin, nc_vec3_scale(direction, tmin));
-    out.cell = (NcIVec3){ (int)floorf(out.point.x), (int)floorf(out.point.y),
-                          (int)floorf(out.point.z) };
+    out.cell = (NcIVec3){nc__voxel_coord(out.point.x), nc__voxel_coord(out.point.y),
+                          nc__voxel_coord(out.point.z)};
     out.normal = normal;
     return out;
 }

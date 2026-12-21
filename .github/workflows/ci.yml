@@ -54,6 +54,9 @@ jobs:
       - name: Run test suite under Xvfb
         run: make check STRICT=1
 
+      - name: Test optional 2D physics
+        run: make check-physics STRICT=1
+
       - name: Amalgamation build and tests
         run: |
           make amalgamation STRICT=1

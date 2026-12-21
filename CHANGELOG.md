@@ -12,6 +12,12 @@ explicitly so FDGP games can migrate in small steps.
 
 ### Added
 
+- **[Collision and navigation](docs/API.md#collision-and-navigation).**
+  2D and 3D overlap tests, sweeps, picking, indexed mesh rays, uniform grid,
+  quadtree, BVH and A* routes on graphs, grids and triangle navmeshes.
+  Example 40 compares direct and routed movement. The optional
+  `nocturne_physics` library adds 2D rigid disks and static walls.
+
 - **[Input and windowing](docs/API.md#input).** Named actions with saved
   bindings, gestures, Windows and X11 touch, UTF-8 text, IME commits,
   clipboard, file drops, cursor capture, raw motion and custom cursors.

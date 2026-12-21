@@ -64,6 +64,14 @@ if(NOCTURNE_RENDERER_SOURCE)
         INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/src")
 endif()
 
+option(NOCTURNE_PHYSICS "Build the optional 2D rigid body library" OFF)
+if(NOCTURNE_PHYSICS)
+    add_library(nocturne_physics STATIC physics/nc_physics.c)
+    add_library(Nocturne::nocturne_physics ALIAS nocturne_physics)
+    target_link_libraries(nocturne_physics PUBLIC nocturne)
+    set_target_properties(nocturne_physics PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
+
 if(ANDROID OR IOS OR NOCTURNE_KMS)
     include(platform/native.cmake)
     return()
@@ -208,6 +216,12 @@ if(NOCTURNE_BUILD_TESTS)
         endif()
         list(APPEND NC_TEST_TARGETS ${name})
     endforeach()
+    if(NOCTURNE_PHYSICS)
+        add_executable(test_physics physics/test_physics.c)
+        target_link_libraries(test_physics PRIVATE nocturne_physics)
+        add_test(NAME test_physics COMMAND test_physics)
+        list(APPEND NC_TEST_TARGETS test_physics)
+    endif()
     add_custom_target(check
         COMMAND ${CMAKE_CTEST_COMMAND} -C "$<CONFIG>" --output-on-failure
         DEPENDS ${NC_TEST_TARGETS}
@@ -221,6 +235,10 @@ include(CMakePackageConfigHelpers)
 install(TARGETS nocturne EXPORT NocturneTargets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
         INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+if(NOCTURNE_PHYSICS)
+    install(TARGETS nocturne_physics EXPORT NocturneTargets
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+endif()
 install(EXPORT NocturneTargets NAMESPACE Nocturne::
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Nocturne)
 install(FILES nocturne.h

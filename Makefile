@@ -187,6 +187,8 @@ help:
 	  'make android   One debug APK (GAME=examples/19_touch.c ABI=arm64-v8a)' \
 	  'make web       WebAssembly examples and playground' \
 	  'make lib       Native static library only' \
+	  'make physics   Build optional libnocturne_physics.a and core' \
+	  'make check-physics  Run the 2D physics tests' \
 	  'make check     Build and run native tests' \
 	  'make clean     Remove the generated build/ directory' \
 	  'V=1            Show compiler and linker commands'
@@ -203,6 +205,21 @@ windows:
 	$(Q)$(MAKE) --no-print-directory PLATFORM=windows CC=$(CROSS)-gcc AR=$(CROSS)-ar lib examples
 
 lib: $(BUILD)/libnocturne.a
+
+.PHONY: physics check-physics
+physics: lib $(BUILD)/libnocturne_physics.a
+
+$(BUILD)/libnocturne_physics.a: physics/nc_physics.c nocturne.h
+	@mkdir -p $(OBJ)/physics
+	$(Q)$(CC) $(NC_FLAGS) $(CFLAGS) -c $< -o $(OBJ)/physics/nc_physics.o
+	$(Q)$(AR) rcs $@ $(OBJ)/physics/nc_physics.o
+
+$(BUILD)/physics/test_physics$(EXE): physics/test_physics.c $(BUILD)/libnocturne_physics.a $(BUILD)/libnocturne.a
+	@mkdir -p $(@D)
+	$(Q)$(CC) $(NC_FLAGS) $(CFLAGS) $^ $(LDFLAGS) $(WIN_STATIC) $(LIBS) -o $@
+
+check-physics: $(BUILD)/physics/test_physics$(EXE)
+	$<
 
 examples: $(EXAMPLE_BIN)
 
